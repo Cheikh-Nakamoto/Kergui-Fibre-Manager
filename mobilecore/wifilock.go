@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"slices"
 
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/adapter/controller/httpapi"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/domain"
@@ -17,16 +18,16 @@ import (
 // (coreHousehold) and the box side of an approval while the Wi-Fi is closed
 // (approveThroughLock).
 //
-// The relays' addresses. The relay reports its own MAC to the hub in its
-// observations snapshots, but the hub keeps it only for that poll's alerts and
-// hands it to no phone, so nothing on the phone knows it without a change of
-// the relay/hub protocol (#109 is the relay's ticket). Until then the
-// household's relays are the devices the app marks as such (PUT
-// /api/relay-devices, kept per box like the owner's phones), and the preview
-// of a close lists the relays it knows: none while the household has a relay
-// is « relais inconnu », said before anything is written. A relay left out is
-// refused by the closed Wi-Fi; it is never this phone's way back in, which is
-// this phone itself, always in the list.
+// The relays' addresses. The relay marks itself ("Relay": true) in the device
+// list it signs (#109); the core learns that address when it opens the list
+// (OpenDeviceSnapshot), once the relay's signature checks out against the
+// owner's bundle, and keeps it for the box it points at, with the devices
+// the app marks as relays (PUT /api/relay-devices). The hub carries the list
+// but cannot make one up. The preview of a close lists the relays it knows:
+// none while the household has a relay is « relais inconnu », said before
+// anything is written. A relay left out is refused by the closed Wi-Fi; it
+// is never this phone's way back in, which is this phone itself, always in
+// the list.
 
 // coreHousehold is port.HouseholdDevices for the core: the relays the app
 // marked and the owner's phones the hub lists (owners.go).
@@ -76,6 +77,37 @@ func (c *Core) putRelayDevices(w http.ResponseWriter, r *http.Request) {
 	box := c.boxID()
 	c.relays.set(box, macs)
 	writeJSONResponse(w, http.StatusOK, map[string][]string{"macs": c.relays.list(box)})
+}
+
+// learnRelay keeps the address a relay marked as its own in the device list
+// it signed (devices: that list, already verified). Added, never removed: a
+// relay that went away stays allowed until the household says otherwise.
+func (c *Core) learnRelay(devices json.RawMessage) {
+	c.mu.RLock()
+	configured := c.routerURL != ""
+	c.mu.RUnlock()
+	if !configured {
+		return
+	}
+	var list []struct {
+		MAC   string `json:"MAC"`
+		Relay bool   `json:"Relay"`
+	}
+	if json.Unmarshal(devices, &list) != nil {
+		return
+	}
+	box := c.boxID()
+	known := c.relays.list(box)
+	macs := append([]string(nil), known...)
+	for _, d := range list {
+		if m, ok := canonicalMAC(d.MAC); ok && d.Relay && !slices.Contains(macs, m) {
+			macs = append(macs, m)
+		}
+	}
+	if len(macs) != len(known) {
+		c.relays.set(box, macs)
+		c.log.Infof("relay: address of the household's relay kept for the reserved Wi-Fi")
+	}
 }
 
 // lockInput is the box the core points at, as the use cases take it.

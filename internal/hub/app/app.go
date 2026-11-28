@@ -306,6 +306,9 @@ func build(cfg config.Config, version string, pool *pgxpool.Pool, log *slog.Logg
 		WebhookSecret: cfg.WhatsApp.WebhookSecret, Logger: log, Now: o.now,
 	})
 	alertsMod.Subscribe(bus)
+	// « Votre Wi-Fi est resté ouvert » (RFC-007 D9): the relay's heartbeat
+	// says it, the alerts module tells the household once per add window.
+	relayMod.SetWiFiLeftOpen(alertsMod.Alerts.WiFiLeftOpen)
 	member := []registrar{}
 	if wa != nil {
 		// whatsmeow receives the replies itself (no webhook), and its
@@ -326,7 +329,9 @@ func build(cfg config.Config, version string, pool *pgxpool.Pool, log *slog.Logg
 		Pool: pool, Guard: guard, Alerts: alertsMod.Repo, Trust: agentsMod.Trust,
 		Commands: relayMod.Commands(), Keys: keys, IsAdmin: adminLookup(memberRepo),
 		Approve: inventoryMod.Repo.SetApproval,
-		Audit:   auditMod.EventLogger(), Logger: log, Now: o.now,
+		// « OK » on a Wi-Fi reserved to the house (RFC-007 D9).
+		WiFiLock: relayMod.WiFiLock,
+		Audit:    auditMod.EventLogger(), Logger: log, Now: o.now,
 	})
 	alertsMod.SetReplier(replies)
 

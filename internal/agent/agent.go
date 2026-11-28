@@ -165,6 +165,8 @@ type Agent struct {
 	backup backupState
 	// yield is « proprio prioritaire » (yield.go).
 	yield *Yield
+	// lock is the reserved Wi-Fi (wifilock.go).
+	lock lockState
 }
 
 // New builds a relay from stored state. The state must come from Enroll.
@@ -322,6 +324,7 @@ func (a *Agent) tick(ctx context.Context) time.Duration {
 		a.setStatus(StatusActive, reason, before.Check)
 		a.maybeSnapshot(ctx, false)
 		a.maybeAutoReject(ctx)
+		a.maybeWiFiLock(ctx)
 	}
 	a.maybeBackup(ctx) // the household's backup is not read from the box
 	if paused, holder := a.yield.Paused(); paused {
@@ -388,6 +391,9 @@ func (a *Agent) heartbeat(ctx context.Context, seen Seen, released bool) (heartb
 	paused, _ := a.yield.Paused()
 	req := heartbeatRequest{LANIP: a.cfg.LANIP, Version: a.cfg.Version, Released: released,
 		Paused: !released && paused, AutoReject: !released && !paused && a.claimsAutoReject()}
+	if !released {
+		req.WiFiLock, req.WiFiLockUntil = a.lockReport()
+	}
 	req.RouterIdentity.Pin = seen.RouterPin
 	req.WiFi.SSID, req.WiFi.BSSID = seen.SSID, seen.BSSID
 	return a.hub.heartbeat(ctx, req)

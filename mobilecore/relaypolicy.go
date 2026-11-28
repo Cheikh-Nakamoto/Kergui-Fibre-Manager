@@ -11,6 +11,7 @@ import (
 
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/domain"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/trust"
+	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/usecase"
 )
 
 // The relay policy (RFC-006, #36). The household's relay enforces
@@ -73,6 +74,7 @@ func (c *Core) SignRelayPolicy(tenantID, bundle, current string) (string, error)
 	if err != nil || owned.TenantID != tenantID {
 		return "", nil
 	}
+	window := c.relayWindow(owned.Network.RouterPin)
 
 	stored := cur.Version
 	if len(cur.Payload) > 0 {
@@ -81,7 +83,7 @@ func (c *Core) SignRelayPolicy(tenantID, bundle, current string) (string, error)
 			stored = p.Version
 		}
 		if p, err := signed.Open(trust.DomainPolicy, id.Public().SigningKey()); err == nil &&
-			p.TenantID == tenantID && p.Entitlement == token && sameRule(p.AutoReject, rule) {
+			p.TenantID == tenantID && p.Entitlement == token && sameRule(p.AutoReject, rule) && sameWindow(p.WiFiWindow, window) {
 			return "", nil
 		}
 	}
@@ -89,7 +91,7 @@ func (c *Core) SignRelayPolicy(tenantID, bundle, current string) (string, error)
 	now := c.gate.now()
 	p := trust.Policy{
 		TenantID: tenantID, Version: max(stored, st.PolicyVersion) + 1, IssuedAt: now.UTC(),
-		AutoReject: rule, Entitlement: token,
+		AutoReject: rule, Entitlement: token, WiFiWindow: window,
 	}
 	signed, err := trust.Sign(id, trust.DomainPolicy, p)
 	if err != nil {
@@ -105,8 +107,8 @@ func (c *Core) SignRelayPolicy(tenantID, bundle, current string) (string, error)
 		return "", err
 	}
 	*st = next
-	c.log.Infof("owner: relay policy v%d signed (auto-reject %t, %d accepted, token %t)",
-		p.Version, rule.Enabled, len(rule.Accepted), token != "")
+	c.log.Infof("owner: relay policy v%d signed (auto-reject %t, %d accepted, token %t, add window %t)",
+		p.Version, rule.Enabled, len(rule.Accepted), token != "", window != nil)
 	out, err := json.Marshal(signedJSON{Payload: signed.Payload, Sig: signed.Sig, Version: p.Version})
 	return string(out), err
 }
@@ -145,4 +147,37 @@ func sameRule(a, b trust.AutoRejectPolicy) bool {
 	sort.Strings(x)
 	sort.Strings(y)
 	return a.Enabled == b.Enabled && a.Since.Equal(b.Since) && slices.Equal(x, y)
+}
+
+// relayWindow is the reserved Wi-Fi's add window this core opened on the box
+// it points at (RFC-007 D9), for the household's relay: box (the bundle's
+// box), the networks it opened, its start and deadline, extensions included.
+// The relay closes those networks again at the deadline and accepts a
+// WhatsApp « OK » only for a device it saw arrive during it. Nil when none
+// runs, or the core cannot say.
+func (c *Core) relayWindow(box string) *trust.WiFiWindow {
+	c.mu.RLock()
+	base, demo := c.routerURL, c.demo != nil
+	c.mu.RUnlock()
+	if base == "" || demo || c.wifiLock == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+	defer cancel()
+	intent, err := c.wifiLock.WiFiLockIntent(ctx, usecase.RouterID(base))
+	if err != nil || !intent.Closed || !intent.WindowOpen(c.clock.Now()) {
+		return nil
+	}
+	start := intent.WindowStart
+	if start.IsZero() {
+		start = intent.WindowUntil.Add(-domain.WiFiWindowStep)
+	}
+	return &trust.WiFiWindow{Box: box, APs: intent.ClosedAPs(), Start: start.UTC(), Until: intent.WindowUntil.UTC()}
+}
+
+func sameWindow(a, b *trust.WiFiWindow) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Box == b.Box && a.Start.Equal(b.Start) && a.Until.Equal(b.Until) && slices.Equal(a.APs, b.APs)
 }

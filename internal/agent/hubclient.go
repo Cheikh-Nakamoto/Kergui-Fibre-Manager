@@ -63,6 +63,15 @@ type heartbeatRequest struct {
 	// omitempty: a hub that predates it refuses unknown fields, so a relay
 	// that is not paused stays understood by it.
 	Paused bool `json:"paused,omitempty"`
+	// WiFiLock is the reserved Wi-Fi as the relay last read it (RFC-007
+	// D9): closed, open, or window — an add window the owner signed whose
+	// networks the box still leaves open, deadline passed or not.
+	// WiFiLockUntil is that window's deadline (RFC 3339). The hub tells the
+	// household « Votre Wi-Fi est resté ouvert » from them. Both omitted on
+	// a box without the reserved Wi-Fi, so an older hub still reads the
+	// heartbeat.
+	WiFiLock      string `json:"wifiLock,omitempty"`
+	WiFiLockUntil string `json:"wifiLockUntil,omitempty"`
 }
 
 type heartbeatResponse struct {

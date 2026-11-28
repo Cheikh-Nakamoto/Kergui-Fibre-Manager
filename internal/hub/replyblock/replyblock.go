@@ -42,6 +42,7 @@ import (
 	alertsusecase "github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/alerts/usecase"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/hubkey"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/relay"
+	relaydomain "github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/relay/domain"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/tenantaccess"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/trust"
 )
@@ -79,6 +80,12 @@ type AdminLookup func(ctx context.Context, tenantID, userID string) (bool, error
 // app are one notion.
 type Approver func(ctx context.Context, tenantID, mac string, approved bool, by string, now time.Time) error
 
+// CommandRunner queues a signed command for the household's relay and waits
+// briefly for its signed answer (relay.Commands).
+type CommandRunner interface {
+	Run(ctx context.Context, p relay.RunParams) (relay.Outcome, error)
+}
+
 // Logger is the slice of a logger this module uses.
 type Logger interface {
 	Info(msg string, args ...any)
@@ -91,8 +98,13 @@ type Config struct {
 	Guard  *tenantaccess.Guard
 	Alerts alertsdomain.Repository
 	Trust  TrustReader
-	// Commands runs the signed command and verifies the relay's answer.
-	Commands *relay.Commands
+	// Commands runs the signed command and verifies the relay's answer
+	// (relay.Commands).
+	Commands CommandRunner
+	// WiFiLock is the household's reserved Wi-Fi as its relay last said it
+	// (RFC-007 D9): « OK » while it is reserved must reach the box. Nil
+	// treats every Wi-Fi as open, as before.
+	WiFiLock func(ctx context.Context, tenantID string) (relaydomain.WiFiLock, error)
 	// Keys derives the household's hub key; nil turns the whole path off,
 	// which is what a deployment with no seed gets.
 	Keys    *hubkey.Deriver
@@ -232,7 +244,23 @@ func isTwo(intent alertsdomain.Intent) bool {
 
 // approveAll approves every device of an alert: none of them is signalled
 // again. Approving twice is harmless, so a provider's retry is too.
+//
+// On a Wi-Fi reserved to the house (RFC-007 D9) the approval must reach the
+// box: during an add window the relay is asked (admitAll), outside one the
+// household is sent to the app (audit R11), and nothing is recorded.
 func (s *Service) approveAll(ctx context.Context, alert alertsdomain.Alert, userID string, now time.Time) (string, error) {
+	if s.cfg.WiFiLock != nil {
+		lock, err := s.cfg.WiFiLock(ctx, alert.TenantID)
+		if err != nil {
+			s.warn("replyblock: cannot read the reserved Wi-Fi", alert.TenantID, err)
+		}
+		switch {
+		case lock.WindowRuns(now):
+			return s.admitAll(ctx, alert, userID, now)
+		case lock.Reserved():
+			return alertsusecase.ComposeReservedWiFi, nil
+		}
+	}
 	if s.cfg.Approve == nil {
 		return "Kergui ne peut pas encore autoriser un appareil par message. " +
 			"Ouvrez l'application Kergui pour l'autoriser.", errors.New("replyblock: no approver wired")
@@ -247,6 +275,57 @@ func (s *Service) approveAll(ctx context.Context, alert alertsdomain.Alert, user
 		answers = append(answers, alertsusecase.ComposeApproved(d))
 	}
 	return strings.Join(answers, "\n"), nil
+}
+
+// admitAll is « OK » during an add window: for each device, the hub's
+// narrow key asks the relay to put it in the allow list (PUT
+// /api/approvals/{mac}). The relay runs it only for a device it saw arrive
+// itself during the window the owner signed; the approval is recorded once
+// the relay says the box took it.
+func (s *Service) admitAll(ctx context.Context, alert alertsdomain.Alert, userID string, now time.Time) (string, error) {
+	answers := make([]string, 0, len(alert.Devices))
+	for _, d := range alert.Devices {
+		answers = append(answers, s.admitOne(ctx, alert, d, userID, now))
+	}
+	return strings.Join(answers, "\n"), nil
+}
+
+func (s *Service) admitOne(ctx context.Context, alert alertsdomain.Alert, d alertsdomain.AlertDevice, userID string, now time.Time) string {
+	if !s.enabled || s.cfg.Approve == nil {
+		return alertsusecase.ComposeAdmitRefused(d, "unverified")
+	}
+	key, err := s.cfg.Keys.For(alert.TenantID)
+	if err != nil {
+		s.warn("replyblock: cannot derive the hub key", alert.TenantID, err)
+		return alertsusecase.ComposeAdmitRefused(d, "")
+	}
+	if reason, ok := s.allowed(ctx, alert.TenantID, d, key.KeyID()); !ok {
+		s.warn("replyblock: « OK » not sent to the relay", alert.TenantID, errors.New(reason))
+		return alertsusecase.ComposeAdmitRefused(d, "")
+	}
+	path := "/api/approvals/" + d.MAC
+	signed, err := trust.NewCommand(key, alert.TenantID, http.MethodPut, path, nil, now, CommandTTL)
+	if err != nil {
+		return alertsusecase.ComposeAdmitRefused(d, "")
+	}
+	out, err := s.cfg.Commands.Run(ctx, relay.RunParams{
+		TenantID: alert.TenantID, IssuerUserID: userID, Signed: signed,
+		WantMethod: http.MethodPut, WantPath: path, Wait: s.wait,
+	})
+	switch {
+	case err != nil:
+		s.warn("replyblock: the « OK » could not be run", alert.TenantID, err)
+		return alertsusecase.ComposeAdmitRefused(d, "")
+	case !out.Answered:
+		return alertsusecase.ComposeAdmitPending(d)
+	case out.Status >= 300:
+		return alertsusecase.ComposeAdmitRefused(d, refusalCode(out.Body))
+	}
+	if err := s.cfg.Approve(ctx, alert.TenantID, d.MAC, true, userID, now); err != nil {
+		s.warn("replyblock: cannot approve", alert.TenantID, err)
+		return alertsusecase.ComposeApproveFailed(d)
+	}
+	return alertsusecase.ComposeApproved(d)
 }
 
 // member resolves which member of the household this number belongs to,
@@ -335,6 +414,14 @@ func (s *Service) blockOne(ctx context.Context, alert alertsdomain.Alert, device
 		return alertsusecase.ComposeRefused(device, household(out))
 	default:
 		s.record(ctx, alert, device, userID, now, StatusDone, out.CommandID, "")
+		// Blocked is never Autorisé (RFC-007 D1): the approval goes too, as
+		// the app's block does; on a reserved Wi-Fi the relay also took the
+		// device off the allow list (D5).
+		if s.cfg.Approve != nil {
+			if err := s.cfg.Approve(ctx, alert.TenantID, device.MAC, false, userID, now); err != nil {
+				s.warn("replyblock: blocked, but the approval was not withdrawn", alert.TenantID, err)
+			}
+		}
 		return alertsusecase.ComposeBlocked(device)
 	}
 }
@@ -393,6 +480,17 @@ func household(out relay.Outcome) string {
 	default:
 		return "le routeur a refusé la demande"
 	}
+}
+
+// refusalCode reads the relay's refusal code (agent: refusalCode).
+func refusalCode(body json.RawMessage) string {
+	var out struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(body, &out) != nil {
+		return ""
+	}
+	return out.Code
 }
 
 // refusalReason reads the relay's refusal code out of its signed body.

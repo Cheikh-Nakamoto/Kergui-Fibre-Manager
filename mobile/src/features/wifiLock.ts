@@ -11,13 +11,15 @@ import { lockView, type Trust } from '../lib/trust';
 import { approvals } from './approvals';
 import { hubBackup } from './hubBackup';
 import { keys, sameMac, useRemoteMode, useWiFiDenied, type DevicesView } from './queries';
+import { syncRelayPolicy } from './relayPolicy';
 import { remoteSetBlocked, remoteSetWiFiCut, type RemoteHousehold } from './remote';
 
 // The closed Wi-Fi in the app (#108, RFC-007 D12), « Réservé à la maison »
 // (#111). The box is the truth for display: every write rereads it.
 //
-// Through the household's relay the core's routes are #109's: until then the
-// whole of it is local, and hidden in remote mode.
+// The relay serves the same routes since #109, but refuses their writes until
+// the box model's are validated on a live box (#96, #101): the whole of it
+// stays local, and hidden in remote mode, until then.
 
 export const lockKeys = {
   status: ['wifi', 'lock'] as const,
@@ -98,6 +100,14 @@ export function useLockAction() {
       if (a.kind === 'reserve') return api.wifiLockClose(a.req);
       if (a.kind === 'reopen') return api.wifiLockOpen();
       return api.wifiLockWindow(a.action);
+    },
+    // The owner's phone signs the add window for the household's relay, and
+    // again for « Encore 5 min » (#109, RFC-007 D9): the relay closes it at
+    // its deadline and lets WhatsApp « OK » in only during it. « Refermer
+    // maintenant » and « Rouvrir » withdraw it. The core signs nothing on
+    // another phone than the owner's, or when the hub already has it.
+    onSuccess: (_out, a) => {
+      if (a.kind !== 'reserve') void syncRelayPolicy({ force: true, demo: useSession.getState().session?.mode === 'demo' });
     },
     onSettled: () => rereadAll(qc),
   });

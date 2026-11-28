@@ -113,6 +113,12 @@ func TestAllowList_IsExactlyIssue50(t *testing.T) {
 		"PATCH /api/wifi/ssids/+",
 		"POST /api/internet/cut", "POST /api/internet/restore",
 		"POST /api/labels",
+		// The reserved Wi-Fi (RFC-007 D9, #109): its state, « Réserver à la
+		// maison », « Ouvrir », the add window, and a co-owner away from home
+		// authorising a new phone.
+		"GET /api/wifi/lock",
+		"POST /api/wifi/lock/close", "POST /api/wifi/lock/open", "POST /api/wifi/lock/window",
+		"PUT /api/approvals/+", "DELETE /api/approvals/+",
 	}
 	if len(allowed) != len(want) {
 		t.Fatalf("%d routes allowed, want %d", len(allowed), len(want))

@@ -151,6 +151,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/wifi/lock/close", s.wifiLockClose)
 	mux.HandleFunc("POST /api/wifi/lock/open", s.wifiLockOpen)
 	mux.HandleFunc("POST /api/wifi/lock/window", s.wifiLockWindow)
+	// The relay's own calls (#109, internal/agent/wifilock.go): never on its
+	// allow-list, so the hub cannot reach them.
+	mux.HandleFunc("POST /api/wifi/lock/admit", s.wifiLockAdmit)
+	mux.HandleFunc("POST /api/wifi/lock/withdraw", s.wifiLockWithdraw)
+	mux.HandleFunc("POST /api/wifi/lock/reclose", s.wifiLockReclose)
 	mux.HandleFunc("GET /api/wifi/ssids", s.wifiSSIDs)
 	mux.HandleFunc("PATCH /api/wifi/ssids/{id}", s.updateWiFiSSID)
 	mux.HandleFunc("GET /api/autoreject", s.autoRejectStatus)

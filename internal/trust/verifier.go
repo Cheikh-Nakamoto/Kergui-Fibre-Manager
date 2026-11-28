@@ -257,8 +257,14 @@ func (v *Verifier) authorizeLocked(cmd Command, now time.Time) error {
 }
 
 // authorizeHubBlockLocked is the WhatsApp key: one action, on one device,
-// never a protected one, and not too often.
+// never a protected one, and not too often. The action is a block, or the
+// « OK » of an add window (PUT /api/approvals/{mac}, RFC-007 D9), which the
+// relay then accepts only for a device it saw arrive during the window the
+// owner signed (agent: guardHubApproval).
 func (v *Verifier) authorizeHubBlockLocked(cmd Command, now time.Time) error {
+	if cmd.Method == "PUT" && IsApprovalPath(cmd.Path) {
+		return v.hubRateLocked(now)
+	}
 	mac, ok := BlockTargetMAC(cmd.Path)
 	if !ok || cmd.Method != "POST" || !strings.HasSuffix(cmd.Path, "/block") {
 		return fmt.Errorf("%w: hub_block may only block a device", ErrScope)
@@ -268,6 +274,12 @@ func (v *Verifier) authorizeHubBlockLocked(cmd Command, now time.Time) error {
 	if v.bundle.IsProtected(mac) || v.protected[normaliseMAC(mac)] {
 		return fmt.Errorf("%w: %s", ErrProtected, mac)
 	}
+	return v.hubRateLocked(now)
+}
+
+// hubRateLocked is the narrow key's budget, blocks and authorisations
+// together.
+func (v *Verifier) hubRateLocked(now time.Time) error {
 	recent := 0
 	for _, t := range v.hubBlocks {
 		if now.Sub(t) < v.HubBlockWindow {

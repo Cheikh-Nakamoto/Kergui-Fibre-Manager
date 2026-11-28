@@ -3,6 +3,7 @@ package usecase
 import (
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -185,8 +186,14 @@ func TestHouseholdTexts_OneVocabulary(t *testing.T) {
 		PushTitle(oneDevice()), PushTitle(twoDevices()), ComposeAlert(oneDevice()), ComposeAlert(twoDevices()),
 		ComposePush(oneDevice()), ComposePush(twoDevices()), ComposeOptInConfirmation(""),
 	}
+	// The reserved Wi-Fi (#109) speaks the owner's words (#111): « Réservé à
+	// la maison », « Ouvert avec mot de passe », « Ajout d'appareil ».
+	texts = append(texts, ComposeWiFiLeftOpen(), PushTitleWiFiLeftOpen, ComposePushWiFiLeftOpen(), ComposeReservedWiFi)
 	for _, d := range twoDevices().Devices {
-		texts = append(texts, ComposeApproved(d), ComposeApproveFailed(d))
+		texts = append(texts, ComposeApproved(d), ComposeApproveFailed(d), ComposeAdmitPending(d))
+		for _, reason := range []string{"not_arrived", "window_over", "unverified", "owner_at_home", "other"} {
+			texts = append(texts, ComposeAdmitRefused(d, reason))
+		}
 	}
 	for _, text := range texts {
 		low := strings.ToLower(text)
@@ -195,8 +202,20 @@ func TestHouseholdTexts_OneVocabulary(t *testing.T) {
 				t.Errorf("%q says %q", text, word)
 			}
 		}
+		// In everyday French a « Wi-Fi ouvert » has no password and a
+		// « Wi-Fi fermé » is off (#111, R2; the app's vocabulary test).
+		if closedOrOpen.MatchString(text) {
+			t.Errorf("%q names the reserved Wi-Fi « ouvert / fermé »", text)
+		}
+	}
+	if ComposeReservedWiFi != "Votre Wi-Fi est réservé à la maison : ouvrez Kergui et touchez Ajouter un appareil." {
+		t.Errorf("R11 = %q", ComposeReservedWiFi)
 	}
 }
+
+// closedOrOpen is the app's rule (mobile/src/__tests__/vocabulary.test.ts),
+// plus « resté ouvert » without its « avec mot de passe ».
+var closedOrOpen = regexp.MustCompile(`(?i)wi-fi (ouvert|fermé)|(fermer|ouvrir) (mon|votre|le) wi-fi|en fermant le wi-fi|resté ouvert(\.|,|$| [^a])`)
 
 // TestNameOf_SharedWithTheApp: the app guesses what a device is with the same
 // words (mobile/src/lib/deviceName.ts, audit H5), and its Jest test reads the

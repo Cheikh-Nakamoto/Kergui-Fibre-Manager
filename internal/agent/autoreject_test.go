@@ -114,6 +114,9 @@ type fakeHub struct {
 	bundleVer uint64
 	// paused is what each heartbeat said of the pause (yield_test.go).
 	paused []bool
+	// lock is what each heartbeat said of the reserved Wi-Fi
+	// (wifilock_test.go): state and deadline.
+	lock [][2]string
 }
 
 func (h *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -125,6 +128,7 @@ func (h *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		h.autoReject = append(h.autoReject, req.AutoReject)
 		h.paused = append(h.paused, req.Paused)
+		h.lock = append(h.lock, [2]string{req.WiFiLock, req.WiFiLockUntil})
 		_ = json.NewEncoder(w).Encode(heartbeatResponse{Lease: leaseActive, Epoch: 1, TTLSeconds: 60,
 			BundleVersion: max(h.bundleVer, 1), PolicyVersion: h.policyVer, CredentialVersion: h.credsVer})
 	case "GET /relay/v1/trust":
@@ -141,6 +145,17 @@ func (h *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// lastLock is the reserved Wi-Fi as the last heartbeat said it.
+func (h *fakeHub) lastLock() (state, until string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.lock) == 0 {
+		return "", ""
+	}
+	l := h.lock[len(h.lock)-1]
+	return l[0], l[1]
 }
 
 func (h *fakeHub) beats() []bool {

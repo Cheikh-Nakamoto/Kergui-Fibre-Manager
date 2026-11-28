@@ -52,6 +52,19 @@ var allowed = []route{
 	// box work: it runs while the relay is paused for the owner at home,
 	// and does not take the box back from them.
 	{method: http.MethodPost, pattern: RouteLabels, kind: kindLabels},
+	// The reserved Wi-Fi (RFC-007 D9, #109). The read runs on an unverified
+	// box model like the Wi-Fi deny list; the writes wait for wifi_lock_write
+	// to be validated on hardware (#96), the close's preview excepted.
+	{method: http.MethodGet, pattern: RouteWiFiLock, op: opWiFiLock},
+	{method: http.MethodPost, pattern: RouteWiFiLock + "/close", kind: kindLockClose, op: opWiFiLockWrite},
+	{method: http.MethodPost, pattern: RouteWiFiLock + "/open", op: opWiFiLockWrite},
+	{method: http.MethodPost, pattern: RouteWiFiLock + "/window", op: opWiFiLockWrite},
+	// A co-owner away from home authorises a new phone (D10), or takes an
+	// authorisation back; and WhatsApp « OK » during an add window (D9),
+	// the one approval the hub's narrow key may ask for (wifilock.go). The
+	// relay runs them itself, on the box side only (wifilock.go).
+	{method: http.MethodPut, pattern: "/api/approvals/+", kind: kindApproval, op: opWiFiLockWrite},
+	{method: http.MethodDelete, pattern: "/api/approvals/+", kind: kindApproval, op: opWiFiLockWrite},
 }
 
 // The whole-house routes, run by the relay itself (house.go).
@@ -69,6 +82,8 @@ const (
 	kindCut
 	kindRestore
 	kindLabels
+	kindLockClose
+	kindApproval
 )
 
 // route is one allowed call. "+" matches exactly one path segment, and
@@ -232,9 +247,19 @@ func (a *Agent) run(ctx context.Context, q *queuedCommand) (int, []byte) {
 		return http.StatusServiceUnavailable, refusalCode(err, "lease_expired")
 	}
 	defer cancel()
+	// The hub's narrow key asking for an authorisation is WhatsApp « OK »:
+	// only for a device this relay saw arrive during the add window the
+	// owner signed (RFC-007 D9).
+	var win trust.WiFiWindow
+	if rt.kind == kindApproval && a.verifier.IsHubBlock(cmd.KeyID) {
+		if win, err = a.guardHubApproval(ctx, seg); err != nil {
+			a.log.Warnf("agent: %v", err)
+			return http.StatusForbidden, refusalCode(err, approvalRefusalCode(err))
+		}
+	}
 	// Fail closed for writes only (#96): an unvalidated read cannot harm the
 	// box, while an unvalidated write might do something other than asked.
-	if rt.op != "" && cmd.Method != http.MethodGet {
+	if rt.op != "" && cmd.Method != http.MethodGet && !isPreview(rt, q.Body) {
 		if err := a.requireVerified(ctx, rt.op); err != nil {
 			a.log.Warnf("agent: %v", err)
 			return http.StatusNotImplemented, refusalCode(err, "unverified")
@@ -256,6 +281,15 @@ func (a *Agent) run(ctx context.Context, q *queuedCommand) (int, []byte) {
 		return a.cutInternet(ctx)
 	case kindRestore:
 		return a.restoreInternet(ctx, q.Body)
+	case kindLockClose:
+		if !isPreview(rt, q.Body) {
+			if err := a.guardRelayKnown(ctx); err != nil {
+				a.log.Warnf("agent: %v", err)
+				return http.StatusConflict, refusalCode(err, "relay_unknown")
+			}
+		}
+	case kindApproval:
+		return a.approval(ctx, cmd.Method, seg, win.APs)
 	}
 	if cmd.Method == http.MethodGet && rt.pattern == "/api/usage" {
 		// The counters move between two reads: take a sample first, so the
@@ -264,7 +298,11 @@ func (a *Agent) run(ctx context.Context, q *queuedCommand) (int, []byte) {
 			a.log.Warnf("agent: usage sample returned %d %s", status, body)
 		}
 	}
-	return a.call(ctx, cmd.Method, cmd.Path, q.Body)
+	status, body := a.call(ctx, cmd.Method, cmd.Path, q.Body)
+	if status < 300 && cmd.Method == http.MethodPost && rt.targetsDevice && strings.HasSuffix(rt.pattern, "/block") {
+		a.dropFromAllowList(ctx, seg)
+	}
+	return status, body
 }
 
 // guardDevice applies RFC-005's design rule 5: never cut the relay, and
@@ -331,6 +369,7 @@ func (a *Agent) deviceMACs(ctx context.Context) ([]string, error) {
 	for _, d := range devices {
 		out = append(out, d.MAC.String())
 	}
+	a.noteSeen(out)
 	return out, nil
 }
 

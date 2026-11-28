@@ -86,6 +86,11 @@ type heartbeatRequest struct {
 	AutoReject bool   `json:"autoReject"`
 	// Paused: the relay yielded the box to the owner at home (#94).
 	Paused bool `json:"paused"`
+	// WiFiLock is the reserved Wi-Fi as the relay read it (closed, open,
+	// window, or nothing), WiFiLockUntil the add window's deadline (RFC
+	// 3339) when it says window (RFC-007 D9, #109).
+	WiFiLock      string `json:"wifiLock"`
+	WiFiLockUntil string `json:"wifiLockUntil"`
 }
 
 type heartbeatResponse struct {
@@ -110,7 +115,7 @@ func (h *Handler) heartbeat(w http.ResponseWriter, r *http.Request) {
 	out, err := h.Heartbeat.Execute(r.Context(), agent, domain.Report{
 		SSID: req.WiFi.SSID, BSSID: req.WiFi.BSSID, RouterPin: req.RouterIdentity.Pin,
 		LANIP: req.LANIP, Version: req.Version, Released: req.Released, AutoReject: req.AutoReject,
-		Paused: req.Paused,
+		Paused: req.Paused, WiFiLock: wifiLockState(req.WiFiLock), WiFiLockUntil: stampOrZero(req.WiFiLockUntil),
 	})
 	if err != nil {
 		response.Error(w, mapErr(err))
@@ -122,6 +127,24 @@ func (h *Handler) heartbeat(w http.ResponseWriter, r *http.Request) {
 		Reason: out.Reason, BundleVersion: out.BundleVersion, CredentialVersion: out.CredentialVersion,
 		PolicyVersion: out.PolicyVersion,
 	})
+}
+
+// wifiLockState keeps one of the three states a relay may report, and
+// nothing else: the hub stores it and words messages from it.
+func wifiLockState(s string) string {
+	switch s {
+	case domain.WiFiLockClosed, domain.WiFiLockOpen, domain.WiFiLockWindow:
+		return s
+	}
+	return ""
+}
+
+func stampOrZero(s string) time.Time {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}
+	}
+	return t.UTC()
 }
 
 type commandResponse struct {

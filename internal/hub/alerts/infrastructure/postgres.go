@@ -340,3 +340,17 @@ func (r *Repo) Forget(ctx context.Context, token string) error {
 	}
 	return nil
 }
+
+// ClaimWiFiLeftOpen implements domain.Repository: one row per household and
+// add window deadline (RFC-007 D9, #109).
+func (r *Repo) ClaimWiFiLeftOpen(ctx context.Context, tenantID string, until, now time.Time) (bool, error) {
+	tag, err := r.db(ctx).Exec(ctx,
+		`INSERT INTO hub_wifi_left_open (tenant_id, window_until, sent_at)
+		 VALUES ($1, $2, $3)
+		 ON CONFLICT (tenant_id, window_until) DO NOTHING`,
+		tenantID, until.UTC(), now)
+	if err != nil {
+		return false, fmt.Errorf("alerts: claim the Wi-Fi left open: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}

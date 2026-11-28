@@ -103,6 +103,10 @@ type Report struct {
 	// session at home (#94): it keeps the lease, so no other relay takes
 	// the box from the owner, but does no box work until they leave.
 	Paused bool
+	// WiFiLock is the reserved Wi-Fi as the relay last read it (wifilock.go)
+	// and WiFiLockUntil the add window's deadline when it says window.
+	WiFiLock      string
+	WiFiLockUntil time.Time
 }
 
 // Presence is one relay's last heartbeat, as the hub stored it.
@@ -117,6 +121,9 @@ type Presence struct {
 	AutoReject bool
 	// Paused is what its last heartbeat said (Report.Paused).
 	Paused bool
+	// WiFiLock is what its last heartbeat said of the reserved Wi-Fi
+	// (Report.WiFiLock, Report.WiFiLockUntil).
+	WiFiLock WiFiLock
 }
 
 // Fresh reports whether this presence still counts as a candidate.

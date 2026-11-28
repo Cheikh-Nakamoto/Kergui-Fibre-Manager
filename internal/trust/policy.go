@@ -32,6 +32,9 @@ type Policy struct {
 	AutoReject AutoRejectPolicy `json:"auto_reject"`
 	// Entitlement is the token the app holds for this box ("" for none).
 	Entitlement string `json:"entitlement,omitempty"`
+	// WiFiWindow is the closed Wi-Fi's add window the owner opened (RFC-007
+	// D9, wifiwindow.go), nil when none runs.
+	WiFiWindow *WiFiWindow `json:"wifi_window,omitempty"`
 }
 
 // AutoRejectPolicy is the auto-reject rule as the owner set it on the phone.

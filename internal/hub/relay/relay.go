@@ -95,7 +95,7 @@ func New(cfg Config) *Module {
 		Handler: &handler.Handler{
 			Guard:      cfg.Guard,
 			Tokens:     cfg.Tokens,
-			Heartbeat:  usecase.Heartbeat{Leases: repo, Trust: cfg.Trust, IsOwner: cfg.IsOwner, Now: usecase.Clock(now), Timings: cfg.Timings},
+			Heartbeat:  usecase.Heartbeat{Leases: repo, Trust: cfg.Trust, IsOwner: cfg.IsOwner, Now: usecase.Clock(now), Timings: cfg.Timings, Log: log},
 			Queue:      usecase.Queue{Commands: repo, Leases: repo, Waiters: waiters, Now: usecase.Clock(now)},
 			Snapshots:  usecase.Snapshots{Repo: repo, Now: usecase.Clock(now), Sink: cfg.Snapshots, Log: log},
 			Enforcer:   usecase.AutoRejectEnforcer{Leases: repo, Now: usecase.Clock(now), Timings: cfg.Timings},
@@ -107,6 +107,17 @@ func New(cfg Config) *Module {
 			CallerWait: wait,
 		},
 	}
+}
+
+// SetWiFiLeftOpen wires what tells a household its Wi-Fi stayed open after
+// an add window (RFC-007 D9): the alerts module's, built after this one.
+func (m *Module) SetWiFiLeftOpen(f func(ctx context.Context, tenantID string, until time.Time) error) {
+	m.Handler.Heartbeat.LeftOpen = f
+}
+
+// WiFiLock is the household's reserved Wi-Fi as its relay last said it.
+func (m *Module) WiFiLock(ctx context.Context, tenantID string) (domain.WiFiLock, error) {
+	return m.Repo.WiFiLock(ctx, tenantID)
 }
 
 // RegisterRoutes mounts the household routes (kernel JWT required).

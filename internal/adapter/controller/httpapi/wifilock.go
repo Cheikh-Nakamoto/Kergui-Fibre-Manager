@@ -20,6 +20,13 @@ import (
 //	POST /api/wifi/lock/open     free, even with a lapsed pass
 //	POST /api/wifi/lock/window   {"action": "open" | "extend" | "close"}: open and extend Max
 //
+// The relay's own calls (internal/agent/wifilock.go), which it makes on the
+// box side of what the household signed, and which are not on its allow-list:
+//
+//	POST /api/wifi/lock/admit     {"mac", "aps"}: one address added (« OK » in a window, a co-owner away)
+//	POST /api/wifi/lock/withdraw  {"mac"}: one address taken off (« 1 » on a reserved Wi-Fi)
+//	POST /api/wifi/lock/reclose   {"aps"}: the signed window's networks closed again at its deadline
+//
 // « Refermer maintenant » (window "close") is not gated: it only does early
 // what the deadline does anyway, for free, a few minutes later. Neither is the
 // re-close at the deadline, which runs on every device listing (TickIfDue).
@@ -287,4 +294,80 @@ func (s *Server) trustThroughLock(ctx context.Context, mac domain.MAC, cutWiFi b
 		s.svc.Logger.Warnf("état du Wi-Fi fermé illisible : %v", err)
 	}
 	return on
+}
+
+// relayLockRequest is the body of the relay's own calls.
+type relayLockRequest struct {
+	MAC string   `json:"mac"`
+	APs []string `json:"aps"`
+}
+
+// relayLock decodes a relay call; false means it answered.
+func (s *Server) relayLock(w http.ResponseWriter, r *http.Request, needMAC bool) (relayLockRequest, domain.MAC, bool) {
+	var req relayLockRequest
+	if err := decodeOptional(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return req, domain.MAC{}, false
+	}
+	if s.svc.WiFiLock == nil {
+		s.writeErr(w, domain.ErrNotImplemented)
+		return req, domain.MAC{}, false
+	}
+	if !needMAC {
+		return req, domain.MAC{}, true
+	}
+	mac, err := domain.ParseMAC(req.MAC)
+	if err != nil {
+		s.writeErr(w, err)
+		return req, domain.MAC{}, false
+	}
+	return req, mac, true
+}
+
+func (s *Server) wifiLockAdmit(w http.ResponseWriter, r *http.Request) {
+	req, mac, ok := s.relayLock(w, r, true)
+	if !ok {
+		return
+	}
+	done, err := s.svc.WiFiLock.Admit(r.Context(), s.filterInput(), mac, req.APs)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	if done {
+		s.changed()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"mac": mac.String(), "admitted": done})
+}
+
+func (s *Server) wifiLockWithdraw(w http.ResponseWriter, r *http.Request) {
+	_, mac, ok := s.relayLock(w, r, true)
+	if !ok {
+		return
+	}
+	done, err := s.svc.WiFiLock.Withdraw(r.Context(), s.filterInput(), mac)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	if done {
+		s.changed()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"mac": mac.String(), "withdrawn": done})
+}
+
+func (s *Server) wifiLockReclose(w http.ResponseWriter, r *http.Request) {
+	req, _, ok := s.relayLock(w, r, false)
+	if !ok {
+		return
+	}
+	done, err := s.svc.WiFiLock.EndWindowOn(r.Context(), s.filterInput(), req.APs)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	if done {
+		s.changed()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"reclosed": done})
 }

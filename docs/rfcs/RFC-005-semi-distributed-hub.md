@@ -609,7 +609,7 @@ couper (Basic) / rétablir (free).
 The relay's allow-list is now exactly: `GET devices`, `wifi/ssids`, `wifi/blocked`, `filter`,
 `usage`; `POST filter/toggle`, `devices/+/block`, `unblock`, `wifi-block`, `wifi-unblock`;
 `PATCH wifi/ssids/+`; `POST internet/cut`, `internet/restore` (`TestAllowList_IsExactlyIssue50`;
-`POST labels` joined it with #95).
+`POST labels` joined it with #95; the reserved Wi-Fi's routes with #109, below).
 
 | # | Departure | Why |
 |---|---|---|
@@ -730,6 +730,49 @@ the box; a malformed set or a stranger's key is refused), `internal/adapter/pers
 and jest `labels.test.tsx` (the merge; the owner's names sent to a new relay, again when it is
 behind; a rename through the relay lands in the owner's core; the Devices tab away shows the owner's
 names; a member sees them).
+
+## The reserved Wi-Fi through the relay (#109, RFC-007 D9)
+
+Six routes join the allow-list on purpose (`TestAllowList_IsExactlyIssue50`): `GET /api/wifi/lock`
+(op `wifi_lock`, a read: it runs on an unverified box model), `POST /api/wifi/lock/close`,
+`/open`, `/window`, and `PUT` / `DELETE /api/approvals/+` (op `wifi_lock_write`). The writes
+are refused with 501 `unverified` (#96) until `wifi_lock_write` is validated on hardware (live
+session #101); the close's preview (`{"preview": true}`) writes nothing and runs. The relay runs
+`PUT` / `DELETE /api/approvals/+` itself, on the box side only, through its own calls
+`POST /api/wifi/lock/admit | withdraw | reclose` (in `httpapi`, never on the allow-list): one
+address added or taken off, every other rule kept — the relay never rebuilds the allow list from
+a list of its own.
+
+- **Closing from away**: `POST /api/wifi/lock/close` needs the relay to know its own address on
+  the box (409 `relay_unknown` otherwise): the use case puts it in the allow list.
+- **The relay's address**: it marks its own entry `"Relay": true` in the device list it signs;
+  the owner's core, once the signature checks out against the bundle, keeps that address among
+  the box's relays (`/api/relay-devices`), so a close lets the relay in.
+- **The add window** is signed by the owner's phone in the relay policy (`wifi_window`: box =
+  the bundle's router pin, the networks, start, deadline, 15 min at most), again for each
+  « Encore 5 min »; « Refermer maintenant » and « Rouvrir » withdraw it. At the deadline the relay
+  closes those networks again (`reclose`, itself first in the list if missing), once. Its
+  heartbeat carries `wifiLock: closed | open | window` and `wifiLockUntil` (omitted on a box
+  without it); `window` means the box still leaves the signed window's networks open, deadline
+  passed or not.
+- **« Votre Wi-Fi est resté ouvert »**: 10 minutes past that deadline, the lease holder still
+  saying `window`, the hub tells the household once per deadline (`hub_wifi_left_open`), on
+  WhatsApp and in a notification.
+- **WhatsApp « OK »**: Wi-Fi open, as before. Reserved and no window running: « Votre Wi-Fi est
+  réservé à la maison : ouvrez Kergui et touchez Ajouter un appareil. », nothing recorded. During
+  the window: the hub's narrow key (`hub_block`, which may now also sign `PUT
+  /api/approvals/{mac}`, within the same rate limit) asks the relay, which runs it only for a
+  device it saw arrive itself (absent from its previous device list, present since a moment inside
+  the signed window) while that window runs; the approval is recorded on the hub only once the
+  relay says the box took it.
+- **« 1 »** is « Couper internet »; on a reserved Wi-Fi the relay also takes the device off the
+  allow list (never a relay nor a protected device, #106), and the hub withdraws its approval.
+
+| # | Departure | Why |
+|---|---|---|
+| 55 | The window rides in the relay policy, not a new signed object | It is already owner-signed, versioned forward and carried by the hub; a new version per « Encore 5 min » is what « signed again » means. Only the owner's phone can sign it, so a co-owner's window is not relayed. |
+| 56 | The relay's first device list is a baseline: nothing in it « arrived » | A relay that restarts during a window cannot tell who joined before it looked; refusing is the safe side, the app still authorises. |
+| 57 | The relay re-closes the signed window's networks even if the owner reopened them and the policy did not reach it | It cannot tell a window left open from an « Rouvrir » it did not hear of; the result is the household's last reservation, with its own phone in it. |
 
 ## Milestones
 

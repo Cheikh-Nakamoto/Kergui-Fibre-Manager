@@ -129,4 +129,8 @@ type Repository interface {
 	// that was sent to that number. With several open and none quoted it
 	// returns ErrAmbiguousAlert.
 	AlertForReply(ctx context.Context, phone Phone, quotedProviderID string, now time.Time) (Alert, error)
+	// ClaimWiFiLeftOpen records that the household is told its Wi-Fi stayed
+	// open after the add window that ended at until (RFC-007 D9). It reports
+	// whether this call is the one that recorded it: told once per window.
+	ClaimWiFiLeftOpen(ctx context.Context, tenantID string, until, now time.Time) (bool, error)
 }

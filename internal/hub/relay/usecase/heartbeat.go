@@ -26,6 +26,12 @@ type Heartbeat struct {
 	IsOwner OwnerLookup
 	Now     Clock
 	Timings domain.Timings
+	// LeftOpen tells the household its Wi-Fi stayed open after an add
+	// window (RFC-007 D4, D9): called on each heartbeat of the lease holder
+	// that says so, with the window's deadline; it tells once per deadline.
+	// Optional. Its failure never fails the heartbeat.
+	LeftOpen func(ctx context.Context, tenantID string, until time.Time) error
+	Log      Logger
 }
 
 // TrustReader is the slice of the agents module the relay needs: the
@@ -85,6 +91,12 @@ func (uc Heartbeat) Execute(ctx context.Context, agent *agentsdomain.Agent, rep 
 
 	res := HeartbeatResult{
 		State: out.State, Epoch: out.Epoch, RetryAfter: out.RetryAfter, Reason: out.Reason,
+	}
+	// Only the relay on the box speaks for it.
+	if until, left := domain.WiFiLeftOpen(rep, now); left && out.State == domain.StateActive && uc.LeftOpen != nil {
+		if err := uc.LeftOpen(ctx, agent.TenantID, until); err != nil && uc.Log != nil {
+			uc.Log.Warn("relay: could not tell the household its Wi-Fi stayed open", "tenant_id", agent.TenantID, "error", err)
+		}
 	}
 	if out.State == domain.StateActive {
 		res.TTL = out.ExpiresAt.Sub(now)

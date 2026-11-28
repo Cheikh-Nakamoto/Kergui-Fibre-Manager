@@ -80,8 +80,37 @@ func (a *Agent) pushSnapshot(ctx context.Context, job *snapshotJob) error {
 
 // buildDevices keeps H1's body: the /api/devices JSON exactly as the app
 // already receives it.
+//
+// Two additions (#109): the relay marks its own entry "Relay": true, which is
+// how the owner's core learns its address for the reserved Wi-Fi, and it
+// notes who is there on the way: an add window's « OK » is only for a device
+// it saw arrive (wifilock.go). Every other field is kept byte for byte.
 func buildDevices(a *Agent, ctx context.Context) ([]byte, error) {
-	return a.read(ctx, "/api/devices")
+	body, err := a.read(ctx, "/api/devices")
+	if err != nil {
+		return nil, err
+	}
+	var devices []map[string]json.RawMessage
+	if json.Unmarshal(body, &devices) != nil {
+		return body, nil
+	}
+	own := a.relayMAC(ctx)
+	macs := make([]string, 0, len(devices))
+	for _, d := range devices {
+		var mac domain.MAC
+		if json.Unmarshal(d["MAC"], &mac) != nil {
+			continue
+		}
+		macs = append(macs, mac.String())
+		if own != "" && sameMAC(own, mac.String()) {
+			d["Relay"] = json.RawMessage("true")
+		}
+	}
+	a.noteSeen(macs)
+	if own == "" {
+		return body, nil
+	}
+	return json.Marshal(devices)
 }
 
 // buildObservations reports everything one poll says about each station, with

@@ -28,6 +28,14 @@ jest.mock('expo-secure-store', () => ({
 }));
 jest.mock('../alerts/alerts', () => ({ checkNewDevices: async () => 0, enforceAutoReject: async () => 0 }));
 jest.mock('../licensing/config', () => ({ config: { hubUrl: '', publicKeys: [] } }));
+// The owner's phone signs the add window for the relay (#109): each window
+// action and the reopening publish the relay policy at once.
+const mockSyncPolicy = jest.fn(async (_o?: { force?: boolean; demo?: boolean }) => 'skipped');
+jest.mock('../features/relayPolicy', () => ({
+  syncRelayPolicy: (o?: { force?: boolean; demo?: boolean }) => mockSyncPolicy(o),
+  refreshEnforcer: async () => 'phone',
+  forgetRelayPolicy: () => undefined,
+}));
 
 import KerguiCore from '../../modules/kergui-core';
 import Devices from '../app/(tabs)/devices';
@@ -370,9 +378,15 @@ describe('the panel: nothing changes without a second gesture', () => {
     await press(byId(r, 'lock-extend'));
     await settle(() => calls('POST', '/api/wifi/lock/window').length > 0);
     expect(JSON.parse(calls('POST', '/api/wifi/lock/window')[0][2])).toEqual({ action: 'extend' });
+    // « Encore 5 min » is signed again for the relay (#109).
+    await settle(() => mockSyncPolicy.mock.calls.some(([o]) => o?.force === true));
+    expect(mockSyncPolicy).toHaveBeenCalledWith(expect.objectContaining({ force: true }));
+    mockSyncPolicy.mockClear();
     await press(byId(r, 'lock-close-now'));
     await settle(() => calls('POST', '/api/wifi/lock/window').length > 1);
     expect(JSON.parse(calls('POST', '/api/wifi/lock/window')[1][2])).toEqual({ action: 'close' });
+    await settle(() => mockSyncPolicy.mock.calls.some(([o]) => o?.force === true));
+    expect(mockSyncPolicy).toHaveBeenCalledWith(expect.objectContaining({ force: true }));
     // The password typed is never sent to the core.
     expect(request.mock.calls.some(([, , b]) => String(b).includes('motdepasse-maison'))).toBe(false);
   });
