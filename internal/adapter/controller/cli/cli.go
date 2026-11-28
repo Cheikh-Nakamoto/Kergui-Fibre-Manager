@@ -106,6 +106,10 @@ type App struct {
 	Out     io.Writer
 	Err     io.Writer
 	Version string
+
+	// routeIP finds this machine's address towards the box when the relay
+	// is not given --relay-ip (#137); nil is httpkit.RouteIP. A test fakes it.
+	routeIP func(baseURL string) domain.IP
 }
 
 // New builds the app with stdout/stderr and the given builder.
@@ -354,7 +358,7 @@ func (a *App) cmdServe(ctx context.Context, args []string) int {
 		fs.StringVar(&addr, "addr", "127.0.0.1:8080", "listen address for the REST API")
 		fs.StringVar(&hubURL, "hub", "", "also relay for a household on this hub (see `kergui hub enroll`)")
 		fs.StringVar(&agentToken, "agent-token", "", "relay token; prefer "+EnvAgentToken+", a flag is visible in ps")
-		fs.StringVar(&relayIP, "relay-ip", "", "this machine's LAN address, so the relay never cuts itself")
+		fs.StringVar(&relayIP, "relay-ip", "", "this machine's LAN address, so the relay never cuts itself nor chases the owner's phone (default: auto-detect)")
 		fs.DurationVar(&meterEvery, "meter-interval", 5*time.Minute, "traffic sampling interval (0 disables metering)")
 		fs.BoolVar(&cap.enabled, "captive", false, "run the captive DNS (:53) and portal (:80) on the LAN address")
 		fs.StringVar(&cap.lanIP, "lan-ip", "", "this machine's LAN address for the captive portal (default: auto-detect)")

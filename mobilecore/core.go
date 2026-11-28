@@ -281,7 +281,7 @@ func Open(dataDir, vaultKey string, logger Logger) (*Core, error) {
 
 	meterClock := &swapClock{now: time.Now}
 	usage := sqlite.NewUsageRepo(db)
-	self := &selfLocator{find: routeIP}
+	self := &selfLocator{find: httpkit.RouteIP}
 	// RFC-007 D6: the stale rules go once a day after a device list, and
 	// right before a block the full list would refuse.
 	// #113: the core never cuts this phone off the box — neither a block,

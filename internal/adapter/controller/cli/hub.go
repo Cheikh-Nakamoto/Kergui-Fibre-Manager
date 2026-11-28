@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/adapter/router/httpkit"
@@ -15,6 +16,7 @@ import (
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/infra/config"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/trust"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/usecase"
+	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/usecase/port"
 )
 
 // agentStateID is the vault id the relay's own secrets live under. It is
@@ -195,6 +197,7 @@ func (a *App) startRelay(ctx context.Context, svc *Services, handler http.Handle
 	store := &overrideState{inner: vaultState{ctx: ctx, vault: svc.Vault}, data: state}
 
 	routerURL := cfg.Router
+	lanIP = a.relayLANIP(lanIP, routerURL, svc.Logger)
 	opts := a.options(cfg)
 	opts.Preempt = yield.AllowPreempt
 	var rule agent.AutoRejecter
@@ -281,6 +284,38 @@ func (a *App) startRelay(ctx context.Context, svc *Services, handler http.Handle
 		svc.Logger.Infof("relay: connected to the hub %s for household %s", hubURL, state.TenantID)
 	}
 	return nil
+}
+
+// relayLANIP is the relay's own address on the box's network: the
+// --relay-ip flag, else the address this machine routes the box through
+// (#137). The relay yields the box to the owner's phone at home only when it
+// knows it (#94): without it, it cannot tell its own stale session from the
+// owner's and keeps evicting, so that is said at startup rather than left
+// silent.
+func (a *App) relayLANIP(flag, routerURL string, log port.Logger) string {
+	if ip := strings.TrimSpace(flag); ip != "" {
+		return ip
+	}
+	find := a.routeIP
+	if find == nil {
+		find = httpkit.RouteIP
+	}
+	if ip := find(routerURL); !ip.IsZero() {
+		if log != nil {
+			log.Infof("relay: this machine's LAN address %s (detected towards the box %s; --relay-ip overrides it)", ip, routerURL)
+		}
+		return ip.String()
+	}
+	msg := fmt.Sprintf("relay: this machine's LAN address towards the box %s was not found: "+
+		"the relay cannot yield the box to the owner's phone at home and will take its session over; "+
+		"pass --relay-ip", routerURL)
+	if log != nil {
+		log.Warnf("%s", msg)
+	}
+	if a.Err != nil {
+		fmt.Fprintln(a.Err, msg)
+	}
+	return ""
 }
 
 // overrideState lets a flag override the stored token for one run without

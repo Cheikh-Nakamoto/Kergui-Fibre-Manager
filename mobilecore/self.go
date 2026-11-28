@@ -2,8 +2,6 @@ package mobilecore
 
 import (
 	"context"
-	"net"
-	"net/url"
 	"strings"
 	"sync"
 
@@ -101,32 +99,4 @@ func (s *selfLocator) set(find func(string) domain.IP) {
 	s.mu.Lock()
 	s.find = find
 	s.mu.Unlock()
-}
-
-// routeIP is the local address the system would use to reach the box. A UDP
-// "connection" sends nothing: it only asks the routing table which interface
-// and address go there.
-func routeIP(baseURL string) domain.IP {
-	u, err := url.Parse(baseURL)
-	if err != nil || u.Hostname() == "" {
-		return domain.IP{}
-	}
-	port := u.Port()
-	if port == "" {
-		port = "80"
-	}
-	conn, err := net.Dial("udp", net.JoinHostPort(u.Hostname(), port))
-	if err != nil {
-		return domain.IP{}
-	}
-	defer func() { _ = conn.Close() }()
-	addr, ok := conn.LocalAddr().(*net.UDPAddr)
-	if !ok {
-		return domain.IP{}
-	}
-	ip, err := domain.ParseIP(addr.IP.String())
-	if err != nil {
-		return domain.IP{}
-	}
-	return ip
 }

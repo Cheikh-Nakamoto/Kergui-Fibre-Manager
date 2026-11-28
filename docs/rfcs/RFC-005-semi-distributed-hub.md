@@ -658,7 +658,10 @@ The owner decided: the owner's direct session comes first.
   whatever holds it. Without one, the relay looks again after `YieldBackoff` (2 min): one login,
   and it pauses again if the owner is still on the box, or carries on if the session has gone. A
   relay that does not know its LAN IP never yields (it could not tell its own session from the
-  owner's).
+  owner's). Both relays find it themselves: the address the machine routes the box through
+  (`httpkit.RouteIP`, a UDP "connection" that sends nothing). The PC relay takes `--relay-ip`
+  first and logs the address it detected; one that finds none says so at startup (#137 — seen on
+  2026-11-28: a PC relay started without `--relay-ip` evicted the owner's phone at home).
 - **The phone relay's I/O lock** (`mobilecore`, `ioLock`) is now waited on only as long as the
   relay's lease runs: a relay stuck behind the app's or the watch service's call no longer runs its
   round past the lease and misses its heartbeat.
@@ -676,7 +679,8 @@ The owner decided: the owner's direct session comes first.
 Tests: `internal/agent/yield_test.go` (the F6600P mock in its parking mode: the relay pauses
 instead of going offline, never logs in beside the owner while paused, a member's command waits, an
 owner command takes the box back, the backoff takes it back once the owner's session is gone),
-`internal/adapter/router/ztef6600p/yield_test.go`, `internal/hub/relay/domain/status_test.go`, and
+`internal/adapter/router/ztef6600p/yield_test.go`, `internal/adapter/controller/cli/relayip_test.go`
+(the PC relay without `--relay-ip`), `internal/hub/relay/domain/status_test.go`, and
 jest `ownerAtHome.test.tsx` (at home → local, away → relay, the switch both ways without an error
 on screen, a member stays on the relay, a paused relay).
 
