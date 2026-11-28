@@ -1,4 +1,4 @@
-import { core } from '../core/client';
+import { ApiError, core } from '../core/client';
 import { useSession } from '../session/store';
 
 // « Proprio prioritaire » (issue #94). The box keeps one admin session. At
@@ -40,4 +40,73 @@ export async function probeAtHome(timeoutMs = AT_HOME_TIMEOUT_MS): Promise<boole
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+// Walking out of the Wi-Fi (#136). One call at a time reaches the box, and a
+// read of a box that is gone waits for its timeout: one read that finds it
+// gone is enough. The others are not even tried — they fail at once, with
+// the same « router unreachable » — while the probe decides where the phone
+// is: until it finds the box again, while its last answer (every 20 s) says
+// the phone is away, and for a few seconds anyway when there is no probe to
+// ask (no relay).
+
+/** How long after a read found the box gone the next local reads skip it. */
+export const SKIP_AFTER_GONE_MS = 5000;
+/** How long the probe's « away » holds without another answer. */
+export const AWAY_HOLDS_MS = 30_000;
+
+/** The phone's link to the box, as the local reads and the probe found it. */
+export type BoxLink = {
+  /** A local read found the box gone. */
+  gone(): void;
+  /** The probe's answer. Returns true when the box is back after it was gone: read it again at once. */
+  probed(atHome: boolean): boolean;
+  /** Whether a local read of the box should not be tried now. */
+  skip(): boolean;
+  /** The error a skipped read fails with: the box is not there, as the read before found. */
+  skipped(): ApiError;
+};
+
+export function createBoxLink(now: () => number = Date.now): BoxLink {
+  let goneAt: number | null = null;
+  let awayAt: number | null = null;
+  return {
+    gone() {
+      goneAt = now();
+    },
+    probed(atHome) {
+      if (!atHome) {
+        awayAt = now();
+        return false;
+      }
+      const back = goneAt !== null || awayAt !== null;
+      goneAt = awayAt = null;
+      return back;
+    },
+    skip() {
+      const t = now();
+      return (awayAt !== null && t - awayAt < AWAY_HOLDS_MS) || (goneAt !== null && t - goneAt < SKIP_AFTER_GONE_MS);
+    },
+    skipped() {
+      return new ApiError(502, 'router unreachable (not tried: the box did not answer just before)');
+    },
+  };
+}
+
+// One per query client: the app has one; each test its own.
+const links = new WeakMap<object, BoxLink>();
+
+/** The box link of the app's query client. */
+export function boxLinkOf(qc: object): BoxLink {
+  let l = links.get(qc);
+  if (!l) {
+    l = createBoxLink();
+    links.set(qc, l);
+  }
+  return l;
+}
+
+/** A local read that did not reach the box: not on its Wi-Fi, or the box gone. */
+export function boxUnreachable(e: unknown): boolean {
+  return e instanceof ApiError && !e.pinMismatch && (e.status === 502 || e.status === 504 || e.status === 0);
 }

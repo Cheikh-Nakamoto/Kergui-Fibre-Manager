@@ -266,7 +266,7 @@ function hiddenWords(devices: Device[]): string | null {
 
 export default function Devices() {
   const view = useDevicesView();
-  const { error, isFetching, refetch, dataUpdatedAt } = view;
+  const { error, isFetching, refetch, dataUpdatedAt, heldAt } = view;
   // This phone (#86) and the owner's phones (#87) are not devices to watch:
   // out of the list, the counts and the filter tabs, with one line under the
   // list saying so.
@@ -276,7 +276,10 @@ export default function Devices() {
   const remote = view.data?.remote ?? null;
   const demo = useSession((s) => s.session?.mode === 'demo');
   // Away, and no relay to go through (#124): a page of its own, not a banner.
-  const away = !demo && !view.remote && !view.household && boxNotThere(error);
+  // A box that is not there twice running says so without waiting for the
+  // quiet tries again (#136): there is no relay to switch to.
+  const away =
+    !demo && !view.remote && !view.household && (boxNotThere(error) || (view.failureCount >= 2 && boxNotThere(view.failureReason)));
   const demoRelay = useDemoRemote((s) => s.relay);
   // The Wi-Fi deny list; null when the box cannot cut Wi-Fi access.
   const denied = useWiFiDenied();
@@ -299,7 +302,8 @@ export default function Devices() {
   // The closed Wi-Fi (#108): null on a box that cannot (D11), then the
   // « Autorisés » tab and the « Autorisé » state are hidden.
   const lock = useWiFiLock();
-  const capable = !!lock.data;
+  // Through the relay too (#136): the box's capability as last read at home.
+  const capable = lock.capable;
   const tones = useSemantic();
   const relays = useRelayDevices(capable);
   // Authorised devices the box no longer lists: still in the list, still a place.
@@ -360,13 +364,20 @@ export default function Devices() {
     return placesLine(count, lock.data.places, lock.data.places_known);
   }, [lock.data, listed, approvedMacs.data, relays.data]);
 
+  // The spinner is for a refresh the household asked for (#136): the
+  // background ones and their quiet tries again keep the list as it is.
+  const [pulled, setPulled] = useState(false);
   const refresh = () => {
-    void refetch();
-    void denied.refetch();
-    void held.refetch();
-    void lock.refetch();
-    if (capable) void approvedMacs.refetch();
+    setPulled(true);
+    void Promise.allSettled([
+      refetch(),
+      denied.refetch(),
+      held.refetch(),
+      lock.refetch(),
+      capable ? approvedMacs.refetch() : Promise.resolve(),
+    ]).finally(() => setPulled(false));
   };
+  const refreshing = pulled && isFetching;
 
   const counts = useMemo(() => {
     const all = data ?? [];
@@ -386,6 +397,13 @@ export default function Devices() {
       <View testID="devices-top" style={styles.topMark} />
       <ErrorBanner error={error} onRetry={refetch} />
       {remote ? <RemoteBanner remote={remote} /> : null}
+      {/* A list from before a switch or a failing refresh (#136): its time.
+          Through the relay the banner already says how old it is. */}
+      {heldAt && !remote ? (
+        <Muted variant="labelMedium" style={styles.summary} testID="devices-held">
+          {listLine(new Date(heldAt).toISOString())}
+        </Muted>
+      ) : null}
       {!remote && demo && demoRelay ? <DemoRemoteBanner relay={demoRelay} updatedAt={dataUpdatedAt} /> : null}
       <HouseInternet />
       {/* The Wi-Fi's card (« Réservé à la maison », « Gérer ») lives in the
@@ -422,7 +440,7 @@ export default function Devices() {
 
   if (away) {
     return (
-      <ScrollView refreshControl={<RefreshControl refreshing={isFetching} onRefresh={refresh} />}>
+      <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}>
         <AwayNoRelay onRetry={refresh} />
       </ScrollView>
     );
@@ -461,7 +479,7 @@ export default function Devices() {
             </>
           }
           keyboardShouldPersistTaps="handled"
-          refreshControl={<RefreshControl refreshing={isFetching} onRefresh={refresh} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
           ListEmptyComponent={!isFetching ? <Muted style={styles.empty}>{t('devices.allowedEmpty')}</Muted> : undefined}
         />
       ) : shownFilter === 'connected' ? (
@@ -479,7 +497,7 @@ export default function Devices() {
             ) : undefined
           }
           keyboardShouldPersistTaps="handled"
-          refreshControl={<RefreshControl refreshing={isFetching} onRefresh={refresh} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
           ListEmptyComponent={!isFetching ? <Muted style={styles.empty}>{t('devices.empty')}</Muted> : undefined}
         />
       ) : (
@@ -523,7 +541,7 @@ export default function Devices() {
               ) : null}
             </>
           }
-          refreshControl={<RefreshControl refreshing={isFetching} onRefresh={refresh} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
         />
       )}
       {/* « Bloqué · Annuler » until the next action (#111 R6). */}

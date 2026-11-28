@@ -23,6 +23,11 @@ type RouterOptions struct {
 	PinSHA256 string
 	// Timeout bounds each HTTP request. Zero means the gateway default.
 	Timeout time.Duration
+	// DialTimeout bounds the connection to the router alone, within
+	// Timeout. On a LAN the box accepts in milliseconds or not at all: a
+	// phone that left home (#136) learns it in this time rather than in
+	// Timeout. Zero leaves the connection bounded by Timeout only.
+	DialTimeout time.Duration
 	// SkipWriteVerify disables the read-after-write verification that confirms a
 	// block/unblock actually took effect on the router. Use only as an operator
 	// escape hatch when the router applies writes asynchronously.

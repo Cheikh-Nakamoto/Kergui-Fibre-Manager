@@ -1,0 +1,368 @@
+/* eslint-disable import/first -- the mocks must come before the modules they replace */
+// Walking out of the Wi-Fi and back in (#136, owner's live test of
+// 2026-11-28): the Devices tab never goes blank — the last list stays, with
+// its time, until the other side answers; a read that fails is tried again
+// quietly at 1, 2, 4, 8 s before « Réessayer » shows; one local read that
+// finds the box gone is enough, the others are not tried while the probe
+// decides; and through the relay the household's names, notes, marks and
+// authorisations are the ones of home. Fake clock, the app's own retry
+// policy.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act } from 'react';
+import { Text } from 'react-native';
+import { PaperProvider } from 'react-native-paper';
+import { createRoot, type Root, type TestInstance } from 'test-renderer';
+
+jest.mock('expo-router', () => ({
+  router: { push: jest.fn(), replace: jest.fn(), back: jest.fn() },
+  Stack: { Screen: () => null },
+  useLocalSearchParams: () => ({}),
+}));
+jest.mock('expo-secure-store', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'x',
+  getItemAsync: async () => null,
+  setItemAsync: async () => undefined,
+  deleteItemAsync: async () => undefined,
+}));
+jest.mock('../alerts/alerts', () => ({ checkNewDevices: async () => 0, enforceAutoReject: async () => 0 }));
+jest.mock('../features/relayPolicy', () => ({ syncRelayPolicy: async () => undefined }));
+jest.mock('../features/hubBackup', () => ({ hubBackup: { tick: async () => undefined, changed: () => undefined } }));
+jest.mock('../licensing/config', () => ({ config: { hubUrl: 'https://hub.test', publicKeys: [] } }));
+jest.mock('../licensing/household', () => ({
+  withHousehold: (run: (tok: string, id: string) => Promise<unknown>) => run('tok', 'T1'),
+}));
+const mockHub = {
+  trustBundle: jest.fn(),
+  routerDevices: jest.fn(),
+  relayStatus: jest.fn(),
+  routerCommand: jest.fn(),
+  command: jest.fn(),
+  inventory: jest.fn(),
+  declareOwnerDevice: jest.fn(),
+};
+jest.mock('../licensing/hub', () => ({
+  get hub() {
+    return mockHub;
+  },
+}));
+
+import KerguiCore from '../../modules/kergui-core';
+import Devices from '../app/(tabs)/devices';
+import { createBoxLink, SKIP_AFTER_GONE_MS } from '../features/atHome';
+import { queryRetry, retryable, retryDelay, RETRIES } from '../features/retry';
+import { RemoteCommandError } from '../core/remote';
+import { ApiError } from '../core/client';
+import { HubError } from '../licensing/api';
+import { t } from '../i18n';
+import { useAccount } from '../licensing/account';
+import { useEntitlement } from '../licensing/entitlement';
+import { useSession } from '../session/store';
+
+const core = KerguiCore as unknown as Record<string, jest.Mock>;
+const PIN = 'ab:cd:ef:01';
+const BOX = 'https://192.168.1.1';
+const BUNDLE = { payload: 'UA==', sig: 'Uw==', version: 3 };
+const PC = 'ac:bb:cc:00:00:22';
+const LOCAL_PC = 'Laptop-Local';
+const RELAY_PC = 'Laptop-Relais';
+
+function texts(node: TestInstance): string[] {
+  const out: string[] = [];
+  for (const c of node.children) {
+    if (typeof c === 'string') out.push(c);
+    else out.push(...texts(c));
+  }
+  return out;
+}
+
+const iconAsText = ({ name }: { name: string }) => <Text>{`icon:${name}`}</Text>;
+let root: Root | null = null;
+let qc: QueryClient | null = null;
+
+/** Moves the fake clock by ms, letting every promise it releases run. */
+async function tick(ms: number) {
+  await act(async () => {
+    jest.advanceTimersByTime(ms);
+  });
+  for (let i = 0; i < 8; i++) await act(async () => void (await Promise.resolve()));
+}
+
+/** Moves the clock in small steps until `until`, at most `max` ms; returns the time it took. */
+async function until(ok: () => boolean, max = 60_000, step = 100, each?: () => void): Promise<number> {
+  let spent = 0;
+  while (!ok() && spent < max) {
+    await tick(step);
+    spent += step;
+    each?.();
+  }
+  return spent;
+}
+
+async function render() {
+  // The app's own policy: retries 1, 2, 4, 8 s… (app/_layout.tsx).
+  const client = new QueryClient({ defaultOptions: { queries: { ...queryRetry, gcTime: 0 }, mutations: { retry: false, gcTime: 0 } } });
+  qc = client;
+  root = createRoot();
+  await act(async () => {
+    root!.render(
+      <QueryClientProvider client={client}>
+        <PaperProvider settings={{ icon: iconAsText }}>
+          <Devices />
+        </PaperProvider>
+      </QueryClientProvider>,
+    );
+  });
+  return root;
+}
+
+const byId = (r: Root, id: string) => r.container.queryAll((n) => n.props.testID === id)[0];
+const text = (r: Root) => texts(r.container).join('\n');
+const shows = (r: Root, ...names: string[]) => names.some((n) => text(r).includes(n));
+
+// Where the phone is.
+let home = true;
+// How the box answers a read at home: ok, or busy (the relay holds the session).
+let boxBusy = 0;
+// What reached the core, path by path.
+let calls: string[] = [];
+
+function device(name: string, extra: Record<string, unknown> = {}) {
+  return { MAC: PC, IP: '192.168.1.10', Hostname: name, CustomName: '', Vendor: '', SSID: 'MonWiFi-2G', Connected: true, Blocked: false, NewlySeen: false, ...extra };
+}
+
+const LOCK = {
+  state: 'open',
+  aps: [],
+  household_aps: [],
+  visitor_aps: [],
+  visitors_closed: false,
+  window: { until: '', minutes_left: 0, can_extend: false },
+  allowed: 0,
+  places: 32,
+  places_known: true,
+  found_open: false,
+  intended: false,
+  since: '',
+  cut: [],
+};
+
+// The core's answers: the box's routes need the box, the rest is the core's own.
+let labels: unknown[] = [];
+let approvedOnCore: string[] = [];
+let relayList: unknown[] = [];
+
+// Each test an hour after the last: what the app's modules cached for a
+// minute (approvals, owner's phones) is not carried over.
+let hour = 0;
+
+beforeEach(() => {
+  jest.useFakeTimers({ now: Date.parse('2026-11-28T10:00:00Z') + hour++ * 3_600_000, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+  home = true;
+  boxBusy = 0;
+  calls = [];
+  labels = [];
+  approvedOnCore = [];
+  relayList = [device(RELAY_PC)];
+  for (const m of Object.values(mockHub)) m.mockReset();
+  for (const k of ['request', 'certificateFingerprint', 'remoteRelays', 'openDeviceSnapshot', 'signRemoteRequest', 'verifyCommandResult']) core[k].mockReset();
+  core.certificateFingerprint.mockImplementation(async (url: string) => {
+    if (!home || url !== BOX) throw new Error('dial tcp 192.168.1.1:443: i/o timeout');
+    return PIN.toUpperCase();
+  });
+  core.request.mockImplementation(async (method: string, path: string) => {
+    calls.push(`${method} ${path}`);
+    const box = ['GET /api/devices', 'GET /api/wifi/blocked', 'GET /api/blocked', 'GET /api/wifi/lock', 'POST /api/usage/sample'].includes(`${method} ${path}`);
+    if (box && !home) return { status: 502, body: '{"error":"router unreachable: Client.Timeout exceeded"}' };
+    if (box && boxBusy > 0) {
+      boxBusy--;
+      return { status: 503, body: '{"error":"the box is busy"}' };
+    }
+    if (method === 'GET' && path === '/api/devices') return { status: 200, body: JSON.stringify([device(LOCAL_PC)]) };
+    if (method === 'GET' && path === '/api/wifi/blocked') return { status: 200, body: '[]' };
+    if (method === 'GET' && path === '/api/blocked') return { status: 200, body: '{"devices":[]}' };
+    if (method === 'GET' && path === '/api/wifi/lock') return { status: 200, body: JSON.stringify(LOCK) };
+    if (method === 'GET' && path === '/api/labels') return { status: 200, body: JSON.stringify({ labels }) };
+    if (method === 'POST' && path === '/api/labels') return { status: 200, body: '{"changed":[]}' };
+    if (method === 'GET' && path === '/api/approvals') return { status: 200, body: JSON.stringify({ macs: approvedOnCore, unsynced: [] }) };
+    if (path === '/api/approvals' || path === '/api/owner-devices') return { status: 200, body: '{}' };
+    return { status: 501, body: '{"error":"not implemented"}' };
+  });
+  useSession.setState({ session: { mode: 'router', routerUrl: BOX, pin: PIN } });
+  useAccount.setState({ account: { accountId: 'acc', phone: '+221770000001', sessionToken: 'kgs_x', expiresAt: '' } });
+  useEntitlement.setState({ boxId: 'ZTEG00000001' });
+
+  mockHub.trustBundle.mockResolvedValue(BUNDLE);
+  mockHub.inventory.mockResolvedValue({ approved: [], owner_devices: [] });
+  mockHub.routerDevices.mockImplementation(async () => ({ snapshot: { payload: 'cA==', sig: 'cw==' }, agentId: 'A1', asOf: new Date().toISOString() }));
+  mockHub.relayStatus.mockImplementation(async () => ({ state: 'active', agentId: 'A1', lastSeenAt: new Date().toISOString(), ageSeconds: 5 }));
+  core.remoteRelays.mockResolvedValue(JSON.stringify({ owner: true, relays: [{ agentId: 'A1', kind: 'phone' }] }));
+  core.openDeviceSnapshot.mockImplementation(async () => JSON.stringify({ agentId: 'A1', asOf: new Date().toISOString(), devices: relayList }));
+});
+
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  qc?.clear();
+  root = qc = null;
+  jest.useRealTimers();
+});
+
+describe('the retry policy', () => {
+  test('1 s, 2 s, 4 s, then every 8 s', () => {
+    expect([0, 1, 2, 3, 4, 5].map(retryDelay)).toEqual([1000, 2000, 4000, 8000, 8000, 8000]);
+    expect(RETRIES).toBeGreaterThanOrEqual(4);
+  });
+
+  test('only what may answer a moment later is tried again', () => {
+    expect(retryable(new ApiError(502, 'router unreachable'))).toBe(true);
+    expect(retryable(new ApiError(503, 'busy'))).toBe(true);
+    expect(retryable(new ApiError(504, 'timeout'))).toBe(true);
+    expect(retryable(new ApiError(0, 'core not open'))).toBe(true);
+    expect(retryable(new HubError(0, 'NETWORK', 'offline'))).toBe(true);
+    expect(retryable(new HubError(502, 'UPSTREAM' as never, 'bad gateway'))).toBe(true);
+    expect(retryable(new RemoteCommandError('expired'))).toBe(true);
+    // The same answer again: a refused password, a lock, a model that cannot, a changed box.
+    expect(retryable(new ApiError(401, 'bad password'))).toBe(false);
+    expect(retryable(new ApiError(403, 'not entitled', 'not_entitled'))).toBe(false);
+    expect(retryable(new ApiError(501, 'not supported'))).toBe(false);
+    expect(retryable(new ApiError(502, 'tls: pinned fingerprint mismatch'))).toBe(false);
+    expect(retryable(new HubError(401, 'SESSION_INVALID', 'sign in'))).toBe(false);
+    expect(retryable(new RemoteCommandError('relay_paused'))).toBe(false);
+    expect(retryable(new Error('?'))).toBe(false);
+  });
+});
+
+describe('one read that finds the box gone is enough', () => {
+  test('the next local reads are not tried for a moment, nor while the probe says away', () => {
+    let now = 0;
+    const link = createBoxLink(() => now);
+    expect(link.skip()).toBe(false);
+    link.gone();
+    expect(link.skip()).toBe(true);
+    now += SKIP_AFTER_GONE_MS + 1;
+    expect(link.skip()).toBe(false); // no probe to ask (no relay): tried again
+    link.probed(false);
+    now += 20_000;
+    expect(link.skip()).toBe(true); // the probe says away
+    expect(link.probed(true)).toBe(true); // back home: read again at once
+    expect(link.skip()).toBe(false);
+    expect(link.probed(true)).toBe(false);
+    expect(link.skipped().status).toBe(502);
+  });
+
+  test('leaving: the box is asked once, the probe at once, and the other reads wait for its answer', async () => {
+    const r = await render();
+    await until(() => shows(r, LOCAL_PC));
+    calls = [];
+    core.certificateFingerprint.mockClear();
+    home = false;
+    await act(async () => void qc!.invalidateQueries({ queryKey: ['devices'] }));
+    await act(async () => void qc!.invalidateQueries({ queryKey: ['wifi'] }));
+    await act(async () => void qc!.invalidateQueries({ queryKey: ['blocked'] }));
+    await until(() => shows(r, RELAY_PC), 10_000);
+    expect(core.certificateFingerprint).toHaveBeenCalled();
+    // One read of the box found it gone; the others it would have waited on
+    // were not even tried.
+    const boxReads = calls.filter((c) => ['GET /api/devices', 'GET /api/wifi/blocked', 'GET /api/blocked', 'GET /api/wifi/lock'].includes(c));
+    expect(boxReads.length).toBeLessThanOrEqual(2);
+  });
+});
+
+describe('the list never goes blank', () => {
+  test('leaving home: the box’s list stays until the relay’s, through a hub that misses its first answer', async () => {
+    const r = await render();
+    await until(() => shows(r, LOCAL_PC));
+    // The phone is changing networks: the hub's first answer is lost.
+    mockHub.routerDevices.mockRejectedValueOnce(new HubError(0, 'NETWORK', 'Network request failed'));
+    home = false;
+    let blank = 0;
+    await act(async () => void qc!.invalidateQueries({ queryKey: ['devices'] }));
+    const took = await until(() => shows(r, RELAY_PC), 30_000, 100, () => {
+      if (!shows(r, LOCAL_PC, RELAY_PC)) blank++;
+    });
+    expect(blank).toBe(0);
+    expect(shows(r, RELAY_PC)).toBe(true);
+    expect(took).toBeLessThan(30_000);
+    expect(text(r)).not.toContain(t('error.unreachable'));
+  });
+
+  test('coming home: the relay’s list stays until the box answers, even when the box is busy at first', async () => {
+    home = false;
+    const r = await render();
+    await until(() => shows(r, RELAY_PC));
+    home = true;
+    boxBusy = 2; // the relay still holds the box's session
+    let blank = 0;
+    const took = await until(() => shows(r, LOCAL_PC), 60_000, 100, () => {
+      if (!shows(r, LOCAL_PC, RELAY_PC)) blank++;
+    });
+    expect(blank).toBe(0);
+    expect(shows(r, LOCAL_PC)).toBe(true);
+    // The probe runs every 20 s: the box's list well within 30 s.
+    expect(took).toBeLessThan(30_000);
+    expect(byId(r, 'remote-banner')).toBeUndefined();
+  });
+
+  test('a refresh that fails is tried again at 1, 2, 4, 8 s, unseen while the list is shown; « Réessayer » after', async () => {
+    home = false;
+    const r = await render();
+    await until(() => shows(r, RELAY_PC));
+    const at: number[] = [];
+    mockHub.routerDevices.mockImplementation(async () => {
+      at.push(Date.now());
+      throw new HubError(0, 'NETWORK', 'Network request failed');
+    });
+    await act(async () => void qc!.invalidateQueries({ queryKey: ['devices'] }));
+    // While it tries again: the list, no banner, no spinner.
+    await until(() => at.length >= 4, 20_000, 100, () => {
+      expect(shows(r, RELAY_PC)).toBe(true);
+      expect(text(r)).not.toContain(t('remote.error.hub'));
+    });
+    const gaps = at.slice(1).map((x, i) => x - at[i]);
+    expect(gaps.slice(0, 3)).toEqual([1000, 2000, 4000]);
+    // After its last try, the error with « Réessayer », the list still under it.
+    await until(() => at.length >= RETRIES + 1, 60_000);
+    await tick(100);
+    expect(gaps.every((g) => g <= 8000)).toBe(true);
+    expect(text(r)).toContain(t('remote.error.hub'));
+    expect(text(r)).toContain(t('common.retry'));
+    expect(shows(r, RELAY_PC)).toBe(true);
+  });
+});
+
+describe('the household’s data through the relay is the data of home', () => {
+  test('names, notes, « Ce téléphone », the owner’s phones and the authorisations', async () => {
+    const NAME = 'Bureau de Papa';
+    const OWNER_PHONE = 'fa:00:00:00:00:87';
+    const THIS_PHONE = 'fa:00:00:00:00:86';
+    // This phone's core keeps the household's name and note for the PC, and
+    // its authorisation, from the box at home.
+    labels = [{ mac: PC, name: NAME, notes: 'le PC du salon', at: '2026-11-27T09:00:00.000Z' }];
+    approvedOnCore = [PC];
+    mockHub.inventory.mockResolvedValue({ approved: [{ mac: PC }], owner_devices: [{ mac: OWNER_PHONE }] });
+    // The relay's list as the core verified it: the relay's own core gave
+    // no name; this core marked the owner's phone and this phone.
+    relayList = [
+      device('PC-7F3A'),
+      { ...device('Tel-Papa'), MAC: OWNER_PHONE, Mark: 'Owner', Approved: true },
+      { ...device('Tel'), MAC: THIS_PHONE, Mark: 'Self', Approved: true },
+    ];
+    // At home first: the box says it can reserve its Wi-Fi.
+    const r = await render();
+    await until(() => shows(r, LOCAL_PC));
+    // Away, with a hub that does not answer the approvals.
+    mockHub.inventory.mockRejectedValue(new HubError(0, 'NETWORK', 'offline'));
+    home = false;
+    await act(async () => void qc!.invalidateQueries({ queryKey: ['devices'] }));
+    await until(() => shows(r, NAME), 30_000);
+    expect(text(r)).toContain(NAME);
+    expect(text(r)).not.toContain('PC-7F3A');
+    // « Autorisé », as at home, not « À vérifier ».
+    expect(text(r)).toContain(t('trust.authorised'));
+    expect(text(r)).not.toContain(t('trust.check'));
+    // This phone and the owner's phone are left out, and said so.
+    expect(text(r)).not.toContain('Tel-Papa');
+    expect(byId(r, 'devices-hidden')).toBeDefined();
+    expect(text(r)).toContain(t('devices.hiddenSelfAndOwners', { count: 1 }));
+    expect(calls).toContain('GET /api/labels');
+  });
+});

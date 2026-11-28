@@ -42,11 +42,26 @@ export function createApprovals(d: ApprovalsDeps) {
   const now = d.now ?? (() => Date.now());
   let lastHubRead = -Infinity;
 
-  /** Through the relay (#46) the core is not the box's: the hub alone. */
+  /**
+   * Through the relay (#46) the hub's list is the household's. When the hub
+   * does not answer (#136), the newer of the last one read through the
+   * relay and the one this phone's core took from the hub at home (the
+   * owner's phone): the same authorisations as at home, never none.
+   */
   let remoteCache: { at: number; set: Set<string> } | null = null;
   const remoteSync = async (): Promise<Set<string>> => {
     if (remoteCache && d.every && now() - remoteCache.at < d.every) return remoteCache.set;
-    const set = new Set((await d.hub.approved()).map(norm));
+    let set: Set<string>;
+    try {
+      set = new Set((await d.hub.approved()).map(norm));
+    } catch (e) {
+      // The newer of the two copies of the hub's list.
+      if (remoteCache && remoteCache.at >= lastHubRead) return remoteCache.set;
+      const kept = await d.core.list().catch(() => null);
+      if (kept?.macs?.length) return new Set(kept.macs.map(norm));
+      if (remoteCache) return remoteCache.set;
+      throw e;
+    }
     remoteCache = { at: now(), set };
     return set;
   };

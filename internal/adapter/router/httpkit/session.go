@@ -50,8 +50,8 @@ func NewSession(baseURL string, opts port.RouterOptions) (*Session, error) {
 	// Proxy from environment is kept (ProxyFromEnvironment); LAN/localhost hosts
 	// are excluded by NO_PROXY, so router traffic goes direct.
 	tr := &http.Transport{Proxy: http.ProxyFromEnvironment}
-	if opts.DialControl != nil {
-		tr.DialContext = (&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second, Control: opts.DialControl}).DialContext
+	if d := dialer(opts, timeout); d != nil {
+		tr.DialContext = d.DialContext
 	}
 	if opts.InsecureTLS {
 		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // #nosec G402 — router self-signed cert, opt-in
@@ -63,6 +63,21 @@ func NewSession(baseURL string, opts port.RouterOptions) (*Session, error) {
 		base:   u,
 		client: &http.Client{Timeout: timeout, Jar: jar, Transport: tr},
 	}, nil
+}
+
+// dialer is the Transport's dialer: nil for the default one, when neither a
+// socket control nor a connection timeout of its own is asked for. The
+// connection is bounded by DialTimeout when set (and shorter than timeout),
+// else by timeout.
+func dialer(opts port.RouterOptions, timeout time.Duration) *net.Dialer {
+	if opts.DialControl == nil && opts.DialTimeout <= 0 {
+		return nil
+	}
+	connect := timeout
+	if opts.DialTimeout > 0 && opts.DialTimeout < timeout {
+		connect = opts.DialTimeout
+	}
+	return &net.Dialer{Timeout: connect, KeepAlive: 30 * time.Second, Control: opts.DialControl}
 }
 
 // BaseURL returns the configured base URL.

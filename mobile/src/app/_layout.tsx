@@ -19,8 +19,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { alertsEnabled, resumeWatch } from '../alerts/alerts';
 import { pushToken } from '../alerts/push';
 import { useInboxFeed } from '../alerts/inboxFeed';
+import { queryRetry } from '../features/retry';
 import { useAlertTaps } from '../alerts/taps';
-import { ApiError } from '../core/client';
 import { useAccount } from '../licensing/account';
 import { useEntitlement } from '../licensing/entitlement';
 import { useSession } from '../session/store';
@@ -33,11 +33,9 @@ import { useSelfUpdate } from '../update/useSelfUpdate';
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: {
-      // Only a box that is momentarily unreachable or busy is worth a retry;
-      // 401 / 501 will answer the same again.
-      retry: (count, e) => count < 1 && e instanceof ApiError && [0, 502, 503].includes(e.status),
-    },
+    // Only what may answer a moment later is tried again, 1 s, 2 s, 4 s,
+    // then every 8 s, a few times (#136); 401 / 501 will answer the same.
+    queries: { ...queryRetry },
   },
 });
 

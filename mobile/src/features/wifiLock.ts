@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import * as SecureStore from 'expo-secure-store';
+import { useEffect } from 'react';
 import { create } from 'zustand';
 
 import { useArrivals } from '../alerts/arrivals';
@@ -10,7 +11,7 @@ import { useSession } from '../session/store';
 import { lockView, type Trust } from '../lib/trust';
 import { approvals } from './approvals';
 import { hubBackup } from './hubBackup';
-import { keys, sameMac, useRemoteMode, useWiFiDenied, type DevicesView } from './queries';
+import { keys, readBox, sameMac, useRemoteMode, useWiFiDenied, type DevicesView } from './queries';
 import { syncRelayPolicy } from './relayPolicy';
 import { remoteSetBlocked, remoteSetWiFiCut, type RemoteHousehold } from './remote';
 
@@ -30,20 +31,37 @@ export const lockKeys = {
 /** A core whose box cannot reserve its Wi-Fi (501), or one from before the routes (404). */
 const unsupported = (e: unknown) => e instanceof ApiError && (e.status === 501 || e.status === 404);
 
+// Whether each box can reserve its Wi-Fi, as last read from it (#136): a
+// box model does not change when the phone leaves home, so the list through
+// the relay shows « Autorisé » and the « Autorisés » tab as at home.
+// Beside the app's query client, like what it read (each test has its own).
+const capableOf = new WeakMap<object, Map<string, boolean>>();
+function capableByBox(qc: object): Map<string, boolean> {
+  let m = capableOf.get(qc);
+  if (!m) {
+    m = new Map();
+    capableOf.set(qc, m);
+  }
+  return m;
+}
+
 /**
  * The box's closed-Wi-Fi state; null when it cannot do it (D11: then the
- * card, the « Autorisés » tab and the « Autorisé » state are hidden), or in
- * remote mode (#109).
+ * card and its writes are hidden), or in remote mode (#109). capable is
+ * whether the box can reserve its Wi-Fi: in remote mode, as last read at
+ * home — the « Autorisé » state and tab need nothing else.
  */
 export function useWiFiLock() {
+  const qc = useQueryClient();
   const mode = useRemoteMode();
   const local = mode.decided && !mode.data;
+  const box = useSession((s) => (s.session?.mode === 'router' ? s.session.routerUrl : (s.session?.mode ?? '')));
   const q = useQuery({
     queryKey: lockKeys.status,
     enabled: local,
     queryFn: async (): Promise<WiFiLockStatus | null> => {
       try {
-        return await api.wifiLock();
+        return await readBox(qc, () => api.wifiLock());
       } catch (e) {
         if (unsupported(e)) return null;
         throw e;
@@ -52,7 +70,13 @@ export function useWiFiLock() {
     // An add window counts down: read the box more often meanwhile.
     refetchInterval: (query) => (query.state.data?.state === 'window' || query.state.data?.state === 'busy' ? 10_000 : 30_000),
   });
-  return { ...q, data: local ? (q.data ?? null) : null, remote: !!mode.data };
+  const answered = local && q.isSuccess;
+  const can = !!q.data;
+  useEffect(() => {
+    if (answered && box) capableByBox(qc).set(box, can);
+  }, [qc, answered, box, can]);
+  const capable = local ? can : (capableByBox(qc).get(box) ?? false);
+  return { ...q, data: local ? (q.data ?? null) : null, remote: !!mode.data, capable };
 }
 
 /** The household's relays the core knows on this box (always admitted). */
@@ -239,8 +263,8 @@ export function useTrustContext() {
   const tracked = lock.data?.cut ?? [];
   const onBox = denied.data ?? [];
   return {
-    /** The box can reserve its Wi-Fi (D11). */
-    capable: !!lock.data,
+    /** The box can reserve its Wi-Fi (D11); in remote mode, as last read at home (#136). */
+    capable: lock.capable,
     reserved: !!view?.reserved,
     /** The box can refuse a device at the Wi-Fi: the switch is offered (D11). */
     wifiControl: Array.isArray(denied.data),

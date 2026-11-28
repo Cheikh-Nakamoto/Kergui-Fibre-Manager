@@ -15,7 +15,8 @@ import { config } from "../licensing/config";
 import { useEntitlement } from "../licensing/entitlement";
 import { createSampler, CURVE_MONTHS } from "../lib/usage";
 import { useSession } from "../session/store";
-import { probeAtHome } from "./atHome";
+import { boxLinkOf, boxUnreachable, probeAtHome } from "./atHome";
+import { useHeld } from "./held";
 import { useDemoRemote } from "./demoRemote";
 import { lastList } from "./lastList";
 import { syncRelayPolicy } from "./relayPolicy";
@@ -86,6 +87,7 @@ export type RemoteMode = {
  * phone has no box password: it always goes through the relay.
  */
 export function useRemoteMode(): RemoteMode {
+  const qc = useQueryClient();
   const demo = useSession((s) => s.session?.mode === "demo");
   const routerUrl = useSession((s) => (s.session?.mode === "router" ? s.session.routerUrl : ""));
   const accountId = useAccount((s) => s.account?.accountId ?? "");
@@ -104,10 +106,15 @@ export function useRemoteMode(): RemoteMode {
   // Asked again every 20 s and on every return to the app: walking out of
   // the Wi-Fi or back in switches the mode within a refresh or two. A probe
   // that has not answered yet keeps the last answer, so the screens do not
-  // flicker between the two.
+  // flicker between the two. Back home after the box was gone, everything
+  // is read again from it at once (#136), not at the next refresh.
   const home = useQuery({
     queryKey: [...keys.atHome, routerUrl],
-    queryFn: () => probeAtHome(),
+    queryFn: async () => {
+      const at = await probeAtHome();
+      if (boxLinkOf(qc).probed(at)) void rereadBox(qc);
+      return at;
+    },
     enabled: canGoDirect,
     staleTime: 15_000,
     refetchInterval: 20_000,
@@ -125,18 +132,32 @@ export function useRemoteMode(): RemoteMode {
 
 /**
  * A local read that cannot reach the box may mean the phone just left home:
- * ask again where it is, so the next refresh goes through the relay instead
- * of showing the error again.
+ * ask again where it is at once, so the next refresh goes through the relay
+ * instead of showing the error again; meanwhile the other local reads are
+ * not even tried (features/atHome.ts, BoxLink), each would wait as long.
  */
-async function local<T>(qc: QueryClient, read: () => Promise<T>): Promise<T> {
+export async function readBox<T>(qc: QueryClient, read: () => Promise<T>): Promise<T> {
+  const link = boxLinkOf(qc);
+  if (link.skip()) throw link.skipped();
   try {
     return await read();
   } catch (e) {
-    if (e instanceof ApiError && (e.status === 502 || e.status === 504 || e.status === 0)) {
+    if (boxUnreachable(e)) {
+      link.gone();
       void qc.invalidateQueries({ queryKey: keys.atHome });
     }
     throw e;
   }
+}
+const local = readBox;
+
+/** Everything read from the box, read again now: the phone is back home (#136). */
+function rereadBox(qc: QueryClient) {
+  // A read already on its way is not started over.
+  const now = { cancelRefetch: false };
+  return Promise.all(
+    [keys.devices, keys.usage, ["wifi"] as const, keys.blocked].map((queryKey) => qc.invalidateQueries({ queryKey }, now)),
+  );
 }
 
 // When the owner's phone leaves home, the relay may still be paused for it
@@ -245,7 +266,36 @@ export function useDevicesView() {
     // other side answers: no blank screen, nothing lost.
     placeholderData: keepPreviousData,
   });
-  return { ...q, isFetching: q.isFetching || !mode.decided, error: q.error ?? mode.error, remote: h, household: mode.household };
+  const held = useHeld("devices", q);
+  return {
+    ...q,
+    ...shownState(q, held),
+    data: held.data,
+    isFetching: q.isFetching || !mode.decided,
+    error: shownError(q, held.data !== undefined) ?? mode.error,
+    remote: h,
+    household: mode.household,
+  };
+}
+
+/**
+ * The error a screen shows (#136). With a list on screen, only once the
+ * read failed its tries again (features/retry.ts): until then the list
+ * stays, and nothing is said. With nothing to show, at once: the phone is
+ * away with no relay, or the box refused.
+ */
+function shownError(q: { error: unknown; failureReason: unknown }, shown: boolean): unknown {
+  return shown ? q.error : (q.error ?? q.failureReason ?? null);
+}
+
+/**
+ * heldAt: when the list shown was read, while it is not this moment's
+ * answer (a switch, a refresh failing); null otherwise. pending is false as
+ * soon as there is something to show.
+ */
+function shownState(q: { isPending: boolean; isError: boolean; failureCount: number }, held: { data: unknown; at: number; carried: boolean }) {
+  const stale = held.data !== undefined && (held.carried || q.isError || q.failureCount > 0);
+  return { heldAt: stale && held.at ? held.at : null, isPending: q.isPending && held.data === undefined };
 }
 
 /**
@@ -270,7 +320,7 @@ export function useUsage() {
   const qc = useQueryClient();
   const mode = useRemoteMode();
   const h = mode.data ?? null;
-  return useQuery({
+  const q = useQuery({
     queryKey: [...keys.usage, h ? `remote:${h.tenantId}` : "local"],
     // In remote mode (#50) the relay samples and reads the box: asOf is when.
     queryFn: async (): Promise<{ usage: Usage[]; measurable: boolean; asOf?: string }> => {
@@ -287,6 +337,9 @@ export function useUsage() {
     refetchInterval: h ? 60_000 : 30_000,
     placeholderData: keepPreviousData,
   });
+  // The month's figures stay on screen through a switch (#136).
+  const held = useHeld("usage", q);
+  return { ...q, ...shownState(q, held), data: held.data, error: shownError(q, held.data !== undefined) };
 }
 
 /**
@@ -410,13 +463,14 @@ export function useUnblockAll() {
  * from the box itself: null in remote mode, or when the core cannot say.
  */
 export function useBlockedDevices() {
+  const qc = useQueryClient();
   const mode = useRemoteMode();
   return useQuery({
     queryKey: keys.blocked,
     enabled: mode.decided && !mode.data,
     queryFn: async () => {
       try {
-        return await api.blocked();
+        return await local(qc, () => api.blocked());
       } catch (e) {
         if (e instanceof ApiError && e.notSupported) return null;
         throw e;
@@ -434,6 +488,7 @@ export const sameMac = (a: string, b: string) => a.toLowerCase() === b.toLowerCa
  * hide "Couper l'accès" rather than show an error.
  */
 export function useWiFiDenied() {
+  const qc = useQueryClient();
   const mode = useRemoteMode();
   const h = mode.data ?? null;
   return useQuery({
@@ -444,7 +499,7 @@ export function useWiFiDenied() {
     queryFn: async (): Promise<string[] | null> => {
       if (h) return remoteWiFiDenied(h, remoteOpts());
       try {
-        return (await api.wifiBlocked()).map((m) => m.toLowerCase());
+        return (await local(qc, () => api.wifiBlocked())).map((m) => m.toLowerCase());
       } catch (e) {
         if (e instanceof ApiError && e.notSupported) return null;
         throw e;
@@ -623,7 +678,7 @@ export function useSSIDsView() {
   const qc = useQueryClient();
   const mode = useRemoteMode();
   const h = mode.data ?? null;
-  return useQuery({
+  const q = useQuery({
     queryKey: [...keys.ssids, h ? `remote:${h.tenantId}` : "local"],
     queryFn: async (): Promise<{ ssids: WiFiSSID[]; asOf: string | null }> => {
       if (h) {
@@ -635,6 +690,9 @@ export function useSSIDsView() {
     enabled: mode.decided,
     placeholderData: keepPreviousData,
   });
+  // The networks stay on screen through a switch (#136).
+  const held = useHeld("ssids", q);
+  return { ...q, ...shownState(q, held), data: held.data, error: shownError(q, held.data !== undefined) };
 }
 
 export function useSSIDs() {

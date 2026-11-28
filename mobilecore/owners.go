@@ -145,17 +145,27 @@ func (c *Core) acceptOwners(r *http.Request, macs []string) {
 
 // markRemote marks the owner's phones on a device list a relay signed, and
 // drops any mark the relay's own core put there: the relay's « Self » is
-// not this phone. A list that is not JSON objects is returned as it came.
+// not this phone. This phone is « Self » again by the MAC the core learnt
+// for it on the box's list at home (#136), as on that list. A list that is
+// not JSON objects is returned as it came.
 func (c *Core) markRemote(tenantID string, devices json.RawMessage) json.RawMessage {
 	var list []map[string]any
 	if json.Unmarshal(devices, &list) != nil {
 		return devices
 	}
 	owners := c.owners.get(tenantKey(tenantID))
+	self := ""
+	if c.routerConfigured() {
+		self = c.self.learnt(c.boxID())
+	}
 	for _, d := range list {
 		delete(d, "Mark")
 		raw, _ := d["MAC"].(string)
-		if m, ok := canonicalMAC(raw); ok && owners[m] {
+		m, ok := canonicalMAC(raw)
+		switch {
+		case ok && self != "" && m == self:
+			d["Mark"], d["Approved"], d["NewlySeen"] = MarkSelf, true, false
+		case ok && owners[m]:
 			d["Mark"], d["Approved"], d["NewlySeen"] = MarkOwner, true, false
 		}
 	}
@@ -164,4 +174,12 @@ func (c *Core) markRemote(tenantID string, devices json.RawMessage) json.RawMess
 		return devices
 	}
 	return out
+}
+
+// routerConfigured is whether the core was pointed at a box: a member's
+// phone, with no box of its own, has no « Self » to mark.
+func (c *Core) routerConfigured() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.routerURL != ""
 }

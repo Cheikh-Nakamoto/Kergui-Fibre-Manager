@@ -355,6 +355,9 @@ type relayFields struct {
 	// admin session and guards each page with the view loaded just before
 	// it, so two calls at once log each other out.
 	io ioLock
+	// boxGoneAt is when a call through Request last found the box gone
+	// (#136), under io: the reads that waited behind it answer at once.
+	boxGoneAt time.Time
 	// yield is the running relay's box-session policy (#94), nil when this
 	// phone does not relay.
 	yield atomic.Pointer[agent.Yield]

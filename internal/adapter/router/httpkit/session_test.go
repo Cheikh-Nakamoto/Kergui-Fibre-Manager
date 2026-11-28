@@ -96,3 +96,37 @@ func TestDialControlBindsEveryConnection(t *testing.T) {
 		t.Fatal("a refused bind still reached the box")
 	}
 }
+
+// TestDialTimeoutBoundsTheConnectionAlone (#136): a phone that left home
+// learns that the box does not accept in DialTimeout, not in the whole
+// request's Timeout; a box that accepts keeps the full Timeout to answer.
+func TestDialTimeoutBoundsTheConnectionAlone(t *testing.T) {
+	if d := dialer(port.RouterOptions{}, 10*time.Second); d != nil {
+		t.Fatalf("no control and no dial timeout: dialer = %+v, want the default one", d)
+	}
+	if d := dialer(port.RouterOptions{DialTimeout: 3 * time.Second}, 10*time.Second); d == nil || d.Timeout != 3*time.Second {
+		t.Fatalf("dial timeout 3 s: dialer = %+v, want a 3 s connection", d)
+	}
+	// Never longer than the request itself.
+	if d := dialer(port.RouterOptions{DialTimeout: 30 * time.Second}, 10*time.Second); d == nil || d.Timeout != 10*time.Second {
+		t.Fatalf("dial timeout over the request's: dialer = %+v, want 10 s", d)
+	}
+	control := func(string, string, syscall.RawConn) error { return nil }
+	if d := dialer(port.RouterOptions{DialControl: control}, 10*time.Second); d == nil || d.Timeout != 10*time.Second || d.Control == nil {
+		t.Fatalf("control alone: dialer = %+v, want the request's timeout and the control", d)
+	}
+
+	// A box that accepts but answers slowly is still waited for.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	s, err := NewSession(srv.URL, port.RouterOptions{Timeout: 5 * time.Second, DialTimeout: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, status, err := s.Get(context.Background(), "/"); err != nil || status != http.StatusOK {
+		t.Fatalf("a slow answer after a quick accept = %d %v, want 200", status, err)
+	}
+}

@@ -74,8 +74,18 @@ const (
 	// router client fell back to httpkit's own default, which is the same
 	// 15 s for a LAN that either answers in milliseconds or not at all.
 	routerTimeout = 10 * time.Second
-	// fingerprintTimeout bounds the TLS probe of the connection screen.
+	// routerDialTimeout bounds the connection to the box alone (#136): on
+	// its Wi-Fi the box accepts in milliseconds; a phone that just left
+	// home learns it in this time, not in routerTimeout.
+	routerDialTimeout = 3 * time.Second
+	// fingerprintTimeout bounds the relay's TLS probe of the box.
 	fingerprintTimeout = 8 * time.Second
+	// appProbeTimeout bounds CertificateFingerprint: the connection screen
+	// and the app's « at home? » probe (#136), on the box's own LAN. The app
+	// gives up on the probe after 2.5 s, and on Android every call of the
+	// app into the core waits behind it: away, a probe of an address that
+	// does not answer must not hold the relay's list for 8 s.
+	appProbeTimeout = 3 * time.Second
 )
 
 // journalLimit is how many entries Journal returns when the app asks for no
@@ -89,6 +99,12 @@ var routes = []string{
 	"GET /api/devices",
 	"GET /api/inspect",
 	"PATCH /api/devices/{mac}",
+	// The household's names and notes with when each was set (#95): the
+	// app sends them to the relay and merges them into the relay's list,
+	// and keeps the relay's later ones. They touch no box. Missing until
+	// #136: through the relay, this phone's names were never shown.
+	"GET /api/labels",
+	"POST /api/labels",
 	"POST /api/devices/{mac}/block",
 	"POST /api/devices/{mac}/unblock",
 	"GET /api/wifi/blocked",
@@ -326,7 +342,7 @@ func (c *Core) Configure(routerURL, adapterID, pinSHA256 string) error {
 	// Preempt is the relay's « proprio prioritaire » (#94): while this phone
 	// relays, it leaves the owner's session at home alone; otherwise the
 	// app evicts whatever holds the box, as it always did.
-	opts := port.RouterOptions{Timeout: routerTimeout, Logger: c.log, DialControl: c.dialControl, Preempt: c.allowPreempt}
+	opts := port.RouterOptions{Timeout: routerTimeout, DialTimeout: routerDialTimeout, Logger: c.log, DialControl: c.dialControl, Preempt: c.allowPreempt}
 	if u.Scheme == "https" {
 		// Home routers ship self-signed certificates: accept it, but only the
 		// one recorded on first use.
@@ -389,10 +405,44 @@ func (c *Core) Request(method, path, body string) (*Response, error) {
 	}
 	rec := &recorder{header: http.Header{}, status: http.StatusOK}
 	// One call at a time reaches the box, the relay's included.
+	waiting := time.Now()
 	c.io.Lock()
+	if boxRead(req.Method, req.URL.Path) && c.boxGoneAt.After(waiting) {
+		// The call in front found the box gone while this one waited: it
+		// would only wait as long again (#136).
+		c.io.Unlock()
+		return &Response{Status: http.StatusBadGateway, Body: `{"error":"router unreachable: the box did not answer the call before this one"}`}, nil
+	}
 	h.ServeHTTP(rec, req)
+	if rec.status == http.StatusBadGateway && boxGone(rec.body.String()) {
+		c.boxGoneAt = time.Now()
+	}
 	c.io.Unlock()
 	return &Response{Status: rec.status, Body: rec.body.String()}, nil
+}
+
+// boxReads are the reads that reach the box: one that waited behind a call
+// that found the box gone answers at once. Writes are tried, and what the
+// core keeps itself (names, approvals, usage, the journal) always answers.
+var boxReads = map[string]bool{
+	"GET /api/discover":        true,
+	"GET /api/inspect":         true,
+	"GET /api/devices":         true,
+	"GET /api/wifi/blocked":    true,
+	"GET /api/blocked":         true,
+	"GET /api/wifi/ssids":      true,
+	"GET /api/wifi/lock":       true,
+	"GET /api/filter":          true,
+	"POST /api/usage/sample":   true,
+	"POST /api/autoreject/run": true,
+}
+
+func boxRead(method, path string) bool { return boxReads[method+" "+path] }
+
+// boxGone tells a box that could not be reached from one that answered
+// with another certificate, which is not a box gone.
+func boxGone(body string) bool {
+	return strings.Contains(body, "router unreachable") && !strings.Contains(body, "pinned fingerprint")
 }
 
 // Journal returns the core's recent log lines as a JSON array, oldest
@@ -447,7 +497,7 @@ func CertificateFingerprint(routerURL string) (string, error) {
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return "", fmt.Errorf("mobilecore: not an https URL: %q", routerURL)
 	}
-	return httpkit.ProbeFingerprint(context.Background(), routerURL, fingerprintTimeout)
+	return httpkit.ProbeFingerprint(context.Background(), routerURL, appProbeTimeout)
 }
 
 // StartDemo starts the bundled mock router on 127.0.0.1 and points the core at
