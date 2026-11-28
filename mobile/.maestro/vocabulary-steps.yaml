@@ -28,6 +28,12 @@ appId: org.kergui.app
 - assertNotVisible: "Connectés \\(\\d+\\)"
 
 # The sheet: one block, one word.
+# The filter row can sit below the top cards on a small screen (#134).
+- scrollUntilVisible:
+    element:
+      id: devices-filter-connected
+    direction: DOWN
+    timeout: 20000
 - tapOn:
     id: devices-filter-connected
 - scrollUntilVisible:

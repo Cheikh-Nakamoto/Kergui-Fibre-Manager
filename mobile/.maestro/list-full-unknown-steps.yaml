@@ -11,6 +11,12 @@ appId: org.kergui.app
     element: Laptop-Bureau
     direction: DOWN
     timeout: 20000
+# The filter row can sit below the top cards on a small screen (#134).
+- scrollUntilVisible:
+    element:
+      id: devices-filter-blocked
+    direction: DOWN
+    timeout: 20000
 - tapOn:
     id: devices-filter-blocked
 - scrollUntilVisible:
