@@ -13,7 +13,8 @@ import { Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo } from 'react';
 import { AppState, useColorScheme, View } from 'react-native';
-import { ActivityIndicator, PaperProvider } from 'react-native-paper';
+import { PaperProvider } from 'react-native-paper';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { alertsEnabled, resumeWatch } from '../alerts/alerts';
 import { pushToken } from '../alerts/push';
@@ -27,6 +28,7 @@ import { ConfirmHost } from '../ui/ConfirmHost';
 import { headerTitleStyle, themes } from '../ui/theme';
 import { UpdateHost } from '../ui/UpdateHost';
 import { HeaderBackground } from '../ui/HeaderBackground';
+import { DevicesSkeleton } from '../ui/Skeleton';
 import { useSelfUpdate } from '../update/useSelfUpdate';
 
 const queryClient = new QueryClient({
@@ -126,9 +128,12 @@ export default function RootLayout() {
         <ThemeProvider value={navigation}>
           <StatusBar style={chrome.statusBar} />
           {loading ? (
-            <View style={{ flex: 1, backgroundColor: paper.colors.background, justifyContent: 'center' }}>
-              <ActivityIndicator />
-            </View>
+            // The app's start (#135): the device list's shape, where most
+            // launches land, in the theme's colours (inside Paper), not a
+            // spinner. No text in it: the fonts may not be loaded yet.
+            <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: paper.colors.background }}>
+              <DevicesSkeleton testID="skeleton-start" />
+            </SafeAreaView>
           ) : (
             <View style={{ flex: 1 }}>
               <Stack

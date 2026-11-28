@@ -20,6 +20,7 @@ import { PasswordInput } from '../../ui/PasswordInput';
 import { useSession } from '../../session/store';
 import { ErrorBanner } from '../../ui/ErrorBanner';
 import { DemoRemoteBanner, RemoteAsOf } from '../../ui/RemoteBanner';
+import { WifiSkeleton } from '../../ui/Skeleton';
 import { UnblockAll } from '../../ui/UnblockAll';
 import { useSemantic } from '../../ui/theme';
 import { KCard } from '../../ui/KCard';
@@ -314,6 +315,10 @@ export default function WiFi() {
     }
   };
 
+  // The first load (#135): the reserved Wi-Fi's card and the networks'
+  // shape. A refresh keeps the networks (keepPreviousData), never this.
+  const firstLoad = view.isPending && !view.error;
+
   return (
     <ScrollView refreshControl={<RefreshControl refreshing={ssids.isFetching} onRefresh={refresh} />}>
       {/* The top of the tab, for the Maestro flows to scroll back to. */}
@@ -321,40 +326,46 @@ export default function WiFi() {
       <ErrorBanner error={ssids.error} onRetry={ssids.refetch} />
       {remote ? <RemoteAsOf asOf={view.data?.asOf ?? null} kind="ssids" testID="wifi-remote" /> : null}
       {!remote && demo && demoRelay ? <DemoRemoteBanner relay={demoRelay} updatedAt={view.dataUpdatedAt} /> : null}
-      {/* « Réservé à la maison » or « Ouvert avec mot de passe », « Gérer »
-          and its panel, « Voir les appareils de la maison » (#134: no more
-          at the top of Appareils). */}
-      <WiFiLockCard />
-      {/* No switch for the box's filter (#115): Kergui keeps it on itself.
-          The way to undo every block reads the box's lists, at home only. */}
-      {remote ? (
-        <HelperText type="info" testID="wifi-unblock-all-local">
-          {t('remote.unblockAllLocal')}
-        </HelperText>
+      {firstLoad ? (
+        <WifiSkeleton />
       ) : (
-        <UnblockAll />
+        <>
+          {/* « Réservé à la maison » or « Ouvert avec mot de passe », « Gérer »
+              and its panel, « Voir les appareils de la maison » (#134: no more
+              at the top of Appareils). */}
+          <WiFiLockCard />
+          {/* No switch for the box's filter (#115): Kergui keeps it on itself.
+              The way to undo every block reads the box's lists, at home only. */}
+          {remote ? (
+            <HelperText type="info" testID="wifi-unblock-all-local">
+              {t('remote.unblockAllLocal')}
+            </HelperText>
+          ) : (
+            <UnblockAll />
+          )}
+          <View style={styles.list} testID="wifi-screen">
+            {(ssids.data ?? []).map((s) => (
+              <SSIDCard key={s.id} ssid={s} remote={remote} thisPhone={onNetwork(selfSSID, s)} last={s.enabled && enabledCount <= 1} />
+            ))}
+            {ssids.data && ssids.data.length === 0 ? <Muted style={styles.empty}>{t('wifi.empty')}</Muted> : null}
+            {/* Next to the networks (#134, RFC-007 D2): which ones stay open for
+                the visitors when the Wi-Fi is reserved. */}
+            {lock.data ? (
+              <KCard>
+                <List.Item
+                  title={t('lock.visitorsTitle')}
+                  description={t('lock.visitorsSettingsHint')}
+                  descriptionNumberOfLines={3}
+                  left={(p) => <List.Icon {...p} icon="account-group-outline" />}
+                  right={(p) => <List.Icon {...p} icon="chevron-right" />}
+                  onPress={() => router.push('/wifi-visitors')}
+                  testID="settings-visitors"
+                />
+              </KCard>
+            ) : null}
+          </View>
+        </>
       )}
-      <View style={styles.list} testID="wifi-screen">
-        {(ssids.data ?? []).map((s) => (
-          <SSIDCard key={s.id} ssid={s} remote={remote} thisPhone={onNetwork(selfSSID, s)} last={s.enabled && enabledCount <= 1} />
-        ))}
-        {ssids.data && ssids.data.length === 0 ? <Muted style={styles.empty}>{t('wifi.empty')}</Muted> : null}
-        {/* Next to the networks (#134, RFC-007 D2): which ones stay open for
-            the visitors when the Wi-Fi is reserved. */}
-        {lock.data ? (
-          <KCard>
-            <List.Item
-              title={t('lock.visitorsTitle')}
-              description={t('lock.visitorsSettingsHint')}
-              descriptionNumberOfLines={3}
-              left={(p) => <List.Icon {...p} icon="account-group-outline" />}
-              right={(p) => <List.Icon {...p} icon="chevron-right" />}
-              onPress={() => router.push('/wifi-visitors')}
-              testID="settings-visitors"
-            />
-          </KCard>
-        ) : null}
-      </View>
     </ScrollView>
   );
 }

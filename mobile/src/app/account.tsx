@@ -18,6 +18,7 @@ import { useSession } from '../session/store';
 import { confirm } from '../ui/confirm';
 import { KCard } from '../ui/KCard';
 import { Muted } from '../ui/Muted';
+import { LinesSkeleton } from '../ui/Skeleton';
 import { fontStyles } from '../ui/theme';
 
 // The Account screen. The Google Play app has no payment surface (RFC-006,
@@ -117,6 +118,10 @@ function SignedIn({ boxId, tier }: { boxId: string; tier: Tier }) {
   const account = useAccount((s) => s.account);
   const signOut = useAccount((s) => s.signOut);
   const { refreshing, refresh } = useEntitlement();
+  // The pass's first reading on the hub (#135): nothing kept on this phone,
+  // nothing read yet, so the tier is not known. A refresh over a known tier
+  // keeps it on screen.
+  const firstLoad = useEntitlement((s) => s.refreshing && s.lastRefresh === 0 && !s.claims);
   // What a pass bound on the hub's web page is bound to.
   const serial = <Text variant="bodyMedium" selectable testID="account-box-serial">{t('pro.boxSerial', { box: boxId })}</Text>;
   if (!account) {
@@ -132,12 +137,12 @@ function SignedIn({ boxId, tier }: { boxId: string; tier: Tier }) {
   }
   return (
     <View style={styles.gap}>
-      <Status tier={tier} />
+      {firstLoad ? <LinesSkeleton testID="skeleton-account" count={2} /> : <Status tier={tier} />}
       {serial}
       <Button mode="outlined" icon="refresh" onPress={() => void refresh({ force: true })} loading={refreshing} testID="account-refresh">
         {t('pro.refresh')}
       </Button>
-      <Transfer boxId={boxId} tier={tier} />
+      {firstLoad ? null : <Transfer boxId={boxId} tier={tier} />}
       <List.Item
         title={t('pro.account', { phone: account.phone })}
         left={(p) => <List.Icon {...p} icon="account-circle-outline" />}

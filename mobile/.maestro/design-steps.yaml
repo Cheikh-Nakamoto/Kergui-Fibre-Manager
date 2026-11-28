@@ -136,6 +136,12 @@ appId: org.kergui.app
     timeout: 20000
 - tapOn:
     id: settings-journal
+# The journal's first read shows a pulsing skeleton (#135): the shot is of
+# the lines, once read.
+- extendedWaitUntil:
+    notVisible:
+      id: skeleton-journal
+    timeout: 20000
 - waitForAnimationToEnd
 - takeScreenshot: design-8-journal
 - back

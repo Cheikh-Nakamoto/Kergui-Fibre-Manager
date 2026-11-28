@@ -6,6 +6,8 @@ export const fr = {
   'common.retry': 'Réessayer',
   'common.save': 'Enregistrer',
   'common.details': 'Détails',
+  // The one word a skeleton says while a first load runs (#135).
+  'common.loading': 'Chargement…',
   // The eye on every password field (#122).
   'password.show': 'Afficher le mot de passe',
   'password.hide': 'Cacher le mot de passe',

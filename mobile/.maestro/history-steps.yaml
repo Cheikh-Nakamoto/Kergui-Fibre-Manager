@@ -45,11 +45,14 @@ appId: org.kergui.app
     label: "A past month's total"
 - assertVisible: "En .* : .* pour toute la maison"
 - assertVisible: Laptop-Bureau
-# One more month back, then back to this month.
+# One more month back, then back to this month. A month not read yet shows
+# its skeleton until the core answers (#135): waited for, not asserted at once.
 - tapOn:
     id: usage-month-prev
-- assertVisible:
-    id: usage-month-past
+- extendedWaitUntil:
+    visible:
+      id: usage-month-past
+    timeout: 20000
 - tapOn:
     id: usage-month-next
 - tapOn:

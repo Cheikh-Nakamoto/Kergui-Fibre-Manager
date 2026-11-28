@@ -9,6 +9,7 @@ import { t } from '../i18n';
 import { formatLogTime, logLine } from '../lib/format';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { Muted } from '../ui/Muted';
+import { LinesSkeleton } from '../ui/Skeleton';
 import { chipSlop } from '../ui/targets';
 import { fontStyles } from '../ui/theme';
 
@@ -44,7 +45,7 @@ function Row({ entry }: { entry: LogEntry }) {
  * on. Share hands the whole thing over in one tap.
  */
 export default function Journal() {
-  const { data, error, isFetching, refetch } = useJournal();
+  const { data, error, isFetching, isPending, refetch } = useJournal();
   const [problemsOnly, setProblemsOnly] = useState(false);
   const [notice, setNotice] = useState('');
 
@@ -96,12 +97,14 @@ export default function Journal() {
           {t('journal.count', { count: entries.length })}
         </Muted>
       </View>
+      {/* The first read of the core's journal (#135): a few lines' shape. */}
+      {isPending && !error ? <LinesSkeleton testID="skeleton-journal" count={8} icon={false} /> : null}
       <FlatList
         data={shown}
         keyExtractor={(e) => String(e.seq)}
         renderItem={({ item }) => <Row entry={item} />}
         refreshControl={<RefreshControl refreshing={isFetching} onRefresh={() => void refetch()} />}
-        ListEmptyComponent={!isFetching ? <Muted style={styles.empty}>{t('journal.empty')}</Muted> : undefined}
+        ListEmptyComponent={!isFetching && !isPending ? <Muted style={styles.empty}>{t('journal.empty')}</Muted> : undefined}
       />
       <Snackbar visible={!!notice} onDismiss={() => setNotice('')} duration={4000}>
         {notice}

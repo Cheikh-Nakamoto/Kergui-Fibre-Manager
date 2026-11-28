@@ -14,6 +14,7 @@ import { useSession } from '../../session/store';
 import { ErrorBanner } from '../../ui/ErrorBanner';
 import { Muted } from '../../ui/Muted';
 import { DemoRemoteBanner, RemoteAsOf } from '../../ui/RemoteBanner';
+import { UsageSkeleton } from '../../ui/Skeleton';
 
 // The Conso tab (RFC-006): the current month per device, most first, is
 // free. Going back to an earlier month (up to the 13 the core keeps) is the
@@ -82,6 +83,11 @@ export default function UsageTab() {
   // Coming back towards this month needs nothing: this month is free.
   const next = () => setBack((b) => Math.max(b - 1, 0));
 
+  // The month's first load (#135): its total and rows' shape under the
+  // search and the month. A refresh keeps the figures (keepPreviousData);
+  // a past month the screen does not ask for (idle) is not loading.
+  const firstLoad = usage.isPending && !usage.error && (back === 0 || usage.fetchStatus !== 'idle');
+
   const empty = usage.isFetching || devices.isFetching ? undefined : query.trim() ? t('usage.noMatch') : t('devices.empty');
 
   return (
@@ -116,39 +122,45 @@ export default function UsageTab() {
           testID="usage-month-next"
         />
       </View>
-      <View style={styles.header}>
-        {remote ? (
-          <Text variant="bodySmall" testID="usage-remote-history">
-            {t('remote.historyLocal')}
-          </Text>
-        ) : null}
-        {measurable ? (
-          <Text variant="titleMedium" testID={back > 0 ? 'usage-month-past' : 'usage-total'}>
-            {back > 0
-              ? t('usage.totalMonth', { month: monthLabel(period), total: formatBytes(total) })
-              : t('usage.total', { total: formatBytes(total) })}
-          </Text>
-        ) : (
-          <Text variant="bodyMedium" testID="usage-unsupported">
-            {t('usage.unsupported')}
-          </Text>
-        )}
-        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }} testID="usage-estimate">
-          {t('usage.estimate')}
-        </Text>
-        {measurable && usage.data && total === 0 ? (
-          <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }} testID="usage-empty">
-            {t(back > 0 ? 'usage.emptyMonth' : 'usage.empty')}
-          </Text>
-        ) : null}
-      </View>
-      <FlatList
-        data={rows}
-        keyExtractor={(r) => r.mac}
-        renderItem={({ item }) => <Row r={item} measurable={measurable} />}
-        refreshControl={<RefreshControl refreshing={usage.isFetching} onRefresh={refresh} />}
-        ListEmptyComponent={empty ? <Muted style={styles.emptyList}>{empty}</Muted> : undefined}
-      />
+      {firstLoad ? (
+        <UsageSkeleton />
+      ) : (
+        <>
+          <View style={styles.header}>
+            {remote ? (
+              <Text variant="bodySmall" testID="usage-remote-history">
+                {t('remote.historyLocal')}
+              </Text>
+            ) : null}
+            {measurable ? (
+              <Text variant="titleMedium" testID={back > 0 ? 'usage-month-past' : 'usage-total'}>
+                {back > 0
+                  ? t('usage.totalMonth', { month: monthLabel(period), total: formatBytes(total) })
+                  : t('usage.total', { total: formatBytes(total) })}
+              </Text>
+            ) : (
+              <Text variant="bodyMedium" testID="usage-unsupported">
+                {t('usage.unsupported')}
+              </Text>
+            )}
+            <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }} testID="usage-estimate">
+              {t('usage.estimate')}
+            </Text>
+            {measurable && usage.data && total === 0 ? (
+              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }} testID="usage-empty">
+                {t(back > 0 ? 'usage.emptyMonth' : 'usage.empty')}
+              </Text>
+            ) : null}
+          </View>
+          <FlatList
+            data={rows}
+            keyExtractor={(r) => r.mac}
+            renderItem={({ item }) => <Row r={item} measurable={measurable} />}
+            refreshControl={<RefreshControl refreshing={usage.isFetching} onRefresh={refresh} />}
+            ListEmptyComponent={empty ? <Muted style={styles.emptyList}>{empty}</Muted> : undefined}
+          />
+        </>
+      )}
     </View>
   );
 }

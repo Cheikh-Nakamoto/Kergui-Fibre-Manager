@@ -35,6 +35,7 @@ import { HouseInternet } from '../../ui/HouseInternet';
 import { withMono } from '../../ui/Mono';
 import { Muted } from '../../ui/Muted';
 import { DemoRemoteBanner, RemoteBanner } from '../../ui/RemoteBanner';
+import { DevicesSkeleton } from '../../ui/Skeleton';
 import { StateBadge, StateChip } from '../../ui/StateMarks';
 import { fontStyles, useSemantic } from '../../ui/theme';
 import { TrustPill } from '../../ui/TrustPill';
@@ -414,6 +415,10 @@ export default function Devices() {
       />
     </>
   );
+
+  // The first load (#135): nothing read yet and nothing wrong, the list's
+  // shape. A refresh keeps the list (keepPreviousData), never this.
+  if (view.isPending && !error) return <DevicesSkeleton />;
 
   if (away) {
     return (

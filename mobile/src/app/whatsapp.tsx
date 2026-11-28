@@ -21,6 +21,7 @@ import { useSession } from '../session/store';
 import { confirm } from '../ui/confirm';
 import { GoTo } from '../ui/GoTo';
 import { Muted } from '../ui/Muted';
+import { LinesSkeleton } from '../ui/Skeleton';
 
 // Alertes WhatsApp (issue #49), from Réglages. The person writes first:
 // « Recevoir les alertes sur WhatsApp » asks the hub for a wa.me link that
@@ -161,6 +162,9 @@ function SignedIn() {
           <HubKeySwitch state={v.hubKey.state} busy={busy} onChange={(on) => void setHubKey(on)} />
           <Attribution provider={v.provider} />
         </>
+      ) : q.isPending && !shown ? (
+        // The alerts' first read on the hub (#135): a few lines' shape.
+        <LinesSkeleton testID="skeleton-whatsapp" count={3} />
       ) : null}
       {shown ? (
         <HelperText type="error" testID="whatsapp-error">

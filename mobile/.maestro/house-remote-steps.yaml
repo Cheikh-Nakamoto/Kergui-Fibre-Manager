@@ -69,7 +69,11 @@ appId: org.kergui.app
       id: remote-demo
     timeout: 20000
     label: "The Wi-Fi tab through the (demo) relay"
-- assertVisible:
-    id: wifi-screen
+# The banner sits above the networks' skeleton (#135): the networks are
+# waited for, not asserted at once.
+- extendedWaitUntil:
+    visible:
+      id: wifi-screen
+    timeout: 20000
 - tapOn:
     id: tab-devices

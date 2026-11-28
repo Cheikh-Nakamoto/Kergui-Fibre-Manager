@@ -26,6 +26,7 @@ import { confirm, type ConfirmRequest } from '../ui/confirm';
 import { DelegationsSection, MemberAccessSection, type DelegationRow } from '../ui/Delegations';
 import { Muted } from '../ui/Muted';
 import { RelayNamesSection } from '../ui/RelayNames';
+import { LinesSkeleton } from '../ui/Skeleton';
 import { fontStyles } from '../ui/theme';
 
 // The Household screen (issue #42). Everyone in the household sees who is
@@ -288,6 +289,9 @@ function SignedIn() {
             </>
           )}
         </>
+      ) : q.isPending && !shown ? (
+        // The household's first read on the hub (#135): its members' shape.
+        <LinesSkeleton testID="skeleton-household" />
       ) : null}
       {shown ? (
         <HelperText type="error" testID="household-error">
