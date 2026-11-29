@@ -792,8 +792,13 @@ a list of its own.
   otherwise), after `wifi_lock_write` is validated (501 `unverified`, a preview body included), and
   then reserves it again itself (`POST /api/wifi/lock/reserve-again`, its own call): the networks
   back to `Allow`, the box's rules kept, itself first in them; never the close the hub's body would
-  ask. The relay on a PC (`kergui serve`) has no reserved Wi-Fi yet (#142): it answers 501 to the
-  wish and reports nothing.
+  ask.
+- **The relay on a PC** (`kergui serve`, #142) serves the same routes with the phone's use case:
+  the state in its heartbeat, the signed window closed again, « OK », « 1 », the wish and
+  « REFERMER », the PC always in the list (`--relay-ip`, else the address it routes the box
+  through). It keeps none of the household's approvals, so it never builds the list:
+  « Réserver à la maison » through it, the preview included, answers 501 (the list would hold the
+  PC alone); the household reserves from the app at home, or through a phone relay.
 
 | # | Departure | Why |
 |---|---|---|

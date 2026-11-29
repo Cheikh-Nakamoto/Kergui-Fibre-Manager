@@ -282,3 +282,32 @@ func TestWiFiLock_TheRelaysOwnDoingWins(t *testing.T) {
 		t.Fatalf("relay status = %+v, %v", st, err)
 	}
 }
+
+// #142: a core that keeps none of the household's approvals (a PC relay,
+// `kergui serve`) never builds the reserved Wi-Fi's list. « Réserver à la
+// maison », its preview included, would list this device alone and refuse
+// every other device of the house: it is refused, nothing written, nothing
+// recorded. The phone's core, which keeps them, closes as before.
+func TestWiFiLock_ACoreWithoutApprovalsNeverBuildsTheList(t *testing.T) {
+	r, relay := relayRig(t)
+	ctx := context.Background()
+	writes := r.box.WiFiWrites()
+	in := usecase.WiFiCloseInput{MACFilterInput: r.in}
+	if _, err := relay.Preview(ctx, in); !errors.Is(err, usecase.ErrNoApprovals) || !errors.Is(err, domain.ErrNotImplemented) {
+		t.Fatalf("Preview on a core without approvals = %v, want ErrNoApprovals (501)", err)
+	}
+	if _, err := relay.Close(ctx, in); !errors.Is(err, usecase.ErrNoApprovals) {
+		t.Fatalf("Close on a core without approvals = %v, want ErrNoApprovals", err)
+	}
+	if got := r.box.WiFiWrites(); got != writes {
+		t.Fatalf("%d Wi-Fi write(s) by a core without approvals", got-writes)
+	}
+	if got := r.modes(lkAP1, lkAP5); !slices.Equal(got, []string{"Disabled", "Disabled"}) {
+		t.Fatalf("modes = %v, want the Wi-Fi left as it was", got)
+	}
+	if on, err := relay.Tracks(ctx, r.in.BaseURL, domain.MustMAC(lkLaptop)); err != nil || on {
+		t.Fatalf("Tracks after the refused close = %v, %v; want nothing recorded as reserved", on, err)
+	}
+	r.close(t) // the phone's core
+	r.noHazard(t)
+}

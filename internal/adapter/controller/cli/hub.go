@@ -217,7 +217,7 @@ func (a *App) startRelay(ctx context.Context, svc *Services, handler http.Handle
 	if err != nil {
 		return fmt.Errorf("%s: %w", EnvLicensingPublicKey, err)
 	}
-	ag, err := agent.New(agent.Config{
+	conf := agent.Config{
 		HubURL:  hubURL,
 		Handler: handler,
 		State:   store,
@@ -239,7 +239,11 @@ func (a *App) startRelay(ctx context.Context, svc *Services, handler http.Handle
 		BoxID:  usecase.RouterID(routerURL),
 		Yield:  yield,
 		Log:    svc.Logger,
-	})
+	}
+	if a.tuneRelay != nil {
+		a.tuneRelay(&conf)
+	}
+	ag, err := agent.New(conf)
 	if err != nil {
 		return err
 	}
@@ -296,11 +300,7 @@ func (a *App) relayLANIP(flag, routerURL string, log port.Logger) string {
 	if ip := strings.TrimSpace(flag); ip != "" {
 		return ip
 	}
-	find := a.routeIP
-	if find == nil {
-		find = httpkit.RouteIP
-	}
-	if ip := find(routerURL); !ip.IsZero() {
+	if ip := a.findRoute()(routerURL); !ip.IsZero() {
 		if log != nil {
 			log.Infof("relay: this machine's LAN address %s (detected towards the box %s; --relay-ip overrides it)", ip, routerURL)
 		}
@@ -316,6 +316,32 @@ func (a *App) relayLANIP(flag, routerURL string, log port.Logger) string {
 		fmt.Fprintln(a.Err, msg)
 	}
 	return ""
+}
+
+// findRoute finds the address this machine routes a box URL through.
+func (a *App) findRoute() func(baseURL string) domain.IP {
+	if a.routeIP != nil {
+		return a.routeIP
+	}
+	return httpkit.RouteIP
+}
+
+// lanSelf is port.SelfLocator for `kergui serve`: this machine's address on
+// the box's network, the relay's own (relayLANIP): --relay-ip, else the
+// address it routes the box through. The reserved Wi-Fi always keeps it in
+// its list and never takes it off (#142), as the phone's core does for the
+// phone.
+type lanSelf struct {
+	ip   string
+	find func(baseURL string) domain.IP
+}
+
+// SelfIP implements port.SelfLocator.
+func (s lanSelf) SelfIP(_ context.Context, baseURL string) domain.IP {
+	if ip, err := domain.ParseIP(strings.TrimSpace(s.ip)); err == nil {
+		return ip
+	}
+	return s.find(baseURL)
 }
 
 // overrideState lets a flag override the stored token for one run without

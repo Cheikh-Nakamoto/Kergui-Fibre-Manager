@@ -37,7 +37,7 @@ type WiFiLock struct {
 	clock     port.Clock
 	log       port.Logger
 	self      port.SelfLocator      // nil: no device to spare
-	approvals port.ApprovalReader   // nil: none
+	approvals port.ApprovalReader   // nil: none kept here, the list is never built (ErrNoApprovals)
 	household port.HouseholdDevices // nil: no relay, no Owner phone
 	purge     *PurgeStaleRules      // nil: a full list is reported as is
 	spawn     func(func())
@@ -49,6 +49,16 @@ type WiFiLock struct {
 	// at once tell the household once.
 	noted sync.Mutex
 }
+
+// ErrNoApprovals refuses « Réserver à la maison » on a core that keeps none
+// of the household's approvals (#58): a PC relay, `kergui serve` (#142). The
+// list a reservation writes is built from them: it would hold this device
+// alone and refuse every other device of the house. Such a core only adds
+// or takes off one address, closes the window the owner signed again, and
+// reserves the household's Wi-Fi again with the box's own rules
+// (wifilock_relay.go).
+var ErrNoApprovals = fmt.Errorf("%w: this Kergui keeps none of the household's approvals, "+
+	"it does not build the reserved Wi-Fi's list: reserve it from the app", domain.ErrNotImplemented)
 
 // WiFiLookEvery is how often the rounds read a reserved box, to see whether
 // it was opened outside Kergui (#132).
@@ -336,6 +346,9 @@ func (uc *WiFiLock) preview(ctx context.Context, s *lockSession, in WiFiCloseInp
 	}
 	household, guests, closed := lockAPs(s.box, visitors, in.VisitorsClosed)
 	p := WiFiLockPreview{HouseholdAPs: household, VisitorAPs: guests, ClosedAPs: closed, VisitorsClosed: in.VisitorsClosed}
+	if uc.approvals == nil {
+		return p, domain.WiFiLockTarget{}, members{}, ErrNoApprovals
+	}
 	if len(closed) == 0 {
 		return p, domain.WiFiLockTarget{}, members{}, fmt.Errorf("%w: aucun réseau Wi-Fi de la maison à fermer", domain.ErrInvalidInput)
 	}
@@ -1072,6 +1085,9 @@ func (uc *WiFiLock) unrefuse(ctx context.Context, s *lockSession, m members, mac
 // writeAllowList converges the closed networks to the household's allow list
 // as m now says, in Allow, or in Disabled during an add window.
 func (uc *WiFiLock) writeAllowList(ctx context.Context, s *lockSession, m members, mode string) error {
+	if uc.approvals == nil {
+		return ErrNoApprovals
+	}
 	boxMode := domain.WiFiModeAllow
 	if mode == WiFiStateWindow {
 		boxMode = domain.WiFiModeDisabled

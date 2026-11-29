@@ -287,7 +287,7 @@ func (a *Agent) maybeWiFiLock(ctx context.Context) {
 // adoptWish hands the core the household's wish the owner signed for this
 // box (#132), once per wish. The core keeps the later of its own and this
 // one, and writes nothing on the box. A core without the reserved Wi-Fi
-// (`kergui serve`, #142) answers 501: the wish is not handed again.
+// (`kergui serve` before #142) answers 501: the wish is not handed again.
 func (a *Agent) adoptWish(ctx context.Context) {
 	w, ok := a.verifier.Policy().Intent(a.boxPin())
 	if !ok || a.lock.wished && sameWish(a.lock.wish, w) {

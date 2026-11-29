@@ -104,11 +104,18 @@ func build(cfg cli.RuntimeConfig) (*cli.Services, func() error, error) {
 		// No self locator: the relay names its own device by its LAN IP.
 		AutoReject: usecase.NewAutoReject(factory, vlt, disco, devices, sqlite.NewAutoRejectRepo(db), nil, clk, logger).WithPurge(purge),
 		Purge:      purge,
-		Factory:    factory,
-		Logger:     logger,
-		Logs:       logger,
-		Vault:      vlt,
-		Export:     func(ctx context.Context) ([]byte, error) { return sqlite.ExportBackup(ctx, db) },
+		// The reserved Wi-Fi (RFC-007), the phone's use case: for a relay
+		// on this PC, the window the owner signed closed again, WhatsApp
+		// « OK » and « Le refermer », the Wi-Fi found open (#142). This
+		// machine is always in its list (cmdServe gives it its address);
+		// it keeps none of the household's approvals, so it never builds
+		// the list itself (usecase.ErrNoApprovals).
+		WiFiLock: usecase.NewWiFiLock(factory, vlt, disco, sqlite.NewWiFiLockRepo(db), clk, logger).WithPurge(purge),
+		Factory:  factory,
+		Logger:   logger,
+		Logs:     logger,
+		Vault:    vlt,
+		Export:   func(ctx context.Context) ([]byte, error) { return sqlite.ExportBackup(ctx, db) },
 	}
 	closeFn := func() error {
 		err := db.Close()

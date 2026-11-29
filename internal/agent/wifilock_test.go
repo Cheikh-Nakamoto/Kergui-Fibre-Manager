@@ -37,7 +37,7 @@ type lockBox struct {
 	// foundOpen is when the core found the reserved Wi-Fi opened outside
 	// Kergui (#132), "" when not.
 	foundOpen string
-	// noLock: the core has no reserved Wi-Fi (`kergui serve`, #142).
+	// noLock: the core has no reserved Wi-Fi (`kergui serve` before #142).
 	noLock bool
 }
 

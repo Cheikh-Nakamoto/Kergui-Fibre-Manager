@@ -25,14 +25,22 @@ Base path: `/api`. Bodies and responses are JSON.
 | `GET /api/wifi/ssids` | — | `WiFiSSID[]` | Every Wi-Fi network of the router, enabled or not |
 | `PATCH /api/wifi/ssids/{id}` | `{enabled?,name?,password?,hidden?}` | `WiFiSSID` | Switch a network on/off, rename it, set its WPA password; `400` for a locked network or the last enabled one |
 | `GET /api/wifi/lock` | — | `WiFiLockStatus` | The reserved Wi-Fi (RFC-007): the box's state and the household's intent. A read; an add window past its deadline is closed again first |
-| `POST /api/wifi/lock/close` | `{preview?,visitor_aps?,visitors_closed?}` | `WiFiLockPreview` (`closed:true`) | « Réserver mon Wi-Fi à la maison », Max (`wifi_lock`); `preview:true` writes nothing and is free. `409 self_lockout` (reason `allow_list`) before any write when neither this device nor a relay would be left in; `409 access_list_full` (« liste pleine ») with `{kind,limit,used}`. Through the relay, `409 relay_unknown` while the relay does not know its own address |
+| `POST /api/wifi/lock/close` | `{preview?,visitor_aps?,visitors_closed?}` | `WiFiLockPreview` (`closed:true`) | « Réserver mon Wi-Fi à la maison », Max (`wifi_lock`); `preview:true` writes nothing and is free. `409 self_lockout` (reason `allow_list`) before any write when neither this device nor a relay would be left in; `409 access_list_full` (« liste pleine ») with `{kind,limit,used}`. Through the relay, `409 relay_unknown` while the relay does not know its own address. `501` on `kergui serve`, which keeps no approvals (below) |
 | `POST /api/wifi/lock/open` | — | `{open:true,restoring:[mac]}` | « Rouvrir avec le mot de passe », free even with a lapsed pass (`wifi_unlock`); the refusals of the devices « déconnectés du Wi-Fi » are written back in the background (`restoring`) |
 | `POST /api/wifi/lock/window` | `{action:"open"\|"extend"\|"close"}` | `{action,window}` | The add window: open (5 min) and extend (« Encore 5 min », 15 min in all) need Max; close (« Refermer maintenant ») is free |
 | `POST /api/wifi/lock/admit` · `withdraw` · `reclose` | `{mac}` · `{mac}` · `{aps}` | `{mac,admitted}` · `{mac,withdrawn}` · `{reclosed}` | The relay's own calls (#109): one address added to or taken off the allow list, every other rule kept; the signed window's networks closed again at its deadline. Never on the relay's allow-list |
 | `POST /api/wifi/lock/adopt` · `reserve-again` | `{reserved,household_aps,visitor_aps,visitors_closed,since}` · — | `{adopted}` · `{reserved}` | The relay's own calls (#132): the household's wish the owner signed, kept beside the core's own intent for the « found open » watch, the later one deciding (the box is not written); « REFERMER » from WhatsApp, a reserved Wi-Fi found open back to Allow with the box's rules (`reserved:false`: not found open). Never on the relay's allow-list |
 
-The reserved Wi-Fi routes are served by the phone's core and by a phone relay. `kergui serve` does
-not wire the use case yet: on it they answer `501`.
+The reserved Wi-Fi routes are served by the phone's core, a phone relay and `kergui serve` (a PC
+relay, #142), with one difference: `kergui serve` keeps none of the household's approvals (#58,
+the hub's), so it never builds the allow list itself. On it `POST /api/wifi/lock/close`, the
+preview included, answers `501` (« reserve it from the app »): the list would hold the PC alone.
+Everything else works as on the phone relay: the state, the window the owner signed closed again
+at its deadline (`reclose`, the PC first in the list), WhatsApp « OK » during it (`admit`), « 1 »
+(`withdraw`), the household's wish and « REFERMER » (`adopt`, `reserve-again`), « Rouvrir ». The
+PC is always in the list and never cut: its address is `--relay-ip`, else the one it routes the
+box through. Through the relay the writes still wait for the box model's `wifi_lock_write` to be
+validated (`501 unverified`, #96).
 
 ### The phone's core only
 

@@ -8,7 +8,7 @@ import (
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/mockrouter"
 )
 
-// A server without the closed Wi-Fi (`kergui serve`, for now the relay: #109)
+// A server without the closed Wi-Fi (`kergui serve` before #142)
 // answers its routes 501, and a block with « Le déconnecter aussi du Wi-Fi »
 // is the plain block plus the plain Wi-Fi refusal.
 func TestAPI_WiFiLockWithoutTheUseCase(t *testing.T) {

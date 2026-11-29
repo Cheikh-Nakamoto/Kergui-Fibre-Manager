@@ -79,10 +79,16 @@ type Services struct {
 	AutoReject *usecase.AutoReject
 	// Purge removes the stale rules kergui wrote, once a day after a device
 	// list (RFC-007 D6). Optional.
-	Purge   *usecase.PurgeStaleRules
-	Factory port.RouterFactory
-	Logger  port.Logger
-	Logs    port.LogReader
+	Purge *usecase.PurgeStaleRules
+	// WiFiLock is the reserved Wi-Fi (RFC-007), the same use case the
+	// phone's core serves, without the household's approvals: a relay
+	// on a PC adds or takes off one address and closes the window the
+	// owner signed again, never rebuilds the list (#142). Optional: without
+	// it /api/wifi/lock answers 501.
+	WiFiLock *usecase.WiFiLock
+	Factory  port.RouterFactory
+	Logger   port.Logger
+	Logs     port.LogReader
 	// Vault holds the box credentials and, for a relay, its hub token and
 	// private identity (RFC-005 H1).
 	Vault SecretVault
@@ -110,6 +116,9 @@ type App struct {
 	// routeIP finds this machine's address towards the box when the relay
 	// is not given --relay-ip (#137); nil is httpkit.RouteIP. A test fakes it.
 	routeIP func(baseURL string) domain.IP
+	// tuneRelay adjusts the relay's configuration right before it starts
+	// (its clock, timings, box probe); nil leaves it as is. A test sets it.
+	tuneRelay func(*agent.Config)
 }
 
 // New builds the app with stdout/stderr and the given builder.
@@ -386,6 +395,11 @@ func (a *App) cmdServe(ctx context.Context, args []string) int {
 		yield = agent.NewYield()
 		opts.Preempt = yield.AllowPreempt
 	}
+	// The reserved Wi-Fi always lets this machine in and never cuts it: the
+	// relay's own address, as the relay finds it (#142).
+	if svc.WiFiLock != nil {
+		svc.WiFiLock.WithSelf(lanSelf{ip: relayIP, find: a.findRoute()})
+	}
 	captiveKick := make(chan struct{}, 1)
 	api := httpapi.New(httpapi.Services{
 		Discover: svc.Discover,
@@ -405,6 +419,7 @@ func (a *App) cmdServe(ctx context.Context, args []string) int {
 		Enforce:  svc.Enforce,
 		Identity: svc.Identity,
 		Purge:    svc.Purge,
+		WiFiLock: svc.WiFiLock,
 		Logger:   svc.Logger,
 		Logs:     svc.Logs,
 		OnChange: func() {
