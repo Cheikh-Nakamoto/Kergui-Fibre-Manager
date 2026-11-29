@@ -239,6 +239,15 @@ describe('« Réserver mon Wi-Fi à la maison » is off until this phone is in (
     expect(r).toMatchObject({ ok: false, why: 'La box accepte 32 appareils au plus. Retirez un appareil que vous n’utilisez plus.' });
   });
 
+  it('a full list says how many to take out (#146): 0 when the box does not say, null when it fits', () => {
+    const ctx = { viaRelay: false, hasRelay: false };
+    expect(reserveCheck(preview({ full: { kind: 'wifi', limit: 34, used: 42 } }), ctx).remove).toBe(8);
+    expect(reserveCheck(preview({ full: { kind: 'wifi', limit: 32, used: 33 } }), ctx).remove).toBe(1);
+    expect(reserveCheck(preview({ full: { kind: 'wifi', limit: 0, used: 0 } }), ctx).remove).toBe(0);
+    expect(reserveCheck(preview(), ctx).remove).toBeNull();
+    expect(reserveCheck(preview({ self: '' }), ctx).remove).toBeNull();
+  });
+
   it('the private address advice, in plain words (R10)', () => {
     expect(reserveCheck(preview({ self_private: true }), { viaRelay: false, hasRelay: false }).privateAddress).toBe(true);
   });

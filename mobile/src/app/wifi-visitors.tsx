@@ -1,22 +1,24 @@
-import { Stack } from 'expo-router';
+import { Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Text } from 'react-native-paper';
 
 import { useDevices } from '../features/queries';
-import { useBoxKey, useLockPrefs, useWiFiLock, type VisitorAnswer } from '../features/wifiLock';
+import { useBackToPanel, useBoxKey, useLockPrefs, useWiFiLock, type VisitorAnswer } from '../features/wifiLock';
 import { t } from '../i18n';
 import { lockView, visitorCandidates } from '../lib/trust';
 import { Muted } from '../ui/Muted';
 
 /**
- * « Réseaux des visiteurs », from the Wi-Fi tab (#108, #134, RFC-007 D2,
- * R9): the answer to « Ce réseau est-il pour vos visiteurs ? », asked once
- * in the panel and changed here. Each network with its band and the
+ * « Réseaux des visiteurs », from the « Gérer » panel (#108, #146, RFC-007
+ * D2, R9): the answer to « Ce réseau est-il pour vos visiteurs ? », asked
+ * once in the panel and changed here. Each network with its band and the
  * devices on it now. A visitors' network stays open with its own password;
- * the answer is used at the next reservation.
+ * the answer is used at the next reservation. Left, the panel opens again.
  */
 export default function WiFiVisitors() {
+  const { then } = useLocalSearchParams<{ then?: string }>();
+  useBackToPanel(then);
   const lock = useWiFiLock();
   const { data: devices } = useDevices();
   const box = useBoxKey();

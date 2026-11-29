@@ -1,0 +1,142 @@
+# #146: « Gérer » always holds « Appareils de la maison » and « Réseaux des
+# visiteurs » (no more at the bottom of the Wi-Fi tab, after every
+# network's card). On the demo F6600P, open with the password:
+#   - « Gérer » (« Réserver mon Wi-Fi »), the preview read: « N appareils
+#     pourront se connecter »;
+#   - « Appareils de la maison »: the panel closes, the list opens; back,
+#     the panel opens again and reads the preview again;
+#   - « Réseaux des visiteurs »: the same, back to the panel;
+#   - « Annuler ».
+# The limit of places (« Retirez encore N appareils », « Choisir les
+# appareils de la maison ») needs a box with more devices than places: the
+# Jest tests cover it (closedWifi.test.tsx).
+# Starts in the tabs and ends on the Devices tab, at its top.
+# No clearState: runs after closed-wifi-steps.yaml, within demo.yaml or
+# demo-device.yaml (whose data is kept: each one-time step is guarded).
+appId: org.kergui.app
+---
+- runFlow:
+    when:
+      notVisible:
+        id: tab-wifi
+    commands:
+      - back
+- tapOn:
+    id: tab-wifi
+- runFlow: wifi-top-steps.yaml
+- scrollUntilVisible:
+    element:
+      id: lock-card
+    direction: DOWN
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "Ouvert avec mot de passe"
+    timeout: 30000
+    label: "The demo's Wi-Fi is « Ouvert avec mot de passe »"
+- scrollUntilVisible:
+    element:
+      id: lock-manage
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: lock-manage
+- extendedWaitUntil:
+    visible:
+      id: lock-panel-state
+    timeout: 20000
+    label: "The panel at the bottom of the screen"
+# The other network, asked once (R9): already answered in closed-wifi-steps.
+- runFlow:
+    when:
+      visible:
+        id: lock-visitors-0
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: lock-visitors-0-no
+          direction: DOWN
+          timeout: 20000
+      - tapOn:
+          id: lock-visitors-0-no
+- scrollUntilVisible:
+    element:
+      id: lock-count
+    direction: DOWN
+    timeout: 20000
+    label: "The preview read: « N appareils pourront se connecter »"
+# The list grew: scroll to the entry before tapping it.
+- scrollUntilVisible:
+    element:
+      id: lock-panel-house
+    direction: DOWN
+    timeout: 20000
+- assertVisible: "Appareils de la maison"
+- takeScreenshot: lock-panel-links
+- tapOn:
+    id: lock-panel-house
+- extendedWaitUntil:
+    visible:
+      id: house-devices
+    timeout: 20000
+    label: "« Voici les appareils de la maison » from « Gérer »"
+- assertNotVisible:
+    id: lock-panel-state
+- assertVisible: "Nommés ou autorisés"
+# Back: the panel opens again and reads the preview again.
+- back
+- extendedWaitUntil:
+    visible:
+      id: lock-panel-state
+    timeout: 20000
+    label: "Back from « Appareils de la maison »: the panel again"
+- scrollUntilVisible:
+    element:
+      id: lock-count
+    direction: DOWN
+    timeout: 20000
+    label: "The preview read again"
+- scrollUntilVisible:
+    element:
+      id: lock-reserve
+    direction: DOWN
+    timeout: 20000
+
+# « Réseaux des visiteurs », from the panel too.
+- scrollUntilVisible:
+    element:
+      id: lock-panel-visitors
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: lock-panel-visitors
+- extendedWaitUntil:
+    visible:
+      id: wifi-visitors
+    timeout: 20000
+    label: "« Réseaux des visiteurs » from « Gérer »"
+- assertVisible: "Les réseaux qui restent ouverts quand le Wi-Fi est réservé à la maison\\."
+- back
+- extendedWaitUntil:
+    visible:
+      id: lock-panel-state
+    timeout: 20000
+    label: "Back from « Réseaux des visiteurs »: the panel again"
+
+# « Annuler » closes it; nothing was changed.
+- scrollUntilVisible:
+    element:
+      id: lock-panel-cancel
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: lock-panel-cancel
+- extendedWaitUntil:
+    notVisible:
+      id: lock-panel-state
+    timeout: 20000
+# The visitors' networks are no more at the bottom of the tab.
+- assertNotVisible:
+    id: settings-visitors
+- tapOn:
+    id: tab-devices
+- runFlow: devices-top-steps.yaml

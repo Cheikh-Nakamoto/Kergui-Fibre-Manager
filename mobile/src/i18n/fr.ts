@@ -920,6 +920,12 @@ export const fr = {
   'lock.middle':
     'Entre les deux, le rejet automatique : le Wi-Fi reste ouvert avec le mot de passe, mais un appareil que personne n’autorise est refusé.',
   'lock.middleGo': 'Rejet automatique',
+  // The list is full (#146): the way to the list where devices are taken out.
+  'lock.fullRemove': 'Retirez encore {n} {n|appareil|appareils}.',
+  'lock.fullChoose': 'Choisir les appareils de la maison',
+  // Always in « Gérer » (#146): who is of the house, and the visitors' networks.
+  'lock.houseTitle': 'Appareils de la maison',
+  'lock.houseHint': 'Les appareils qui peuvent toujours se connecter.',
   'lock.count': '{n} {n|appareil pourra|appareils pourront} se connecter.',
   'lock.selfFirst': 'Autorisez d’abord ce téléphone : Kergui ne le trouve pas sur la box.',
   'lock.relayFirst': 'Le relais de la maison doit d’abord être autorisé.',
@@ -937,7 +943,7 @@ export const fr = {
   'lock.confirmTitle': 'Réserver votre Wi-Fi à la maison ?',
   'lock.confirmBody': 'Seuls les {n} appareils autorisés pourront se connecter. Les autres seront déconnectés dans la minute.',
   'lock.confirmYes': 'Oui, réserver',
-  // The visitors' networks (D2, R9), asked once, changeable from the Wi-Fi tab (#134).
+  // The visitors' networks (D2, R9), asked once, changeable from « Gérer » (#146).
   'lock.visitorsQuestion': 'Ce réseau est-il pour vos visiteurs ?',
   'lock.visitorsHint': 'Un réseau des visiteurs reste ouvert, avec son mot de passe.',
   'lock.visitorsNet': '{name} · {bands} · {n} {n|appareil connecté|appareils connectés}',

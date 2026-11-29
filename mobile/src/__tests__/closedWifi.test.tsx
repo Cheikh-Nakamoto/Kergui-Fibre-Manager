@@ -4,8 +4,9 @@
 // more at the top of Appareils) and its panel, the cadenas that opens
 // nothing (R1), the reopening always free, the device's pill and choices,
 // the undo bar (R6), the « Autorisés » tab and its places, « Voici les
-// appareils de la maison » (R5, R8), « Réseaux des visiteurs » from the
-// Wi-Fi tab, and a box that cannot do it, where only a short card says so (D11, #145).
+// appareils de la maison » (R5, R8), « Réseaux des visiteurs » from
+// « Gérer » (#146), the limit of places that leads to the house's devices,
+// and a box that cannot do it, where only a short card says so (D11, #145).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { Alert, Text } from 'react-native';
@@ -19,7 +20,19 @@ jest.mock('expo-router', () => ({
   router: { push: (...a: unknown[]) => mockPush(...a), replace: jest.fn(), back: () => mockBack() },
   Stack: { Screen: () => null },
   useLocalSearchParams: () => mockParams,
+  // A screen opened from the panel opens it again when it is left (#146).
+  useNavigation: () => mockNavigation,
 }));
+const mockLeave: (() => void)[] = [];
+const mockNavigation = {
+  addListener: (event: string, fn: () => void) => {
+    if (event === 'removed') mockLeave.push(fn);
+    return () => {
+      const i = mockLeave.indexOf(fn);
+      if (i >= 0) mockLeave.splice(i, 1);
+    };
+  },
+};
 jest.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'x',
   getItemAsync: async () => null,
@@ -147,7 +160,8 @@ function core(b: Partial<Box> = {}) {
         self_private: true,
         places: box.places,
         places_known: true,
-        full: null,
+        // More devices than places: « liste pleine », with the numbers (D3).
+        full: devices.length > box.places ? { kind: 'wifi', limit: box.places, used: devices.length } : null,
         closed: !body.preview,
       };
       if (!body.preview && box.lock !== 'unsupported') box.lock = { ...box.lock, state: 'closed', intended: true, found_open: false, found_open_since: '' };
@@ -247,6 +261,7 @@ beforeEach(() => {
   mockPush.mockReset();
   mockBack.mockReset();
   mockParams = {};
+  mockLeave.length = 0;
   alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   useSession.setState({ session: { mode: 'router', routerUrl: 'http://192.168.1.1', pin: '' } });
   // Reviewed once already: the card shows no « Voir les appareils » unless said.
@@ -682,13 +697,135 @@ describe('where it lives (#134): the Wi-Fi tab reserves, Appareils keeps the dev
     expect(mockPush).toHaveBeenCalledWith('/wifi');
   });
 
-  it('« Réseaux des visiteurs » opens from the Wi-Fi tab', async () => {
+  it('« Réseaux des visiteurs » is no more at the bottom of the Wi-Fi tab, but in « Gérer » (#146)', async () => {
     core();
     const r = await render(<WiFi />);
-    await settle(() => !!byId(r, 'settings-visitors'));
-    expect(text(r)).toContain('Réseaux des visiteurs');
-    await press(byId(r, 'settings-visitors'));
-    expect(mockPush).toHaveBeenCalledWith('/wifi-visitors');
+    await settle(() => !!byId(r, 'lock-manage') && !!byId(r, 'wifi-ssid-DEV.WIFI.AP1'));
+    expect(byId(r, 'settings-visitors')).toBeUndefined();
+    expect(text(r)).not.toContain('Réseaux des visiteurs');
+  });
+});
+
+// #146: on the real box, « Réserver » was off with « La box accepte 34
+// appareils au plus », and no way led to the list where devices are taken
+// out once the review was done. The limit now leads there, with how many to
+// take out, and « Gérer » always holds « Appareils de la maison » and
+// « Réseaux des visiteurs ». Back from them, the panel opens again and reads
+// the preview again.
+describe('the limit of places leads to « Appareils de la maison » (#146)', () => {
+  const openPanel = async (r: Root) => {
+    await settle(() => !!byId(r, 'lock-manage'));
+    await press(byId(r, 'lock-manage'));
+    await settle(() => !!byId(r, 'lock-panel'));
+  };
+  const previews = () => calls('POST', '/api/wifi/lock/close').filter(([, , b]) => JSON.parse(b).preview === true).length;
+
+  it('under the limit: « Choisir les appareils de la maison », and how many to take out', async () => {
+    // This phone, the PC and the TV: 3 devices for 2 places.
+    core({ places: 2 });
+    const r = await render(<WiFi />);
+    await openPanel(r);
+    await settle(() => !!byId(r, 'lock-full-remove'));
+    expect(texts(byId(r, 'lock-reserve-why')).join('')).toBe(
+      'La box accepte 2 appareils au plus. Retirez un appareil que vous n’utilisez plus.',
+    );
+    expect(texts(byId(r, 'lock-full-remove')).join('')).toBe('Retirez encore 1 appareil.');
+    expect(texts(byId(r, 'lock-full-choose'))).toContain('Choisir les appareils de la maison');
+    expect(byId(r, 'lock-reserve').props.accessibilityState?.disabled).toBe(true);
+  });
+
+  it('the number to take out, in the plural', async () => {
+    core({ places: 1 });
+    const r = await render(<WiFi />);
+    await openPanel(r);
+    await settle(() => !!byId(r, 'lock-full-remove'));
+    expect(texts(byId(r, 'lock-full-remove')).join('')).toBe('Retirez encore 2 appareils.');
+  });
+
+  it('it fits: no limit message, no button', async () => {
+    core();
+    const r = await render(<WiFi />);
+    await openPanel(r);
+    await settle(() => !!byId(r, 'lock-count'));
+    expect(byId(r, 'lock-full-remove')).toBeUndefined();
+    expect(byId(r, 'lock-full-choose')).toBeUndefined();
+  });
+
+  it('the button closes the panel and opens the list; back from it, the preview is read again and « Réserver » comes back', async () => {
+    core({ places: 2 });
+    const r = await render(<WiFi />);
+    await openPanel(r);
+    await settle(() => !!byId(r, 'lock-full-choose'));
+    await press(byId(r, 'lock-full-choose'));
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/house-devices', params: { then: 'panel' } });
+    expect(byId(r, 'lock-panel')).toBeUndefined();
+    // In « Appareils de la maison », the TV is taken out.
+    box.approved.delete(TV);
+    const before = previews();
+    await act(async () => useLockPanel.getState().show());
+    await settle(() => byId(r, 'lock-reserve')?.props.accessibilityState?.disabled === false);
+    expect(previews()).toBeGreaterThan(before);
+    expect(byId(r, 'lock-reserve').props.accessibilityState?.disabled).toBe(false);
+    expect(byId(r, 'lock-full-choose')).toBeUndefined();
+    expect(byId(r, 'lock-reserve-why')).toBeUndefined();
+  });
+
+  it('« Gérer » always holds « Appareils de la maison » and « Réseaux des visiteurs », whatever the state', async () => {
+    for (const lock of [
+      lockStatus(),
+      lockStatus({ state: 'closed', intended: true }),
+      lockStatus({ state: 'busy' }),
+      lockStatus({ state: 'window', intended: true, window: { until: new Date(Date.now() + 240_000).toISOString(), minutes_left: 4, can_extend: true } }),
+    ]) {
+      core({ lock });
+      mockPush.mockReset();
+      const r = await render(<WiFi />);
+      await openPanel(r);
+      expect(texts(byId(r, 'lock-panel-house'))).toContain('Appareils de la maison');
+      expect(texts(byId(r, 'lock-panel-visitors'))).toContain('Réseaux des visiteurs');
+      await press(byId(r, 'lock-panel-house'));
+      expect(mockPush).toHaveBeenCalledWith({ pathname: '/house-devices', params: { then: 'panel' } });
+      expect(byId(r, 'lock-panel')).toBeUndefined();
+      await openPanel(r);
+      await press(byId(r, 'lock-panel-visitors'));
+      expect(mockPush).toHaveBeenCalledWith({ pathname: '/wifi-visitors', params: { then: 'panel' } });
+      expect(byId(r, 'lock-panel')).toBeUndefined();
+      await act(async () => root?.unmount());
+      root = null;
+    }
+  });
+
+  it('left from the panel, « Appareils de la maison » opens it again, whichever way (back or « Autoriser »)', async () => {
+    core();
+    mockParams = { then: 'panel' };
+    let r = await render(<HouseDevices />);
+    await settle(() => !!byId(r, 'house-devices-submit'));
+    // Back, without a change.
+    await act(async () => mockLeave.forEach((leave) => leave()));
+    expect(useLockPanel.getState().open).toBe(true);
+    await act(async () => root?.unmount());
+    useLockPanel.setState({ open: false });
+    r = await render(<HouseDevices />);
+    await settle(() => !!byId(r, 'house-devices-submit'));
+    await press(byId(r, 'house-devices-submit'));
+    await settle(() => mockBack.mock.calls.length > 0);
+    expect(useLockPanel.getState().open).toBe(true);
+  });
+
+  it('opened from the card (« Voir les appareils de la maison »), it does not open the panel when left', async () => {
+    core();
+    const r = await render(<HouseDevices />);
+    await settle(() => !!byId(r, 'house-devices-submit'));
+    await act(async () => mockLeave.forEach((leave) => leave()));
+    expect(useLockPanel.getState().open).toBe(false);
+  });
+
+  it('left from the panel, « Réseaux des visiteurs » opens it again', async () => {
+    core();
+    mockParams = { then: 'panel' };
+    await render(<WiFiVisitors />);
+    await act(async () => mockLeave.forEach((leave) => leave()));
+    expect(useLockPanel.getState().open).toBe(true);
   });
 });
 

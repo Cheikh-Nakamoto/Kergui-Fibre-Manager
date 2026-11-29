@@ -1,8 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { router } from 'expo-router';
 import { useState } from 'react';
 import { Keyboard, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { Button, Card, HelperText, Icon, List, Switch, Text, TextInput, useTheme } from 'react-native-paper';
+import { Button, Card, HelperText, Icon, Switch, Text, TextInput, useTheme } from 'react-native-paper';
 
 import { RemoteCommandError } from '../../core/remote';
 import type { WiFiSSID } from '../../core/types';
@@ -304,10 +303,9 @@ export default function WiFi() {
   const enabledCount = (ssids.data ?? []).filter((s) => s.enabled).length;
   // The box's deny lists, for « Débloquer tous » (read at home only).
   const held = useBlockedDevices();
-  // The closed Wi-Fi (#108, #134): its card and the visitors' networks live
-  // here. The card is always there (#145); the visitors' networks need the
-  // box's state read at home: null on a box that cannot reserve its Wi-Fi
-  // (D11) and through the relay (#109), then they do not show.
+  // The closed Wi-Fi (#108, #134): its card lives here, always there (#145);
+  // the visitors' networks are in its « Gérer » panel (#146). Its state is
+  // read again with the networks at home.
   const lock = useWiFiLock();
   const qc = useQueryClient();
   const refresh = () => {
@@ -353,21 +351,8 @@ export default function WiFi() {
               <SSIDCard key={s.id} ssid={s} remote={remote} thisPhone={onNetwork(selfSSID, s)} last={s.enabled && enabledCount <= 1} />
             ))}
             {ssids.data && ssids.data.length === 0 ? <Muted style={styles.empty}>{t('wifi.empty')}</Muted> : null}
-            {/* Next to the networks (#134, RFC-007 D2): which ones stay open for
-                the visitors when the Wi-Fi is reserved. */}
-            {lock.data ? (
-              <KCard>
-                <List.Item
-                  title={t('lock.visitorsTitle')}
-                  description={t('lock.visitorsSettingsHint')}
-                  descriptionNumberOfLines={3}
-                  left={(p) => <List.Icon {...p} icon="account-group-outline" />}
-                  right={(p) => <List.Icon {...p} icon="chevron-right" />}
-                  onPress={() => router.push('/wifi-visitors')}
-                  testID="settings-visitors"
-                />
-              </KCard>
-            ) : null}
+            {/* « Réseaux des visiteurs » left the bottom of the tab for the
+                « Gérer » panel (#146), with « Appareils de la maison ». */}
           </View>
         </>
       )}

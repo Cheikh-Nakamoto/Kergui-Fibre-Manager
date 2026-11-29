@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { Button, Card, Modal, Portal, Switch, Text, useTheme } from 'react-native-paper';
+import { Button, Card, List, Modal, Portal, Switch, Text, useTheme } from 'react-native-paper';
 
 import { api } from '../core/client';
 import type { Device, WiFiLockCloseRequest, WiFiLockStatus } from '../core/types';
@@ -297,6 +297,7 @@ function LockPanel({
           {!away && view.state === 'closed' ? <Reserved onClose={onClose} /> : null}
           {!away && view.state === 'window' ? <AddWindow status={status} /> : null}
           {!away && (view.state === 'open' || view.state === 'busy') ? <Open status={status} view={view} onClose={onClose} /> : null}
+          <PanelLinks away={!!away} onClose={onClose} />
           <Muted variant="bodySmall" testID="lock-cable">
             {t('lock.cable')}
           </Muted>
@@ -306,6 +307,52 @@ function LockPanel({
         </ScrollView>
       </Modal>
     </Portal>
+  );
+}
+
+/**
+ * A screen of the panel's, closed first (a Paper Portal is drawn above every
+ * screen); left, it opens the panel again (then=panel, #146).
+ */
+function fromPanelTo(pathname: '/house-devices' | '/wifi-visitors', onClose: () => void) {
+  onClose();
+  router.push({ pathname, params: { then: 'panel' } });
+}
+
+/**
+ * Always in the panel (#146): « Appareils de la maison », where a device is
+ * taken out of the house (the one way once the review is done), and
+ * « Réseaux des visiteurs » (no more at the bottom of the Wi-Fi tab).
+ * Through the relay they stay, off: both are changed at home only, nothing
+ * is written through it.
+ */
+function PanelLinks({ away, onClose }: { away: boolean; onClose: () => void }) {
+  const { colors } = useTheme();
+  const off = away ? { color: colors.onSurfaceDisabled } : undefined;
+  const links = [
+    { to: '/house-devices', title: t('lock.houseTitle'), hint: t('lock.houseHint'), icon: 'home-account', testID: 'lock-panel-house' },
+    { to: '/wifi-visitors', title: t('lock.visitorsTitle'), hint: t('lock.visitorsSettingsHint'), icon: 'account-group-outline', testID: 'lock-panel-visitors' },
+  ] as const;
+  return (
+    <View testID="lock-panel-links">
+      {links.map((l) => (
+        <List.Item
+          key={l.to}
+          title={l.title}
+          description={l.hint}
+          descriptionNumberOfLines={3}
+          titleStyle={off}
+          descriptionStyle={off}
+          left={(p) => <List.Icon {...p} icon={l.icon} color={off?.color ?? p.color} />}
+          right={(p) => <List.Icon {...p} icon="chevron-right" color={off?.color ?? p.color} />}
+          onPress={away ? undefined : () => fromPanelTo(l.to, onClose)}
+          disabled={away}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: away }}
+          testID={l.testID}
+        />
+      ))}
+    </View>
   );
 }
 
@@ -522,6 +569,25 @@ function Open({ status, view, onClose }: { status: WiFiLockStatus; view: LockVie
           {check.why}
         </Text>
       ) : null}
+      {/* The list is full (#146): the way to the list where devices are taken out. */}
+      {check && check.remove !== null ? (
+        <View style={styles.actions} testID="lock-full">
+          {check.remove > 0 ? (
+            <Text variant="bodyMedium" testID="lock-full-remove">
+              {t('lock.fullRemove', { n: check.remove })}
+            </Text>
+          ) : null}
+          <Button
+            mode="contained-tonal"
+            icon="home-account"
+            onPress={() => fromPanelTo('/house-devices', onClose)}
+            style={styles.start}
+            testID="lock-full-choose"
+          >
+            {t('lock.fullChoose')}
+          </Button>
+        </View>
+      ) : null}
       {unanswered ? (
         <Muted variant="bodySmall" testID="lock-visitors-first">
           {t('lock.visitorsFirst')}
@@ -550,4 +616,5 @@ const styles = StyleSheet.create({
   qr: { gap: 8, alignItems: 'stretch' },
   fold: { paddingHorizontal: 0 },
   end: { alignSelf: 'flex-end' },
+  start: { alignSelf: 'flex-start' },
 });

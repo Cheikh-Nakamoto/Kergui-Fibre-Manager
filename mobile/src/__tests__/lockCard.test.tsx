@@ -47,6 +47,8 @@ jest.mock('../licensing/hub', () => ({
   },
 }));
 
+import { router } from 'expo-router';
+
 import KerguiCore from '../../modules/kergui-core';
 import WiFi from '../app/(tabs)/wifi';
 import { queryRetry } from '../features/retry';
@@ -341,6 +343,8 @@ describe('the panel belongs to the screen (#145)', () => {
     await press(byId(r, 'lock-manage'));
     await until(() => !!byId(r, 'lock-panel'));
     expect(byId(r, 'lock-reserve')).toBeDefined();
+    expect(byId(r, 'lock-panel-house').props.accessibilityState?.disabled).toBe(false);
+    (router.push as jest.Mock).mockClear();
 
     // Away: the panel stays, with what the relay read, and nothing to write.
     home = false;
@@ -352,6 +356,16 @@ describe('the panel belongs to the screen (#145)', () => {
     expect(byId(r, 'lock-reopen')).toBeUndefined();
     expect(byId(r, 'lock-add')).toBeUndefined();
     expect(texts(byId(r, 'lock-panel-at-home')).join('')).toBe(AT_HOME_ONLY);
+    // « Appareils de la maison » and « Réseaux des visiteurs » stay in it
+    // (#146), off: they are changed at home, never through the relay.
+    for (const id of ['lock-panel-house', 'lock-panel-visitors']) {
+      expect(byId(r, id)).toBeDefined();
+      expect(byId(r, id).props.accessibilityState?.disabled).toBe(true);
+      await act(async () => void byId(r, id).props.onClick?.({ nativeEvent: {}, persist: () => undefined, stopPropagation: () => undefined }));
+    }
+    expect(router.push).not.toHaveBeenCalled();
+    expect(byId(r, 'lock-panel')).toBeDefined();
+    expect(core.signRemoteRequest.mock.calls.filter(([, , m]) => m !== 'GET')).toEqual([]);
     await press(byId(r, 'lock-panel-cancel'));
     expect(byId(r, 'lock-panel')).toBeUndefined();
 

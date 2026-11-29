@@ -14,7 +14,8 @@
 #   - the add window: « Ajout d'appareil : encore N min » (R12), « Encore
 #     5 min », the QR code from a typed password, « Refermer maintenant »;
 #   - « Rouvrir avec le mot de passe » (free);
-#   - « Réseaux des visiteurs », next to the networks (opened, not changed);
+#   - (« Réseaux des visiteurs » moved into « Gérer » with « Appareils de la
+#     maison », #146: lock-panel-links-steps.yaml, run right after this one);
 #   - Appareils shows no card; the « Autorisés » tab and its places (D3),
 #     « Gérer le Wi-Fi de la maison » back to the Wi-Fi tab, a device's pill
 #     and its three choices, cancelled.
@@ -251,27 +252,6 @@ appId: org.kergui.app
     visible: "Ouvert avec mot de passe"
     timeout: 30000
     label: "Back as the demo started"
-
-# « Réseaux des visiteurs », next to the networks (#134): opened, nothing
-# changed.
-- scrollUntilVisible:
-    element:
-      id: settings-visitors
-    direction: DOWN
-    timeout: 20000
-- tapOn:
-    id: settings-visitors
-- extendedWaitUntil:
-    visible:
-      id: wifi-visitors
-    timeout: 20000
-    label: "« Réseaux des visiteurs » from the Wi-Fi tab"
-- assertVisible: "Les réseaux qui restent ouverts quand le Wi-Fi est réservé à la maison\\."
-- back
-- extendedWaitUntil:
-    visible:
-      id: wifi-screen
-    timeout: 20000
 
 # Appareils keeps each device's state, and no card any more (#134).
 - tapOn:

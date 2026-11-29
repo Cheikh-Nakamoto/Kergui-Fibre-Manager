@@ -8,7 +8,16 @@ import type { Device } from '../core/types';
 import { approvals } from '../features/approvals';
 import { hubBackup } from '../features/hubBackup';
 import { keys, sameMac, useDevices } from '../features/queries';
-import { useBoxKey, useLockPanel, useLockPrefs, useRelayDevices, useWiFiLock, lockKeys } from '../features/wifiLock';
+import {
+  fromPanel,
+  lockKeys,
+  useBackToPanel,
+  useBoxKey,
+  useLockPanel,
+  useLockPrefs,
+  useRelayDevices,
+  useWiFiLock,
+} from '../features/wifiLock';
 import { t } from '../i18n';
 import { deviceIcon, seenLine } from '../lib/deviceName';
 import { displayName } from '../lib/format';
@@ -26,7 +35,8 @@ import { fontStyles } from '../ui/theme';
  * authorised ones ticked, the unnamed ones seen lately to tick by hand.
  * This phone, the relay and the owner's phones are ticked for good. Capped
  * at the box's places. « Autoriser ces N appareils », then back to the
- * panel (or the list).
+ * panel (or the list). Also from « Gérer » and from the limit of places
+ * (#146): left any way, the panel opens again and reads its preview again.
  */
 export default function HouseDevices() {
   const { then } = useLocalSearchParams<{ then?: string }>();
@@ -38,6 +48,7 @@ export default function HouseDevices() {
   const prefs = useLockPrefs();
   const panel = useLockPanel();
   const now = useNow();
+  useBackToPanel(then);
   const groups = useMemo(
     () =>
       houseDevices(devices ?? [], {
@@ -75,7 +86,7 @@ export default function HouseDevices() {
       await prefs.update(box, { reviewed: true });
       await Promise.all([qc.invalidateQueries({ queryKey: keys.devices }), qc.invalidateQueries({ queryKey: lockKeys.preview })]);
       router.back();
-      if (then === 'reserve') panel.show();
+      if (fromPanel(then)) panel.show();
     } catch (e) {
       setError(e);
     } finally {

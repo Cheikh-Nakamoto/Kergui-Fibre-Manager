@@ -399,4 +399,4 @@ export function useBoxKey(): string {
 
 // The bottom panel of the card (« Gérer »): in its own light module, so
 // ActionError can close it without loading the rest of this one (#134).
-export { useLockPanel } from './lockPanel';
+export { fromPanel, useBackToPanel, useLockPanel } from './lockPanel';

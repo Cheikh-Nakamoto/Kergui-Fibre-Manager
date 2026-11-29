@@ -179,6 +179,11 @@ export type ReserveCheck = {
   warnings: string[];
   /** This phone's address is private: the advice line (R10). */
   privateAddress: boolean;
+  /**
+   * The list is full (#146): how many devices to take out of the house, 0
+   * when the box does not say its limit; null when it fits.
+   */
+  remove: number | null;
 };
 
 /**
@@ -190,9 +195,16 @@ export type ReserveCheck = {
  */
 export function reserveCheck(p: WiFiLockPreview, ctx: { viaRelay: boolean; hasRelay: boolean }): ReserveCheck {
   const warnings: string[] = [];
-  const out = (ok: boolean, why: string | null): ReserveCheck => ({ ok, why, warnings, privateAddress: !!p.self_private });
+  const out = (ok: boolean, why: string | null, remove: number | null = null): ReserveCheck => ({
+    ok,
+    why,
+    warnings,
+    privateAddress: !!p.self_private,
+    remove,
+  });
   if (p.full) {
-    return out(false, p.full.limit > 0 ? t('error.listFull', { count: p.full.limit }) : t('error.listFullUnknown'));
+    const { limit, used } = p.full;
+    return out(false, limit > 0 ? t('error.listFull', { count: limit }) : t('error.listFullUnknown'), limit > 0 ? Math.max(0, used - limit) : 0);
   }
   if (ctx.viaRelay) {
     if (!p.relays.length) return out(false, t('lock.relayFirst'));

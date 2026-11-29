@@ -125,7 +125,7 @@ Each device is in exactly one of three states, for the household and in the code
 - **Visitors' APs**: the box does not mark them (R8). At the first « Fermer mon Wi-Fi », the panel
   asks once, for each enabled network other than the one this phone is on (and its other-band
   twin with the same name), « Ce réseau est-il pour vos visiteurs ? ». The answer is kept, and can
-  be changed in Réglages. A visitors' network stays open by default, with its own password. An
+  be changed in « Réseaux des visiteurs », always in the « Gérer » panel (#146). A visitors' network stays open by default, with its own password. An
   explicit option « Fermer aussi le Wi-Fi des visiteurs » closes it too.
 - Devices on a **cable** are never affected by the Wi-Fi list. That is the way back in, and the
   help says so.
@@ -447,6 +447,11 @@ The owner's design, with the decisions above:
   - This phone, the relay and the Owner phones are checked and cannot be unchecked.
   - The list is capped at the places: if there are more, the oldest-seen are unchecked first.
   - `Autoriser ces N appareils` saves them, then the closing panel comes back.
+- **Too many for the places (#146).** Under « La box accepte N appareils au plus », the panel says
+  « Retirez encore N appareils » and offers « Choisir les appareils de la maison », which opens that
+  same list. The « Gérer » panel always holds « Appareils de la maison » and « Réseaux des
+  visiteurs » (off through the relay: nothing is written through it). Left any way, these screens
+  open the panel again, which reads its preview again: « Réserver » comes back once it fits.
 
 ## Tickets (GitHub, in order, one sub-agent each)
 
