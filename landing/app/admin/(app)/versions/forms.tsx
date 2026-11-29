@@ -26,7 +26,7 @@ export function PublishButton({ id, published, label }: { id: string; published:
       onSubmit={(e) => {
         const ask = published
           ? `Retirer la version ${label} ? Elle ne sera plus proposée aux téléphones.`
-          : `Publier la version ${label} ? Elle sera proposée à tous les téléphones.`;
+          : `Publier la version ${label} ? Elle sera proposée à tous les téléphones, et les versions plus anciennes encore publiées seront retirées.`;
         if (!confirm(ask)) e.preventDefault();
       }}
     >

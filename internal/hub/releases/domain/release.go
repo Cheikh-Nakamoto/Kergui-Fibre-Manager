@@ -229,6 +229,25 @@ func (r Release) Withdraw(now time.Time) (Release, error) {
 	return r, nil
 }
 
+// Superseded is what publishing r withdraws: the published releases of its
+// target older than r, each returned withdrawn at now. Only the newest build
+// stays online, so the back-office never shows two published versions.
+// A newer published build is left alone: publishing an older build again
+// is how a withdrawal is undone, before the newer one is withdrawn.
+// Withdrawing older builds never uncovers the minimum: r stands above them.
+func Superseded(releases []Release, r Release, now time.Time) []Release {
+	var out []Release
+	for _, old := range releases {
+		if old.ID == r.ID || old.Target != r.Target || old.State != Published || old.Build >= r.Build {
+			continue
+		}
+		if next, err := old.Withdraw(now); err == nil {
+			out = append(out, next)
+		}
+	}
+	return out
+}
+
 // Offer is the newest published release above build, or nil.
 func Offer(releases []Release, build int64) *Release {
 	var best *Release

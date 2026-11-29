@@ -316,7 +316,18 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) publish(w http.ResponseWriter, r *http.Request) {
-	rel, err := h.Svc.Publish(r.Context(), r.PathValue("id"))
+	rel, withdrawn, err := h.Svc.Publish(r.Context(), r.PathValue("id"))
+	if err == nil {
+		// The older builds publishing took offline: one log line each.
+		for _, old := range withdrawn {
+			summary := fmt.Sprintf("%s (build %d, %s/%s) retirée automatiquement : remplacée par %s (build %d)",
+				old.VersionName, old.Build, old.Platform, old.Channel, rel.VersionName, rel.Build)
+			h.audit(r.Context(), ActionWithdrawn, old.ID, summary, map[string]any{
+				"platform": old.Platform, "channel": old.Channel, "build": old.Build, "versionName": old.VersionName,
+				"supersededBy": rel.Build, "automatic": true,
+			})
+		}
+	}
 	h.answer(w, r, rel, err, ActionPublished, nil)
 }
 

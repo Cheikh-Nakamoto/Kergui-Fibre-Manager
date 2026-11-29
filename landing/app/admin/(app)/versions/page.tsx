@@ -20,7 +20,7 @@ export default async function VersionsPage() {
         <h1>Versions de l’application</h1>
         <p className="bo-muted">
           APK Android du site. Une version déclarée par la CI reste en attente jusqu’à sa publication : essayez-la sur
-          un téléphone avant de la publier.
+          un téléphone avant de la publier. Publier une version retire d’office les versions plus anciennes.
         </p>
       </div>
 

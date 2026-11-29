@@ -173,17 +173,33 @@ func (s *Service) List(ctx context.Context, t domain.Target) (Listing, error) {
 	return Listing{Target: t, Releases: all, Minimum: minimum, Installs: counts}, nil
 }
 
-// Publish offers a release to the phones.
-func (s *Service) Publish(ctx context.Context, id string) (domain.Release, error) {
-	return s.change(ctx, id, func(_ []domain.Release, _ int64, r domain.Release) (domain.Release, error) {
-		return r.Publish(s.now())
+// Publish offers a release to the phones and withdraws, in the same lock,
+// the older builds still published: withdrawn lists them, for the audit.
+func (s *Service) Publish(ctx context.Context, id string) (r domain.Release, withdrawn []domain.Release, err error) {
+	r, err = s.change(ctx, id, func(ctx context.Context, all []domain.Release, _ int64, r domain.Release) (domain.Release, error) {
+		now := s.now()
+		next, err := r.Publish(now)
+		if err != nil {
+			return r, err
+		}
+		withdrawn = domain.Superseded(all, next, now)
+		for _, old := range withdrawn {
+			if err := s.Store.Update(ctx, old); err != nil {
+				return r, err
+			}
+		}
+		return next, nil
 	})
+	if err != nil {
+		return r, nil, err
+	}
+	return r, withdrawn, nil
 }
 
 // Withdraw stops offering a release; the previous published one is offered
 // again. The build the minimum stands on stays.
 func (s *Service) Withdraw(ctx context.Context, id string) (domain.Release, error) {
-	return s.change(ctx, id, func(all []domain.Release, minimum int64, r domain.Release) (domain.Release, error) {
+	return s.change(ctx, id, func(_ context.Context, all []domain.Release, minimum int64, r domain.Release) (domain.Release, error) {
 		next, err := r.Withdraw(s.now())
 		if err != nil {
 			return r, err
@@ -200,7 +216,7 @@ func (s *Service) EditNotes(ctx context.Context, id, notes string) (domain.Relea
 	if err := domain.ValidateNotes(notes); err != nil {
 		return domain.Release{}, err
 	}
-	return s.change(ctx, id, func(_ []domain.Release, _ int64, r domain.Release) (domain.Release, error) {
+	return s.change(ctx, id, func(_ context.Context, _ []domain.Release, _ int64, r domain.Release) (domain.Release, error) {
 		r.Notes = notes
 		return r, nil
 	})
@@ -225,9 +241,9 @@ func (s *Service) SetMinimum(ctx context.Context, t domain.Target, build int64) 
 }
 
 // change applies fn to a release, with its target's releases and minimum
-// read in the same lock.
+// read in the same lock; fn's ctx carries that lock, for any other write.
 func (s *Service) change(ctx context.Context, id string,
-	fn func(all []domain.Release, minimum int64, r domain.Release) (domain.Release, error)) (domain.Release, error) {
+	fn func(ctx context.Context, all []domain.Release, minimum int64, r domain.Release) (domain.Release, error)) (domain.Release, error) {
 	if _, err := uuid.Parse(id); err != nil {
 		return domain.Release{}, ErrNotFound
 	}
@@ -249,7 +265,7 @@ func (s *Service) change(ctx context.Context, id string,
 		if err != nil {
 			return err
 		}
-		if out, err = fn(all, minimum, r); err != nil {
+		if out, err = fn(ctx, all, minimum, r); err != nil {
 			return err
 		}
 		return s.Store.Update(ctx, out)

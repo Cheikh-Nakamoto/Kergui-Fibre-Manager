@@ -172,6 +172,18 @@ func TestE2E_Releases(t *testing.T) {
 	if got := check("install-a-"+local, 19); offered(got) != 21 {
 		t.Fatalf("check after publishing = %v, want build 21", got)
 	}
+	// Publishing 21 withdrew 20 by itself: only the newest stays online.
+	states := func() map[float64]string {
+		out := map[float64]string{}
+		for _, r := range list()["releases"].([]any) {
+			m := r.(map[string]any)
+			out[m["build"].(float64)] = str(m, "state")
+		}
+		return out
+	}
+	if s := states(); s[20] != "withdrawn" || s[21] != "published" {
+		t.Fatalf("states after publishing 21 = %v, want 20 withdrawn, 21 published", s)
+	}
 	if code, body := latest(); code != http.StatusOK || body["build"] != float64(21) || str(body, "versionName") != "0.21.0" ||
 		str(body, "url") == "" || str(body, "sha256") == "" || body["size"] == nil {
 		t.Fatalf("latest after publishing = %d %v, want build 21 with its file", code, body)
@@ -194,7 +206,14 @@ func TestE2E_Releases(t *testing.T) {
 		t.Fatalf("offered notes = %v", u["notes"])
 	}
 
-	// Withdrawn, 21 gives way to 20.
+	// Rolling back: 20 published again leaves the newer 21 alone, then 21
+	// withdrawn gives way to 20.
+	if code, body := ops.call(http.MethodPost, "/api/v1/admin/releases/"+ids[20]+"/publish", nil); code != http.StatusOK || str(body, "state") != "published" {
+		t.Fatalf("publish 20 again = %d %v", code, body)
+	}
+	if s := states(); s[20] != "published" || s[21] != "published" {
+		t.Fatalf("states after publishing 20 again = %v, want both published", s)
+	}
 	if code, body := ops.call(http.MethodPost, "/api/v1/admin/releases/"+ids[21]+"/withdraw", nil); code != http.StatusOK || str(body, "state") != "withdrawn" {
 		t.Fatalf("withdraw 21 = %d %v", code, body)
 	}
@@ -259,13 +278,20 @@ func TestE2E_Releases(t *testing.T) {
 	for {
 		n := countRows(t, `SELECT count(*) FROM audit_logs WHERE actor_id = $1 AND action IN
 			('RELEASE_PUBLISHED', 'RELEASE_WITHDRAWN', 'RELEASE_NOTES_EDITED', 'RELEASE_MINIMUM_SET')`, ops.userID)
-		if n == 5 { // two publishes, a withdrawal, the notes, the minimum
+		// three publishes, the automatic withdrawal of 20, the withdrawal
+		// of 21, the notes, the minimum
+		if n == 7 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("got %d audited release actions, want 5", n)
+			t.Fatalf("got %d audited release actions, want 7", n)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	// The automatic withdrawal says so, and names what replaced it.
+	if n := countRows(t, `SELECT count(*) FROM audit_logs WHERE actor_id = $1 AND action = 'RELEASE_WITHDRAWN'
+		AND (metadata->>'automatic')::boolean AND (metadata->>'supersededBy')::int = 21 AND target_id::text = $2`, ops.userID, ids[20]); n != 1 {
+		t.Fatalf("got %d automatic withdrawals of 20 in the log, want 1", n)
 	}
 }
 

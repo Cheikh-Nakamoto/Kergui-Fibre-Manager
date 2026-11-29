@@ -132,3 +132,36 @@ func TestOfferMinimumAndCoverage(t *testing.T) {
 		t.Fatal("coverage of the minimum")
 	}
 }
+
+// Publishing a build withdraws the older published ones: only the newest
+// stays online. A newer published build, pending and withdrawn ones are
+// left alone.
+func TestSuperseded(t *testing.T) {
+	now := time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC)
+	rs := []Release{
+		{ID: "18", Declaration: decl(18), State: Withdrawn},
+		{ID: "19", Declaration: decl(19), State: Published},
+		{ID: "20", Declaration: decl(20), State: Published},
+		{ID: "21", Declaration: decl(21), State: Pending},
+		{ID: "22", Declaration: decl(22), State: Published},
+	}
+	got := Superseded(rs, Release{ID: "21", Declaration: decl(21), State: Published}, now)
+	if len(got) != 2 || got[0].ID != "19" || got[1].ID != "20" {
+		t.Fatalf("superseded by 21 = %+v, want 19 and 20", got)
+	}
+	for _, r := range got {
+		if r.State != Withdrawn || r.WithdrawnAt == nil || !r.WithdrawnAt.Equal(now) || r.PublishedAt != nil && r.PublishedAt.Equal(now) {
+			t.Errorf("superseded %s = %+v, want withdrawn at now", r.ID, r)
+		}
+	}
+	// The release being published never withdraws itself, nor a newer one.
+	if got := Superseded(rs, Release{ID: "19", Declaration: decl(19), State: Published}, now); len(got) != 0 {
+		t.Fatalf("superseded by 19 = %+v, want none", got)
+	}
+	// Another platform or channel is not touched.
+	other := decl(10)
+	other.Channel = "play"
+	if got := Superseded([]Release{{ID: "p", Declaration: other, State: Published}}, Release{ID: "21", Declaration: decl(21)}, now); len(got) != 0 {
+		t.Fatalf("superseded across targets = %+v, want none", got)
+	}
+}
