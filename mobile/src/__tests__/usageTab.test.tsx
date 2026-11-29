@@ -145,3 +145,58 @@ test('a box without counters still lists its devices, and says it cannot measure
   expect(uniq(rowIds(r)).length).toBe(3);
   expect(byId(r, 'usage-estimate')).toBeDefined();
 });
+
+// #133: a device the box no longer lists (blocked, away) keeps a name in
+// Conso, as everywhere else (#121): the household's, else the one the
+// blocked list knows, else « Appareil sans nom ». Never its MAC as a title:
+// the MAC alone goes under it, in monospace.
+const SALON = 'ac:bb:cc:00:00:11';
+const TABLET = 'ac:bb:cc:00:00:55';
+const STRANGER = '02:00:00:00:00:99';
+
+function awayBox() {
+  request.mockImplementation(async (method: string, path: string) => {
+    if (method === 'GET' && path === '/api/devices') {
+      return { status: 200, body: JSON.stringify([device(PC, 'PC-Bureau')]) };
+    }
+    if (method === 'POST' && path === '/api/usage/sample') return { status: 200, body: '{"devices":1,"bytes":0,"baseline":false}' };
+    if (method === 'GET' && path === '/api/usage') {
+      const row = (mac: string, bytes: number) => ({ mac, period: '2026-11', bytes, sent: bytes / 10, received: (bytes * 9) / 10 });
+      return { status: 200, body: JSON.stringify([row(SALON, 3_000_000_000), row(TABLET, 2_000_000_000), row(STRANGER, 1_000_000_000), row(PC.toLowerCase(), 10_000_000)]) };
+    }
+    if (method === 'GET' && path === '/api/blocked') {
+      const held = (mac: string, name: string) => ({ mac, name, last_seen: '', present: false, firewall: true, wifi: false, by_kergui: true });
+      return { status: 200, body: JSON.stringify({ devices: [held(SALON, 'Phone-Salon'), held(STRANGER, '')] }) };
+    }
+    if (method === 'GET' && path === '/api/labels') {
+      return { status: 200, body: JSON.stringify({ labels: [{ mac: TABLET, name: 'Tablette Awa', at: '2026-11-01T10:00:00Z' }] }) };
+    }
+    return { status: 404, body: '{"error":"not found"}' };
+  });
+}
+
+const rowName = (r: Root, mac: string) => texts(byId(r, `usage-name-${mac}`)).join('');
+
+test('a blocked device the box no longer lists keeps its name, never its MAC as a title (#133)', async () => {
+  awayBox();
+  const r = await render();
+  await settle(() => rowName(r, SALON) === 'Phone-Salon' && rowName(r, TABLET) === 'Tablette Awa');
+  // The blocked list's name, and the household's.
+  expect(rowName(r, SALON)).toBe('Phone-Salon');
+  expect(rowName(r, TABLET)).toBe('Tablette Awa');
+  // Nothing tells: « Appareil sans nom », the MAC under it.
+  expect(rowName(r, STRANGER)).toBe(fr['device.unnamed']);
+  expect(texts(byId(r, `usage-mac-${STRANGER}`)).join('')).toBe(STRANGER);
+  // A named device needs no MAC under its name.
+  expect(byId(r, `usage-mac-${SALON}`)).toBeUndefined();
+  for (const mac of [SALON, TABLET, STRANGER, PC]) {
+    expect(rowName(r, mac)).not.toMatch(/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i);
+  }
+  // What the screen reader says follows the same title.
+  expect(byId(r, `usage-row-${SALON}`).props.accessibilityLabel).toMatch(/^Phone-Salon, 3 Go/);
+  expect(byId(r, `usage-row-${STRANGER}`).props.accessibilityLabel).toMatch(new RegExp(`^${fr['device.unnamed']}, 1 Go`));
+  expect(byId(r, `usage-row-${SALON}`).props.accessibilityLabel).not.toContain(SALON);
+  // The search finds it by that name.
+  await act(async () => byId(r, 'usage-search').props.onChangeText('salon'));
+  expect(uniq(rowIds(r))).toEqual([`usage-row-${SALON}`]);
+});

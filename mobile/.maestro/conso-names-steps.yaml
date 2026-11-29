@@ -1,0 +1,72 @@
+# Conso names every device like the rest of the app (#133, #121): a device
+# the box no longer lists (blocked, away) keeps its name, never its MAC as a
+# title. On the demo F6600P, Phone-Salon (ac:bb:cc:00:00:11) is blocked in
+# the box's MAC filter (internal/fixtures/zte_f6600p/macfilter.xml): its
+# Conso row is titled « Phone-Salon », not « ac:bb:cc:00:00:11 » (seen in
+# mobile-ci run 46121369911). The title's spelling of each case is checked
+# by Jest (usageTab.test.tsx).
+# Shared by demo.yaml (CI, emulator) and demo-device.yaml (a real phone, data
+# kept): no clearState, no launchApp. Starts in the tabs, or on a screen
+# above them (history-steps.yaml ends on the Conso tab); ends on the Conso
+# tab, and changes nothing on the box.
+appId: org.kergui.app
+---
+- runFlow:
+    when:
+      notVisible:
+        id: tab-usage
+    commands:
+      - back
+- scrollUntilVisible:
+    element:
+      id: tab-usage
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: tab-usage
+- extendedWaitUntil:
+    visible:
+      id: usage-screen
+    timeout: 20000
+# Every device shows: an earlier search is emptied with the search bar's
+# own clear button (no keyboard opens, so no hideKeyboard after it).
+- runFlow:
+    when:
+      visible:
+        id: usage-search-clear-icon
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: usage-search-clear-icon
+          direction: UP
+          timeout: 20000
+      - tapOn:
+          id: usage-search-clear-icon
+# This month, where the blocked device's figures are.
+- runFlow:
+    when:
+      visible:
+        id: usage-month-past
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: usage-month-next
+          direction: UP
+          timeout: 20000
+      - tapOn:
+          id: usage-month-next
+- scrollUntilVisible:
+    element:
+      id: "usage-row-ac:bb:cc:00:00:11"
+    direction: DOWN
+    timeout: 30000
+    label: "Phone-Salon, blocked, in the Conso tab"
+# Its title is its name, never its address.
+- assertVisible:
+    id: "usage-name-ac:bb:cc:00:00:11"
+    text: "Phone-Salon"
+- assertNotVisible:
+    id: "usage-name-ac:bb:cc:00:00:11"
+    text: "ac:bb:cc:00:00:11"
+- assertNotVisible:
+    id: "usage-mac-ac:bb:cc:00:00:11"

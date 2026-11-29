@@ -48,6 +48,7 @@ export const keys = {
   ssids: ["wifi", "ssids"] as const,
   wifiDenied: ["wifi", "denied"] as const,
   blocked: ["blocked"] as const,
+  labels: ["labels"] as const,
   journal: ["journal"] as const,
   autoReject: ["autoReject"] as const,
   usage: ["usage", "current"] as const,
@@ -486,6 +487,19 @@ export function useBlockedDevices() {
   });
 }
 
+/**
+ * The household's names kept by this phone's core (#95), devices the box no
+ * longer lists included: Conso names those with them (#133). Read from the
+ * core, never the box; [] when it cannot say, the names then come from
+ * elsewhere.
+ */
+export function useHouseholdLabels() {
+  return useQuery({
+    queryKey: keys.labels,
+    queryFn: async () => (await api.labels().catch(() => [])) ?? [],
+  });
+}
+
 /** MACs compare in the core's canonical form: lower case. */
 export const sameMac = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -564,6 +578,7 @@ export function useRename() {
       Promise.all([
         qc.invalidateQueries({ queryKey: keys.devices }),
         qc.invalidateQueries({ queryKey: keys.autoReject }),
+        qc.invalidateQueries({ queryKey: keys.labels }),
       ]),
   });
 }

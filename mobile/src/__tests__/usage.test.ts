@@ -64,10 +64,32 @@ test('usageRows sorts by consumption, names devices, keeps the silent ones last'
   ];
   const usage = [use('AC:BB:CC:00:00:11', 100, 900), use('AC:BB:CC:00:00:22', 2_000, 8_000), use('02:00:00:00:00:99', 5, 5)];
   const rows = usageRows(devices, usage, '');
-  expect(rows.map((r) => r.name)).toEqual(['PC-Bureau', 'Phone-Salon', '02:00:00:00:00:99', 'TV']);
+  // Unlisted and known nowhere: « Appareil sans nom », never its MAC (#133).
+  expect(rows.map((r) => r.name)).toEqual(['PC-Bureau', 'Phone-Salon', 'Appareil sans nom', 'TV']);
+  expect(rows[2]).toMatchObject({ mac: '02:00:00:00:00:99', bare: true });
+  expect(rows[0].bare).toBe(false);
   expect(rows[0]).toMatchObject({ bytes: 10_000, sent: 2_000, received: 8_000, share: 1 });
   expect(rows[1].share).toBeCloseTo(0.1);
   expect(rows[3]).toMatchObject({ bytes: 0, share: 0 });
+});
+
+test('usageRows names an unlisted device from what else knows it, never by its MAC (#133)', () => {
+  const devices = [dev('AC:BB:CC:00:00:22', { Hostname: 'PC-Bureau' })];
+  const usage = [use('AC:BB:CC:00:00:11', 1, 1), use('AC:BB:CC:00:00:55', 1, 1), use('AC:BB:CC:00:00:66', 1, 1)];
+  const known = [
+    { mac: 'ac:bb:cc:00:00:11', Hostname: 'Phone-Salon' },
+    { mac: 'AC:BB:CC:00:00:55', CustomName: 'Tablette Awa', Hostname: 'android-3f2a9c01d4' },
+    // A machine's name: the guess, not the code.
+    { mac: 'ac:bb:cc:00:00:66', Hostname: 'SM-A125F' },
+  ];
+  const rows = usageRows(devices, usage, '', known);
+  const name = (mac: string) => rows.find((r) => r.mac.toLowerCase() === mac)?.name;
+  expect(name('ac:bb:cc:00:00:11')).toBe('Phone-Salon');
+  expect(name('ac:bb:cc:00:00:55')).toBe('Tablette Awa');
+  expect(name('ac:bb:cc:00:00:66')).toBe('Téléphone Samsung');
+  expect(rows.every((r) => !r.bare)).toBe(true);
+  // The search finds them by those names.
+  expect(usageRows(devices, usage, 'awa', known).map((r) => r.name)).toEqual(['Tablette Awa']);
 });
 
 test('usageRows filters by the same search as the device list', () => {

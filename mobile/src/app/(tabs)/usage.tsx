@@ -4,14 +4,24 @@ import { FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-nat
 import { IconButton, Searchbar, Text, useTheme } from 'react-native-paper';
 
 import { useDemoRemote } from '../../features/demoRemote';
-import { useDevices, useRemoteMode, useUsage, useUsageMonth } from '../../features/queries';
+import { useBlockedDevices, useDevices, useHouseholdLabels, useRemoteMode, useUsage, useUsageMonth } from '../../features/queries';
 import { t } from '../../i18n';
 import { formatBytes } from '../../lib/format';
-import { monthLabel, OLDEST_MONTHS_BACK, periodOf, shiftPeriod, totalBytes, usageRows, type UsageRow } from '../../lib/usage';
+import {
+  monthLabel,
+  OLDEST_MONTHS_BACK,
+  periodOf,
+  shiftPeriod,
+  totalBytes,
+  usageRows,
+  type KnownDevice,
+  type UsageRow,
+} from '../../lib/usage';
 import { useNow } from '../../lib/useNow';
 import { useGate } from '../../licensing/useGate';
 import { useSession } from '../../session/store';
 import { ErrorBanner } from '../../ui/ErrorBanner';
+import { Mono } from '../../ui/Mono';
 import { Muted } from '../../ui/Muted';
 import { DemoRemoteBanner, RemoteAsOf } from '../../ui/RemoteBanner';
 import { UsageSkeleton } from '../../ui/Skeleton';
@@ -26,23 +36,41 @@ import { UsageSkeleton } from '../../ui/Skeleton';
 function Row({ r, measurable }: { r: UsageRow; measurable: boolean }) {
   const theme = useTheme();
   const open = r.device ? () => router.push({ pathname: '/device/[mac]', params: { mac: r.mac } }) : undefined;
+  const figures = measurable ? formatBytes(r.bytes) : '—';
+  const detail =
+    !measurable || r.bytes === 0
+      ? t('usage.nothing')
+      : t('usage.split', { sent: formatBytes(r.sent), received: formatBytes(r.received) });
+  // Read aloud as it is titled (#133): its name, never its MAC.
   return (
-    <Pressable onPress={open} disabled={!open} style={styles.row} testID={`usage-row-${r.mac}`} accessibilityRole="button">
+    <Pressable
+      onPress={open}
+      disabled={!open}
+      style={styles.row}
+      testID={`usage-row-${r.mac}`}
+      accessibilityRole="button"
+      accessibilityLabel={`${r.name}, ${figures}, ${detail}`}
+    >
       <View style={styles.rowHead}>
         <Text variant="titleMedium" numberOfLines={1} style={styles.name} testID={`usage-name-${r.mac}`}>
           {r.name}
         </Text>
         <Text variant="titleMedium" testID={`usage-bytes-${r.mac}`}>
-          {measurable ? formatBytes(r.bytes) : '—'}
+          {figures}
         </Text>
       </View>
       <View style={[styles.track, { backgroundColor: theme.colors.surfaceVariant }]}>
         <View style={[styles.bar, { width: `${Math.round(r.share * 100)}%`, backgroundColor: theme.colors.primary }]} />
       </View>
+      {r.bare ? (
+        // Only its MAC tells it apart (#133): under the title, as in the
+        // « Bloqués, absents du réseau » rows (#121).
+        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }} testID={`usage-mac-${r.mac}`}>
+          <Mono>{r.mac}</Mono>
+        </Text>
+      ) : null}
       <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-        {!measurable || r.bytes === 0
-          ? t('usage.nothing')
-          : t('usage.split', { sent: formatBytes(r.sent), received: formatBytes(r.received) })}
+        {detail}
       </Text>
     </Pressable>
   );
@@ -69,9 +97,21 @@ export default function UsageTab() {
   const usage = back > 0 ? past : current;
   const [query, setQuery] = useState('');
 
+  // Devices the box no longer lists (blocked, away) keep a name (#133): the
+  // household's, else the one the box's blocked list knows.
+  const labels = useHouseholdLabels();
+  const held = useBlockedDevices();
+  const known = useMemo<KnownDevice[]>(
+    () => [
+      ...(labels.data ?? []).map((l) => ({ mac: l.mac, CustomName: l.name })),
+      ...(held.data ?? []).map((b) => ({ mac: b.mac, Hostname: b.name })),
+    ],
+    [labels.data, held.data],
+  );
+
   const measurable = usage.data?.measurable ?? true;
   const all = usage.data?.usage;
-  const rows = useMemo(() => usageRows(devices.data ?? [], all ?? [], query), [devices.data, all, query]);
+  const rows = useMemo(() => usageRows(devices.data ?? [], all ?? [], query, known), [devices.data, all, query, known]);
   const total = totalBytes(all ?? []);
 
   const refresh = () => {

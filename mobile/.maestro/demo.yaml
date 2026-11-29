@@ -66,6 +66,7 @@ appId: org.kergui.app
 - runFlow: demo-steps.yaml
 - runFlow: conso-steps.yaml
 - runFlow: history-steps.yaml
+- runFlow: conso-names-steps.yaml
 - runFlow: wifi-ssid-steps.yaml
 - runFlow: confirm-dialog-steps.yaml
 - runFlow: unblock-all-steps.yaml
