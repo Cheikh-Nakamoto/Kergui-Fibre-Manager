@@ -24,14 +24,16 @@ type snapshotJob struct {
 	// Blocking a device changes the device list, not the household's SSIDs.
 	onWrite bool
 	build   func(*Agent, context.Context) ([]byte, error)
-	last    time.Time
+	// last is when the last snapshot that went through was read; tried is
+	// when the last attempt started, whether or not it went through.
+	last, tried time.Time
 }
 
 // newSnapshotJobs lists what the relay reports and how often.
 func newSnapshotJobs(t Timings) []*snapshotJob {
 	return []*snapshotJob{
 		{kind: snapshot.KindDevices, every: t.SnapshotEvery, onWrite: true, build: buildDevices},
-		{kind: snapshot.KindObservations, every: t.SnapshotEvery, onWrite: true, build: buildObservations},
+		{kind: snapshot.KindObservations, every: t.ObservationsEvery, onWrite: true, build: buildObservations},
 		{kind: snapshot.KindSSIDs, every: t.SSIDEvery, build: buildSSIDs},
 	}
 }
@@ -54,6 +56,8 @@ func (a *Agent) maybeSnapshot(ctx context.Context, afterWrite bool) {
 		} else if a.now().Sub(job.last) < job.every {
 			continue
 		}
+		started := a.now()
+		job.tried = started
 		if err := a.pushSnapshot(ctx, job); err != nil {
 			// A snapshot that cannot be read or pushed is logged and retried
 			// on the next round; it never stops the relay from serving
@@ -61,8 +65,42 @@ func (a *Agent) maybeSnapshot(ctx context.Context, afterWrite bool) {
 			a.log.Warnf("agent: %s snapshot: %v", job.kind, err)
 			continue
 		}
-		job.last = a.now()
+		// Counted from the start of the read, so the cadence is the one
+		// asked for and not stretched by how long the box takes to answer.
+		job.last = started
 	}
+}
+
+// minSnapshotWait floors the long poll when a snapshot is due, so a kind
+// that keeps failing cannot turn the loop into a spin against the hub.
+const minSnapshotWait = time.Second
+
+// untilNextSnapshot is how long until the next snapshot kind is due, so the
+// long poll comes back in time for it (#140): an observations snapshot that
+// waited out a 25 s long poll on top of its cadence would make the
+// household's new-device alert late. False while the relay does no box work
+// (standing by, or paused for the owner at home): no snapshot is coming then.
+func (a *Agent) untilNextSnapshot() (time.Duration, bool) {
+	if !a.active {
+		return 0, false
+	}
+	if paused, _ := a.yield.Paused(); paused {
+		return 0, false
+	}
+	var next time.Time
+	for _, job := range a.snapshots {
+		at := job.last
+		if job.tried.After(at) {
+			at = job.tried // a failure is retried on the next cadence, not at once
+		}
+		if due := at.Add(job.every); next.IsZero() || due.Before(next) {
+			next = due
+		}
+	}
+	if next.IsZero() {
+		return 0, false
+	}
+	return max(next.Sub(a.now()), minSnapshotWait), true
 }
 
 // pushSnapshot reads one kind of state, signs it and hands it to the hub.
@@ -210,4 +248,22 @@ func (a *Agent) read(ctx context.Context, path string) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("agent: GET %s returned %d", path, status)
 	}
+}
+
+// reportSlack is what one round of the relay's own work may add to the
+// observations cadence before the snapshot reaches the hub: a heartbeat, a
+// device list and an observations read on the F6600P (1.5 s and 3 s
+// measured, 8.7 s at worst in the PC relay's log of 2026-11-28).
+const reportSlack = 10 * time.Second
+
+// RelayReportBudget is the longest a device that joined the box waits before
+// an observations snapshot carrying it reaches the hub, with these timings
+// (#140). The hub's grouping window and sweep come on top; together they
+// must stay under a minute (internal/hub/app's alert-delay test).
+func RelayReportBudget(t Timings) time.Duration {
+	every := t.ObservationsEvery
+	if every == 0 {
+		every = t.SnapshotEvery
+	}
+	return every + reportSlack
 }

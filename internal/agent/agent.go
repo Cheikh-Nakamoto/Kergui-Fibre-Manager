@@ -30,6 +30,11 @@ type Timings struct {
 	Heartbeat     time.Duration
 	LongPoll      time.Duration
 	SnapshotEvery time.Duration
+	// ObservationsEvery paces the observations snapshot, the one the hub's
+	// new-device alert is computed from (#140): a device that joins the box
+	// must reach the household in under a minute, so it is read far more
+	// often than the device list the app opens on. Zero means SnapshotEvery.
+	ObservationsEvery time.Duration
 	// SSIDEvery paces the SSID snapshot, which changes far less often than
 	// the devices do (RFC-005: 60 s and 5 min). Zero keeps that ratio.
 	SSIDEvery time.Duration
@@ -47,13 +52,14 @@ type Timings struct {
 // DefaultTimings are the production values.
 func DefaultTimings() Timings {
 	return Timings{
-		Heartbeat:     20 * time.Second,
-		LongPoll:      25 * time.Second,
-		SnapshotEvery: 60 * time.Second,
-		SSIDEvery:     5 * time.Minute,
-		HubTimeout:    15 * time.Second,
-		BackupEvery:   24 * time.Hour,
-		YieldBackoff:  DefaultYieldBackoff,
+		Heartbeat:         20 * time.Second,
+		LongPoll:          25 * time.Second,
+		SnapshotEvery:     60 * time.Second,
+		ObservationsEvery: 15 * time.Second,
+		SSIDEvery:         5 * time.Minute,
+		HubTimeout:        15 * time.Second,
+		BackupEvery:       24 * time.Hour,
+		YieldBackoff:      DefaultYieldBackoff,
 	}
 }
 
@@ -202,6 +208,9 @@ func New(cfg Config) (*Agent, error) {
 		// Keep RFC-005's ratio whatever the caller shortened the rest to, so
 		// a test does not accidentally poll the SSIDs every round.
 		timings.SSIDEvery = 5 * timings.SnapshotEvery
+	}
+	if timings.ObservationsEvery == 0 {
+		timings.ObservationsEvery = timings.SnapshotEvery
 	}
 	if timings.BackupEvery == 0 {
 		timings.BackupEvery = 24 * time.Hour

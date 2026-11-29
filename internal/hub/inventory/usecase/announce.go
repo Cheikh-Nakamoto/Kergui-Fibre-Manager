@@ -21,7 +21,7 @@ type Announcer interface {
 	Announce(ctx context.Context, w domain.Window) error
 }
 
-// Windows closes the alert windows whose 2 minutes are up and announces each
+// Windows closes the alert windows whose time is up and announces each
 // one exactly once.
 type Windows struct {
 	Repo      domain.Repository

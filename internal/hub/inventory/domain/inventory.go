@@ -93,8 +93,8 @@ type OwnerDevice struct {
 const MaxOwnerDevices = 3
 
 // Window groups the devices that showed up close together, so a household
-// that plugs in three things gets one message instead of three (RFC-005: a
-// 2-minute window).
+// that plugs in three things gets one message instead of three (RFC-005; the
+// window is usecase.AlertWindow, 15 s since #140).
 type Window struct {
 	ID       string
 	TenantID string

@@ -167,8 +167,8 @@ func TestDiff_SharedHostNameIsNoEvidence(t *testing.T) {
 	}
 }
 
-// TestDiff_TwoArrivalsShareOneWindow: two devices in the same two minutes
-// give one alert, numbered 1 and 2.
+// TestDiff_TwoArrivalsShareOneWindow: two devices inside the same window
+// (the relay's next poll) give one alert, numbered 1 and 2.
 func TestDiff_TwoArrivalsShareOneWindow(t *testing.T) {
 	inv := settle(domain.Snapshot{}, diff(domain.Snapshot{}, poll(base,
 		host("ac:bb:cc:00:00:11", "Phone-Salon", "192.168.1.10", base)), base))
@@ -180,7 +180,7 @@ func TestDiff_TwoArrivalsShareOneWindow(t *testing.T) {
 	), t1)
 	inv = settle(inv, first)
 
-	t2 := t1.Add(30 * time.Second)
+	t2 := t1.Add(AlertWindow - 5*time.Second)
 	second := diff(inv, poll(t2,
 		host("ac:bb:cc:00:00:11", "Phone-Salon", "192.168.1.10", t2),
 		host("aa:11:22:33:44:55", "TECNO-POP-10", "192.168.1.77", t2),
@@ -204,7 +204,7 @@ func TestDiff_TwoArrivalsShareOneWindow(t *testing.T) {
 	}
 }
 
-// TestDiff_WindowReopensAfterItClosed: once the two minutes are up, the next
+// TestDiff_WindowReopensAfterItClosed: once the window is up, the next
 // arrival starts a fresh alert instead of joining one nobody sent yet.
 func TestDiff_WindowReopensAfterItClosed(t *testing.T) {
 	inv := settle(domain.Snapshot{}, diff(domain.Snapshot{}, poll(base,
@@ -368,15 +368,15 @@ func TestDiff_ApprovedBeforeFirstSightingIsSilent(t *testing.T) {
 }
 
 // TestDiff_LeaveAndReturnInsideOneWindowIsOneItem: a device that drops and
-// comes back within two minutes is one piece of news, not two lines.
+// comes back within one window is one piece of news, not two lines.
 func TestDiff_LeaveAndReturnInsideOneWindowIsOneItem(t *testing.T) {
 	const guest = "ac:bb:cc:00:00:99"
 	inv := settle(domain.Snapshot{}, diff(domain.Snapshot{}, poll(base, host("ac:bb:cc:00:00:11", "P", "192.168.1.10", base)), base))
 	at := base.Add(5 * time.Minute)
 	inv = settle(inv, diff(inv, poll(at, host(guest, "G", "192.168.1.77", at)), at))
-	at = at.Add(20 * time.Second)
+	at = at.Add(AlertWindow / 3)
 	inv = settle(inv, diff(inv, poll(at), at))
-	at = at.Add(20 * time.Second)
+	at = at.Add(AlertWindow / 3)
 	ch := diff(inv, poll(at, host(guest, "G", "192.168.1.77", at)), at)
 	if ch.Window == nil || len(ch.Window.Items) != 1 {
 		t.Fatalf("window = %+v, want the one arrival", ch.Window)

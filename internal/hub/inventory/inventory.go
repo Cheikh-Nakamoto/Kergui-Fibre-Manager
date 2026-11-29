@@ -33,10 +33,10 @@ import (
 //go:embed migrations/*.sql
 var Migrations embed.FS
 
-// sweepInterval is how often closed windows are announced. It only bounds how
-// late an alert can be: a window of two minutes announced within ten seconds
-// of closing is well inside what a WhatsApp message takes to arrive anyway.
-const sweepInterval = 10 * time.Second
+// SweepInterval is how often closed windows are announced. It adds to how
+// late an alert can be, on top of the window: a new device must reach the
+// household in under a minute (#140), so it is a few seconds.
+const SweepInterval = 5 * time.Second
 
 // Config captures what the module needs.
 type Config struct {
@@ -50,7 +50,7 @@ type Config struct {
 	// Rules are the recognition thresholds; zero takes the defaults of
 	// internal/domain, which the recognition tests document.
 	Rules coredomain.RecognitionRules
-	// Window overrides the 2-minute grouping window. Tests shorten it.
+	// Window overrides the grouping window (AlertWindow). Tests shorten it.
 	Window time.Duration
 	// OwnerKey is the key id of the owner who signed the household's bundle
 	// in force, "" when none (issue #87: the owner's phones).
@@ -77,7 +77,7 @@ func New(cfg Config) *Module {
 	log := cfg.Logger
 	// A sweep never needs to be slower than the window it announces, which
 	// is what lets a test shorten both with one option.
-	sweep := sweepInterval
+	sweep := SweepInterval
 	if cfg.Window > 0 && cfg.Window < sweep {
 		sweep = cfg.Window
 	}

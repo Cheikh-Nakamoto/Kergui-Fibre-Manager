@@ -13,7 +13,11 @@ import (
 )
 
 // AlertWindow is how long new arrivals are grouped into one alert (RFC-005).
-const AlertWindow = 2 * time.Minute
+// It delays the first of them by as much, and a new device must reach the
+// household in under a minute (#140): 15 s still groups what one relay poll
+// and the next one see (the relay reads the stations every 15 s), as when a
+// family comes home with its phones.
+const AlertWindow = 15 * time.Second
 
 // Poll is one signed observations snapshot, as the diff needs it.
 type Poll struct {
@@ -72,7 +76,7 @@ func Diff(inv domain.Snapshot, p Poll, now time.Time, rules coredomain.Recogniti
 	win := openWindow(inv.OpenWindow, now, window)
 	win.TenantID = p.TenantID
 	// alert adds an arrival to the window, once per address: a device that
-	// leaves and comes back inside the same two minutes is one piece of news.
+	// leaves and comes back inside the same window is one piece of news.
 	alert := func(rec domain.MACRecord) {
 		for _, it := range win.Items {
 			if it.MAC == rec.MAC {

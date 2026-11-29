@@ -38,7 +38,8 @@ func (a *Agent) leaseTTL(hb heartbeatResponse) time.Duration {
 // never more than half of the lease still left. A command handed over at the
 // end of the wait then still has half the lease to run in, rather than being
 // refused as lease_expired because a slow snapshot ate the margin; and the
-// relay is back to heartbeat before its lease runs out.
+// relay is back to heartbeat before its lease runs out. Nor past the next
+// snapshot due (#140): the observations would wait out the poll otherwise.
 func (a *Agent) pollWait() time.Duration {
 	wait := a.timings.LongPoll
 	if a.leaseUntil.IsZero() {
@@ -46,6 +47,9 @@ func (a *Agent) pollWait() time.Duration {
 	}
 	if half := a.leaseUntil.Sub(a.now()) / 2; half < wait {
 		wait = half
+	}
+	if due, ok := a.untilNextSnapshot(); ok && due < wait {
+		wait = due
 	}
 	if wait < 10*time.Millisecond {
 		wait = 10 * time.Millisecond

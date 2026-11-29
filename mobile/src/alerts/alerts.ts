@@ -5,7 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 
-import KerguiCore from '../../modules/kergui-core';
+import KerguiCore, { type WatchSettings } from '../../modules/kergui-core';
 import { api } from '../core/client';
 import { approvals } from '../features/approvals';
 import { refreshEnforcer } from '../features/relayPolicy';
@@ -58,7 +58,34 @@ export async function forgetKnown(): Promise<void> {
 // Android watches from a native foreground service (WatchService), which
 // keeps polling the box with the app closed. The JS check below then stays
 // silent, or every new device would ring twice.
+/**
+ * How often the Android watch reads the box (#140): a device that joins
+ * just after a reading rings at the next one, and the household must hear of
+ * it in under a minute. The device list takes about 1.5 s on the F6600P.
+ * The service never goes below 10 s (WatchConfig.kt).
+ */
+export const WATCH_INTERVAL_SEC = 30;
 const nativeWatch = Platform.OS === 'android' && typeof KerguiCore.startWatch === 'function';
+
+/** What the Android watch is started with for one box, in the app's words. */
+export function watchSettings(box: { vaultKey: string; routerUrl: string; pin: string }): WatchSettings {
+  return {
+    ...box,
+    intervalSec: WATCH_INTERVAL_SEC,
+    ongoingTitle: t('watch.title'),
+    ongoingText: t('watch.starting'),
+    ongoingCountText: t('watch.count'),
+    ongoingErrorText: t('watch.unreachable'),
+    ongoingChannel: t('watch.channel'),
+    alertTitle: t('alerts.title'),
+    alertBody: t('alerts.body', { name: '{name}' }),
+    unnamedText: t('alerts.unnamed'),
+    alertChannel: t('alerts.channel'),
+    approveText: t('alerts.approve'),
+    refusedTitle: t('alerts.refusedTitle'),
+    refusedBody: t('alerts.refusedBody', { name: '{name}' }),
+  };
+}
 
 /**
  * Starts (or restarts) the Android watch for the current box. resetKnown
@@ -70,24 +97,7 @@ export async function startWatch(resetKnown: boolean): Promise<void> {
   const session = useSession.getState().session;
   if (session?.mode !== 'router') return;
   await KerguiCore.startWatch!(
-    {
-      vaultKey: await vaultKey(),
-      routerUrl: session.routerUrl,
-      pin: session.pin,
-      intervalSec: 30,
-      ongoingTitle: t('watch.title'),
-      ongoingText: t('watch.starting'),
-      ongoingCountText: t('watch.count'),
-      ongoingErrorText: t('watch.unreachable'),
-      ongoingChannel: t('watch.channel'),
-      alertTitle: t('alerts.title'),
-      alertBody: t('alerts.body', { name: '{name}' }),
-      unnamedText: t('alerts.unnamed'),
-      alertChannel: t('alerts.channel'),
-      approveText: t('alerts.approve'),
-      refusedTitle: t('alerts.refusedTitle'),
-      refusedBody: t('alerts.refusedBody', { name: '{name}' }),
-    },
+    watchSettings({ vaultKey: await vaultKey(), routerUrl: session.routerUrl, pin: session.pin }),
     resetKnown,
   );
 }

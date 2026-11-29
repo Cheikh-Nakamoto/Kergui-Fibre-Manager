@@ -68,6 +68,11 @@ import (
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/usecase/port"
 )
 
+// outboxPollInterval is how often the kernel's dispatcher looks for events
+// to deliver (its own default, stated here because a new-device alert waits
+// on it after the inventory's window: #140).
+const outboxPollInterval = time.Second
+
 // App is a running hub minus its HTTP listener.
 type App struct {
 	pool       *pgxpool.Pool
@@ -119,7 +124,7 @@ func WithLeaseTimings(t relaydomain.Timings) Option {
 }
 
 // WithAlertWindow shortens the window that groups new devices into one
-// alert, so a test does not wait two minutes for it to close.
+// alert, so a test does not wait for it to close.
 func WithAlertWindow(d time.Duration) Option {
 	return func(o *options) { o.alertWindow = d }
 }
@@ -185,7 +190,7 @@ func build(cfg config.Config, version string, pool *pgxpool.Pool, log *slog.Logg
 		return nil, fmt.Errorf("hub: migrations: %w", err)
 	}
 
-	bus, err := events.New(events.Config{Pool: pool, Logger: log})
+	bus, err := events.New(events.Config{Pool: pool, Logger: log, PollInterval: outboxPollInterval})
 	if err != nil {
 		return nil, fmt.Errorf("hub: events bus: %w", err)
 	}

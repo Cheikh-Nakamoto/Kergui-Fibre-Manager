@@ -29,7 +29,7 @@ type Ingest struct {
 	Repo  domain.Repository
 	Now   Clock
 	Rules coredomain.RecognitionRules
-	// Window overrides the 2-minute grouping window; zero takes AlertWindow.
+	// Window overrides the grouping window; zero takes AlertWindow.
 	Window time.Duration
 	// Log is optional.
 	Log Logger

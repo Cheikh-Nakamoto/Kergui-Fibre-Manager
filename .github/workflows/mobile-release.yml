@@ -116,6 +116,12 @@ jobs:
       # are repository variables.
       KERGUI_HUB_URL: ${{ vars.KERGUI_HUB_URL }}
       KERGUI_LICENSING_PUBLIC_KEY: ${{ vars.KERGUI_LICENSING_PUBLIC_KEY }}
+      # App push (mobile/config/push.js, #49): without the EAS project id the
+      # app registers no push token, and a new device seen by the relay
+      # reaches the phone away from home only by WhatsApp (#140). The
+      # Firebase file comes from a secret, restored below. Both unset: push
+      # stays off, as before.
+      KERGUI_EAS_PROJECT_ID: ${{ vars.KERGUI_EAS_PROJECT_ID }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -144,6 +150,18 @@ jobs:
           umask 077
           printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
           echo "KERGUI_UPLOAD_STORE_FILE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+
+      - name: Restore the Firebase file (app push)
+        env:
+          GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [[ -z "$GOOGLE_SERVICES_B64" || -z "$KERGUI_EAS_PROJECT_ID" ]]; then
+            echo "::notice::App push off: set the KERGUI_EAS_PROJECT_ID variable and the ANDROID_GOOGLE_SERVICES_JSON_B64 secret"
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$GOOGLE_SERVICES_B64" | base64 -d > "$RUNNER_TEMP/google-services.json"
+          echo "KERGUI_GOOGLE_SERVICES_FILE=$RUNNER_TEMP/google-services.json" >> "$GITHUB_ENV"
 
       - name: Build the signed bundle and APK
         working-directory: mobile

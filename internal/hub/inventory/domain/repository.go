@@ -16,7 +16,7 @@ type Repository interface {
 	// Diff loads the household's inventory, hands it to decide, and writes
 	// back what comes out, all inside one transaction.
 	Diff(ctx context.Context, tenantID string, decide func(Snapshot) (Changes, error)) (Changes, error)
-	// DueWindows returns the windows whose 2 minutes are up and that have
+	// DueWindows returns the windows whose time is up and that have
 	// not been announced yet.
 	DueWindows(ctx context.Context, now time.Time, limit int) ([]Window, error)
 	// CloseWindow marks a window announced and calls announce in the same

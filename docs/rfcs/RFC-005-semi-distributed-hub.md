@@ -139,7 +139,7 @@ no new RPC surface.
    - The SSID the active relay is on cannot be turned off.
 6. **The hub owns the reference inventory.** The "new device" diff runs on the hub, after
    `domain.Recognise` has had a chance to recognise a phone with a rotated MAC. Alerts are grouped
-   (2 min window).
+   (15 s window since #140; 2 min before).
 
 ### Trust model: owner ↔ relay keys
 
@@ -194,7 +194,7 @@ no new RPC surface.
 | `GET /relay/v1/trust` | the owner-signed trust bundle (H1) |
 | `GET /relay/v1/commands?wait=25s` | lease holder long-polls signed commands |
 | `POST /relay/v1/commands/{id}/result` | signed `{status, body}` |
-| `POST /relay/v1/snapshots` | signed snapshots: `devices` and `observations` every 60 s, `ssids` every 5 min (H2) |
+| `POST /relay/v1/snapshots` | signed snapshots: `devices` every 60 s, `observations` every 15 s (#140; 60 s before), `ssids` every 5 min (H2) |
 | `GET /relay/v1/credentials` | the sealed box password |
 | `GET /relay/v1/policy` | the owner-signed relay policy: auto-reject and its entitlement token (RFC-006, #36) |
 
@@ -777,6 +777,49 @@ a list of its own.
 | 55 | The window rides in the relay policy, not a new signed object | It is already owner-signed, versioned forward and carried by the hub; a new version per « Encore 5 min » is what « signed again » means. Only the owner's phone can sign it, so a co-owner's window is not relayed. |
 | 56 | The relay's first device list is a baseline: nothing in it « arrived » | A relay that restarts during a window cannot tell who joined before it looked; refusing is the safe side, the app still authorises. |
 | 57 | The relay re-closes the signed window's networks even if the owner reopened them and the policy did not reach it | It cannot tell a window left open from an « Rouvrir » it did not hear of; the result is the household's last reservation, with its own phone in it. |
+
+### A new device in under a minute (#140)
+
+Reported on 2026-11-28 (0.2.0, F6600P, PC relay): alerts arrived 15 to 20 minutes late. A new
+device must reach the household in under a minute, at home and away.
+
+What each step cost, from the code and the PC relay's log of that day:
+
+| Step | Before | Now |
+|---|---|---|
+| Relay reads the stations (`observations`) | every 60 s, checked only between two 25 s long polls: one read every ~81 s in the log, so up to ~85 s | every 15 s (`Timings.ObservationsEvery`), the long poll comes back when the next one is due (`untilNextSnapshot`): ≤ 15 s + the read (3 s on the F6600P) |
+| Hub groups the arrivals (`AlertWindow`) | 2 min | 15 s |
+| Hub announces closed windows (`inventory.SweepInterval`) | every 10 s | every 5 s |
+| Outbox → alerts module → Expo / WhatsApp | ≤ 1 s, then the send | unchanged |
+| **Box → push handed to Expo, away** | **up to ~3 min 40 s** | **≤ 25 s + 15 s + 5 s + 1 s ≈ 46 s** |
+| Phone at home, Android watch (`WATCH_INTERVAL_SEC`) | 30 s + the read | unchanged |
+
+The 15 to 20 minutes themselves came from the owner being at home: the owner's app (the watch every
+30 s, the open app's « at home » probe every 20 s) holds the box, so the relay is paused (#94) and
+sends the hub nothing — the log shows no observations from 18:58:18 to 19:17:17 while it kept
+finding `192.168.1.17(user)` on the box. The hub's alert then waits for the pause to end, and at
+home only the phone's own watch can ring. The watch rings within 30 s if Android lets it run; on a
+phone that has not exempted Kergui from battery optimisation (or under ColorOS's own background
+limits) its ticks wait for the Doze maintenance windows — the likely reason it did not ring first,
+not confirmed on the phone (its journal's « veille: » lines tell). Besides, the
+0.2.0 APK was built without an EAS project id, so it registers no push token: away, the hub's alert
+reached the phone by WhatsApp only. `mobile-release.yml` now passes `KERGUI_EAS_PROJECT_ID`
+(variable) and the Firebase file (secret `ANDROID_GOOGLE_SERVICES_JSON_B64`); both unset, push stays
+off as before.
+
+| # | Departure | Why |
+|---|---|---|
+| 58 | `observations` every 15 s, `devices` still every 60 s | Only the observations feed the hub's diff; the device list is what the app opens on and costs another read. 3 s of box every 15 s is the price of the minute. |
+| 59 | The long poll is cut short for the next due snapshot, never below 1 s, and not while paused | A snapshot due right after a 25 s wait would be 25 s late; a kind that keeps failing must not turn the loop into a spin; a paused relay takes no snapshot. |
+| 60 | A 15 s grouping window instead of 2 min | The window delays the first arrival by as much. 15 s still groups what one poll and the next see. |
+| 61 | A paused relay still reads nothing | The box keeps one admin session and the owner's wins (#94). While the owner is at home the hub is blind, and the alert is the phone's watch's: it needs the battery exemption. |
+
+Tests: `internal/agent/alertdelay_test.go` (the F6600P mock on a clock moved by the relay's own
+waits and the box's measured read times: a device that joins just after a read is on its way to the
+hub 15 s later, within `RelayReportBudget`; the paused relay does not spin), `internal/hub/app/
+alertdelay_integration_test.go` (Postgres, the production window on a hand-moved clock: nothing
+before 15 s, the push right after; relay + hub + 10 s for Expo and FCM < 1 min), jest
+`alertDelay.test.ts` (the watch's interval and the next reading).
 
 ## Milestones
 
