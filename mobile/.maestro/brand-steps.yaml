@@ -1,0 +1,37 @@
+# The Kergui logo in the app (#138): beside « Appareils » in the first
+# tab's header, in the site's colours for the phone's scheme, read
+# « Kergui »; touching it does nothing. (The welcome screen shows it big,
+# welcome-relay-steps.yaml; the app's start shows it above the skeleton,
+# too fast to assert.) No clearState: runs after the demo is open, alone
+# (local-e2e.sh --flow) or within demo.yaml / demo-device.yaml. Starts on
+# any tab (or on a screen above the tabs), ends on Appareils.
+appId: org.kergui.app
+---
+- runFlow:
+    when:
+      notVisible:
+        id: tab-devices
+    commands:
+      - back
+- tapOn:
+    id: tab-devices
+- extendedWaitUntil:
+    visible:
+      id: brand-title-logo
+    timeout: 10000
+    label: "The logo beside « Appareils »"
+- assertVisible: "Appareils"
+# Not a button: a tap leaves the screen as it is.
+- tapOn:
+    id: brand-title-logo
+- assertVisible:
+    id: tab-devices
+- assertVisible:
+    id: brand-title-logo
+# Only the first tab carries it.
+- tapOn:
+    id: tab-usage
+- assertNotVisible:
+    id: brand-title-logo
+- tapOn:
+    id: tab-devices

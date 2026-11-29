@@ -359,3 +359,42 @@ func TestSignTrustBundle_RelayNamedAtPairingAndRenamed(t *testing.T) {
 		t.Fatal("an unknown relay was renamed")
 	}
 }
+
+// « Retirer ce relais » (#138): the next bundle no longer lists the relay
+// and revokes its key, so the relay, reading it, knows it was removed, and a
+// result or a snapshot it signs is refused by every phone of the household.
+func TestSignTrustBundle_RemoveRelay(t *testing.T) {
+	c := newCore(t, nil)
+	owner := ownerKeys(t, c)
+	pc, _ := trust.Generate(rand.Reader)
+	other, _ := trust.Generate(rand.Reader)
+	first, _ := signBundle(t, c, "T1", nil, relayChange(pc, "A1", "pc"))
+	second, _ := signBundle(t, c, "T1", &first, relayChange(other, "A2", "phone"))
+
+	third, b3 := signBundle(t, c, "T1", &second, map[string]any{"removeRelay": "A1"})
+	if len(b3.Relays) != 1 || b3.Relays[0].AgentID != "A2" {
+		t.Fatalf("relays after removing A1 = %+v", b3.Relays)
+	}
+	if len(b3.Revoked) != 1 || b3.Revoked[0] != pc.KeyID() {
+		t.Fatalf("revoked = %v, want the removed relay's key", b3.Revoked)
+	}
+	v := trust.NewVerifier("T1", owner.Ed25519, time.Now())
+	if err := v.AcceptBundle(trust.Signed[trust.Bundle]{Payload: third.Payload, Sig: third.Sig}); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := trust.NewSnapshot(pc, "T1", "devices", "A1", 1, []byte(`[]`), time.Now())
+	if _, err := v.VerifySnapshot(snap); !errors.Is(err, trust.ErrUnknownKey) {
+		t.Fatalf("a removed relay's snapshot = %v, want ErrUnknownKey", err)
+	}
+
+	// An unknown relay is an error, not a silent new version.
+	cur, _ := json.Marshal(third)
+	if _, err := c.SignTrustBundle("T1", string(cur), `{"removeRelay":"A9"}`); err == nil {
+		t.Fatal("removing a relay the bundle does not list signed a bundle")
+	}
+	// Paired again (same machine, same key), it is trusted again.
+	_, b4 := signBundle(t, c, "T1", &third, relayChange(pc, "A3", "pc"))
+	if len(b4.Revoked) != 0 || len(b4.Relays) != 2 {
+		t.Fatalf("after pairing the key again: relays %+v, revoked %v", b4.Relays, b4.Revoked)
+	}
+}

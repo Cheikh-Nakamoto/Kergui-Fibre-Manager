@@ -173,6 +173,9 @@ type Agent struct {
 	yield *Yield
 	// lock is the reserved Wi-Fi (wifilock.go).
 	lock lockState
+	// removed is set once the household removed this relay (#138,
+	// removed.go): Run stops, and nothing reaches the box any more.
+	removed bool
 }
 
 // New builds a relay from stored state. The state must come from Enroll.
@@ -242,6 +245,9 @@ func New(cfg Config) (*Agent, error) {
 		// the hub answers, and a hub that serves an older one is refused.
 		if err := a.verifier.AcceptBundle(data.Bundle); err != nil {
 			a.log.Warnf("agent: stored trust bundle refused (%v), waiting for a fresh one", err)
+		} else if a.revokedIn(a.verifier.Bundle()) {
+			// Removed before the restart: it stays removed.
+			a.markRemoved("the owner removed this relay from the household")
 		}
 	}
 	if len(data.Policy.Payload) > 0 {
@@ -262,6 +268,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	defer a.releaseLease()
 	for {
 		wait := a.tick(ctx)
+		if a.removed {
+			return ErrRemoved
+		}
 		select {
 		case <-ctx.Done():
 			return nil
@@ -272,6 +281,9 @@ func (a *Agent) Run(ctx context.Context) error {
 
 // tick runs one round and returns how long to wait before the next one.
 func (a *Agent) tick(ctx context.Context) time.Duration {
+	if a.removed {
+		return a.timings.Heartbeat
+	}
 	seen := a.look(ctx)
 	// Judged on the bundle held before the heartbeat, which may bring a
 	// newer one: a relay that already knows it is on the wrong network
@@ -281,6 +293,13 @@ func (a *Agent) tick(ctx context.Context) time.Duration {
 	hb, err := a.heartbeat(ctx, seen, !before.OK)
 	// Whatever the answer, the lease is only ours again if it says so.
 	a.leaseUntil = time.Time{}
+	if isRemoved(err) {
+		// The household removed this relay and the hub cut its token
+		// (#138): the hub already freed the lease.
+		a.active = false
+		a.markRemoved("the hub says the household removed this relay")
+		return a.timings.Heartbeat
+	}
 	if err != nil {
 		// The hub is unreachable: stand down rather than keep the box.
 		a.active = false
@@ -289,6 +308,15 @@ func (a *Agent) tick(ctx context.Context) time.Duration {
 		return a.timings.Heartbeat
 	}
 	a.refreshTrust(ctx, hb)
+	if a.removed {
+		// The bundle just pulled removes this relay (#138): it hands the
+		// lease back while its token may still work, and stops.
+		if hb.Lease == leaseActive {
+			a.standDown(ctx, seen)
+		}
+		a.active = false
+		return a.timings.Heartbeat
+	}
 
 	net := a.checkNetwork(seen)
 	if !net.OK {
@@ -457,8 +485,12 @@ func (a *Agent) pullBundle(ctx context.Context) error {
 		return err
 	}
 	before := a.verifier.OwnerKeyID()
+	listed := a.listed(a.verifier.Bundle())
 	if err := a.verifier.AcceptBundle(signed); err != nil {
 		return err
+	}
+	if b := a.verifier.Bundle(); a.revokedIn(b) || (listed && !a.listed(b)) {
+		a.markRemoved("the owner signed a trust bundle without this relay")
 	}
 	a.state.Bundle = signed
 	// A succession (#48) moves the pinned owner key: kept, or a restart

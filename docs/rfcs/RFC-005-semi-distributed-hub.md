@@ -908,6 +908,33 @@ backup), `mobilecore/backup_wifilock_test.go` (a reserved household restored on 
 F6600P mock: state and approvals kept, the box not written at the import nor at the next
 listings; an older backup leaves a later « Rouvrir »; the `autorise` column decides).
 
+### « Retirer ce relais » (#138)
+
+In « Relais à la maison » the owner removes a relay (a titled confirmation, the red « Oui,
+retirer »). `relays.remove` has the owner's core sign the next bundle with the change
+`removeRelay: agentId` (`trust.Bundle.RemoveRelay`: the relay leaves `relays`, its key goes to
+`revoked`), uploads it, then `DELETE …/agents/{id}`. A bundle that no longer lists the relay (a
+removal whose second step failed) is not signed again; the hub is asked again.
+
+| # | Departure | Why |
+|---|---|---|
+| 69 | The removed relay's key is listed in `revoked`, and `Bundle.Relay` / `RelayByKeyID` skip a revoked key; pairing the same key again (`PutRelay`) lifts it | A relay, a phone or a hub holding an older bundle refuses it by name; the relay itself reads it as « removed » rather than « not signed in yet ». |
+| 70 | A revoked agent's token answers **410 `RELAY_REMOVED`** on every `/relay/v1` route; a token that is missing, unknown or unreadable still answers the same 401 | Only the holder of that token can be told, and it must stop for good, not retry as if the hub were down. A database blip (401) never stops a relay. |
+| 71 | The revocation frees the lease the relay held (`relay.Module.ReleaseAgent`, wired by `agents.Module.OnRevoked`), in the same request | The next relay takes the box on its next heartbeat, not a minute later. |
+| 72 | The relay stops on its next contact, whichever comes first: a bundle that revokes its key or no longer lists it after it did, or the hub's 410. `Run` returns `agent.ErrRemoved`, the status is `removed`, it neither long-polls nor reads the box, refuses any command (`relay_removed`), and stays removed after a restart (the bundle saying so is kept) | `kergui serve` logs it and keeps serving the API; the phone relay shows « Ce téléphone n’est plus un relais ». A relay never listed (paired, the six digits not yet confirmed) waits as before. |
+
+No migration, and any deployment order works: an older hub answers 401 to the removed relay
+(which then stays « offline » instead of stopping) and keeps its lease until it runs out; an older
+relay reads the 410 as a hub that does not answer. Either way the bundle makes every phone, and a
+new relay, refuse the removed one.
+
+Tests: `internal/trust/relayremove_test.go`, `mobilecore/owner_test.go`
+(`TestSignTrustBundle_RemoveRelay`), `internal/agent/removed_test.go`,
+`internal/hub/app/relay_integration_test.go` (`TestRelay_RevokedAgentLosesEverything`,
+`TestRelay_RemovingTheHolderFreesTheLeaseAtOnce`), `internal/hub/e2e/relay_removal_e2e_test.go`
+(two real relays on the mock box: the holder removed stops with `ErrRemoved`, the other takes the
+box and runs the next block, no further login).
+
 ## Milestones
 
 | | Content |

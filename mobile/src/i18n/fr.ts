@@ -6,6 +6,9 @@ export const fr = {
   'common.retry': 'Réessayer',
   'common.save': 'Enregistrer',
   'common.details': 'Détails',
+  'common.close': 'Fermer',
+  // The logo, read as the app's name, never a button (#138).
+  'brand.name': 'Kergui',
   // The one word a skeleton says while a first load runs (#135).
   'common.loading': 'Chargement…',
   // The eye on every password field (#122).
@@ -176,6 +179,8 @@ export const fr = {
   'house.cutDone': 'Internet coupé pour {n} {n|appareil|appareils} ✅ — {spared} {spared|épargné|épargnés} (relais, appareils protégés).',
   'house.restoreDone': 'Internet rétabli pour {n} {n|appareil|appareils} ✅',
   'house.demoNote': 'Démo : simulé sur la box de démonstration.',
+  // The floating button at the bottom of Appareils (#138).
+  'house.fabHint': 'Ouvre « Couper Internet » et « Rétablir Internet ».',
   'remote.error.unverified': 'Pas encore validé sur ce modèle de box : à distance, Kergui ne fait pas cette action tant qu’elle n’a pas été vérifiée sur une vraie box. Rien n’a changé sur la box ; à la maison, elle reste possible.',
   'remote.error.local_only': 'Le mot de passe Wi-Fi ne se change pas à distance : faites-le à la maison, sur le Wi-Fi de la box.',
   // The relay's core refused (409 self_lockout, #113): there, the device
@@ -304,6 +309,8 @@ export const fr = {
   'settings.journalHint': 'Ce que l’app a demandé à la box, et ce qu’elle a répondu.',
   // Every backup under one title (#134).
   'settings.backupTitle': 'Paramètres de sauvegarde',
+  // Its row in Réglages, like « Compte » (#138); the screen holds the rest.
+  'settings.backupHint': 'Sauvegarde sur Kergui, copie à télécharger, export et import.',
   'settings.boxPassword': 'Mot de passe de la box',
   'settings.boxPasswordHint': 'Pour le donner à un technicien. Il s’affiche après le déverrouillage du téléphone.',
   'settings.boxPasswordPrompt': 'Afficher le mot de passe de la box',
@@ -632,6 +639,12 @@ export const fr = {
   'relays.renameSave': 'Enregistrer',
   'relays.renameConfirm': 'Renommer « {name} » en « {newName} » ? Le nouveau nom s’affichera sur tous les téléphones du foyer.',
   'relays.renameYes': 'Oui, renommer',
+  // « Retirer ce relais » (#138).
+  'relays.remove': 'Retirer ce relais',
+  'relays.removeTitle': 'Retirer « {name} » ?',
+  'relays.removeConfirm': 'Il ne pourra plus rien faire sur la box. Pour le remettre, il faudra l’associer à nouveau.',
+  'relays.removeYes': 'Oui, retirer',
+  'relays.removed': '« {name} » ne fait plus partie de la maison.',
   'relay.signInFirst': 'Connectez-vous avec votre numéro WhatsApp pour ajouter un relais.',
   'relay.demo': 'Démo : rien n’est envoyé, le relais est simulé dans l’app.',
   'relay.demoScan': 'Simuler le relais qui scanne',
@@ -695,6 +708,7 @@ export const fr = {
   'relayPhone.state.wrong-network': 'En pause : ce téléphone n’est pas sur le Wi-Fi de la maison. Il ne touche pas à la box.',
   'relayPhone.state.offline': 'En pause : le service Kergui ne répond pas. Vérifiez la connexion Internet de la box.',
   'relayPhone.state.stopped': 'Le relais est arrêté.',
+  'relayPhone.state.removed': 'Ce téléphone n’est plus un relais : le propriétaire l’a retiré de la maison. Il ne touche plus à la box.',
   'relayPhone.locationOff':
     'Sans l’autorisation de position, Android ne donne pas le nom du Wi-Fi : le relais vérifie seulement qu’il parle bien à votre box.',
   'relayPhone.battery': 'Pour qu’Android ne l’endorme pas, laissez ce téléphone branché et laissez Kergui fonctionner sans restriction de batterie.',
@@ -714,6 +728,9 @@ export const fr = {
   'relayPhone.notifOffline': 'En pause : le service Kergui ne répond pas.',
   'relayPhone.notifNoWifi': 'En attente du Wi-Fi de la maison.',
   'relayPhone.notifNoBox': 'En attente : la box ne répond pas sur ce Wi-Fi.',
+  // The two parts of the « Paramètres de sauvegarde » screen (#138).
+  'hubBackup.section': 'Sur Kergui',
+  'backup.section': 'Sur ce téléphone',
   'backup.exportTitle': 'Faire une sauvegarde',
   'backup.exportHint': 'Un fichier .zip avec les noms, notes, autorisations et la consommation de vos appareils, et le réglage de votre Wi-Fi, à garder sur Drive, WhatsApp ou un PC pour le réimporter sur un nouveau téléphone.',
   'backup.exportDialog': 'Enregistrer la sauvegarde Kergui',

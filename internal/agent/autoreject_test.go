@@ -120,11 +120,20 @@ type fakeHub struct {
 	// foundOpen is what each heartbeat said of a reserved Wi-Fi opened
 	// outside Kergui (#132).
 	foundOpen []string
+	// gone answers every call 410: the household removed this relay (#138).
+	gone bool
+	// polls counts the long polls (removed_test.go).
+	polls int
 }
 
 func (h *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.gone {
+		w.WriteHeader(http.StatusGone)
+		_, _ = w.Write([]byte(`{"code":"RELAY_REMOVED","message":"this relay was removed from the household"}`))
+		return
+	}
 	switch r.Method + " " + r.URL.Path {
 	case "POST /relay/v1/heartbeat":
 		var req heartbeatRequest
@@ -143,6 +152,7 @@ func (h *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.credsGets++
 		_ = json.NewEncoder(w).Encode(map[string]any{"blob": h.creds, "version": h.credsVer})
 	case "GET /relay/v1/commands":
+		h.polls++
 		w.WriteHeader(http.StatusNoContent)
 	case "POST /relay/v1/snapshots":
 		w.WriteHeader(http.StatusNoContent)

@@ -24,14 +24,23 @@ appId: org.kergui.app
 - tapOn:
     id: tab-devices
 - runFlow: devices-top-steps.yaml
-# « Internet de la maison » (the demo relay is paired by then): open.
+# « Internet de la maison » (the demo relay is paired by then): its
+# floating button opens the actions (#138), open, then put away.
 - runFlow:
     when:
       visible:
-        id: house-internet
+        id: house-internet-fab
     commands:
+      - tapOn:
+          id: house-internet-fab
+      - extendedWaitUntil:
+          visible:
+            id: house-cut
+          timeout: 10000
       - assertNotVisible:
           id: house-cut-locked
+      - tapOn:
+          id: house-internet-close
 - scrollUntilVisible:
     element: Laptop-Bureau
     direction: DOWN

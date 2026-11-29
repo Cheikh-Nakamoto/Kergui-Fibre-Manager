@@ -10,7 +10,8 @@ import { t } from '../i18n';
 // in the core. JS only words what the core answers.
 
 /** What the relay is doing, as the core says it. */
-export type RelayState = 'stopped' | 'starting' | 'active' | 'paused' | 'standby' | 'offline' | 'wrong-network';
+/** 'removed': the owner removed this relay from the household (#138); it stopped for good. */
+export type RelayState = 'stopped' | 'starting' | 'active' | 'paused' | 'standby' | 'offline' | 'wrong-network' | 'removed';
 
 export type RelayStatus = {
   running: boolean;
@@ -30,7 +31,7 @@ export class RelayPhoneError extends Error {
   }
 }
 
-const STATES: RelayState[] = ['stopped', 'starting', 'active', 'paused', 'standby', 'offline', 'wrong-network'];
+const STATES: RelayState[] = ['stopped', 'starting', 'active', 'paused', 'standby', 'offline', 'wrong-network', 'removed'];
 
 /** The owner's QR payload: kgp1.<code>.<fingerprint>. */
 const INVITE = /^kgp1\.[A-Za-z2-7]+\.[0-9A-Za-z_-]{8,}$/;

@@ -1,8 +1,8 @@
-# « Sauvegarder maintenant » (#89) in the demo: Réglages shows the row for the
-# household's automatic backup on Kergui, under « Paramètres de sauvegarde »
-# (#134); sending is refused — the demo has
-# no hub and sends nothing to Kergui. Starts on any tab (or on a screen above
-# the tabs), ends back in Réglages.
+# « Sauvegarder maintenant » (#89) in the demo: Réglages' row « Paramètres
+# de sauvegarde » (#134, #138) opens its own screen, with the household's
+# automatic backup on Kergui; sending is refused — the demo has no hub and
+# sends nothing to Kergui. Starts on any tab (or on a screen above the
+# tabs), ends back in Réglages.
 appId: org.kergui.app
 ---
 - runFlow:
@@ -13,17 +13,25 @@ appId: org.kergui.app
       - back
 - tapOn:
     id: tab-settings
-# Under one title with the other backups (#134). Réglages keeps its scroll
-# position from earlier flows: from the top, then down to it.
+# Réglages keeps its scroll position from earlier flows: from the top, then
+# down to the row, which opens the backups' own screen (#138).
 - scrollUntilVisible:
     element:
       id: settings-more-features
     direction: UP
     timeout: 20000
 - scrollUntilVisible:
-    element: "Paramètres de sauvegarde"
+    element:
+      id: settings-backup
     direction: DOWN
     timeout: 20000
+- tapOn:
+    id: settings-backup
+- extendedWaitUntil:
+    visible:
+      id: backup-screen
+    timeout: 10000
+    label: "Paramètres de sauvegarde, its own screen"
 - scrollUntilVisible:
     element:
       id: settings-hub-backup
@@ -40,3 +48,9 @@ appId: org.kergui.app
 - assertVisible: ".*mode démo, rien n.est envoyé à Kergui.*"
 - assertNotVisible:
     id: settings-hub-backup-download
+- back
+- extendedWaitUntil:
+    visible:
+      id: settings-backup
+    timeout: 10000
+    label: "Back in Réglages"

@@ -18,7 +18,8 @@ import { ErrorText } from '../ui/ErrorText';
 import { Muted } from '../ui/Muted';
 import { QrCode } from '../ui/QrCode';
 import { fontStyles } from '../ui/theme';
-import { MAX_RELAY_NAME, RelayNamesSection } from '../ui/RelayNames';
+import { MAX_RELAY_NAME, RelayNamesSection, relayName } from '../ui/RelayNames';
+import type { RemoteRelay } from '../core/remote';
 import { KCard } from '../ui/KCard';
 
 // Pairing a relay (issue #43). The owner picks what the relay is, shows a QR
@@ -61,16 +62,45 @@ function PairedRelays({ demo }: { demo: boolean }) {
   const q = useQuery({ queryKey: delegationsKey, queryFn: loadDelegations, enabled: !demo });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [removeError, setRemoveError] = useState<unknown>(null);
+  // « … ne fait plus partie de la maison. » once removed (#138).
+  const [removed, setRemoved] = useState<string | null>(null);
+  const said = removed ? (
+    <Text variant="bodyMedium" testID="relay-removed">
+      {t('relays.removed', { name: removed })}
+    </Text>
+  ) : null;
   if (demo) {
-    if (!demoRelay.relay) return null;
+    if (!demoRelay.relay) return said;
     return (
       <RelayNamesSection
         relays={[{ agentId: DEMO_RELAY_ID, kind: demoRelay.kind, label: demoRelay.relay }]}
         canRename
         onRename={(_, name) => demoRelay.rename(name)}
+        onRemove={(r) => {
+          // In memory only: the demo's bundle stays on the phone.
+          demoBundle = null;
+          demoRelay.forget();
+          setRemoved(relayName(r));
+        }}
       />
     );
   }
+  // « Retirer ce relais » (#138): signed out of the bundle, then cut on the hub.
+  const remove = async (relay: RemoteRelay) => {
+    setBusy(true);
+    setRemoveError(null);
+    setRemoved(null);
+    try {
+      await relays.remove(relay.agentId);
+      setRemoved(relayName(relay));
+    } catch (e) {
+      setRemoveError(e);
+    } finally {
+      setBusy(false);
+      await qc.invalidateQueries({ queryKey: delegationsKey });
+    }
+  };
   const rename = async (agentId: string, name: string) => {
     setBusy(true);
     setError(null);
@@ -85,10 +115,12 @@ function PairedRelays({ demo }: { demo: boolean }) {
   };
   return (
     <>
-      <RelayNamesSection relays={q.data?.relays ?? []} canRename={!!q.data?.owner} busy={busy} onRename={rename} />
+      <RelayNamesSection relays={q.data?.relays ?? []} canRename={!!q.data?.owner} busy={busy} onRename={rename} onRemove={remove} />
+      {said}
       {error ? (
         <ErrorText message={hubErrorMessage(error)} testID="relay-rename-error" />
       ) : null}
+      {removeError ? <ErrorText message={hubErrorMessage(removeError)} testID="relay-remove-error" /> : null}
     </>
   );
 }

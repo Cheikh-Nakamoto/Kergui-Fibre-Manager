@@ -39,6 +39,8 @@ export type BundleChange = {
   hubKey?: { ed25519: string; x25519: string; label?: string };
   /** Gives a paired relay the owner's name for it (#57): only its label changes. */
   renameRelay?: { agentId: string; label: string };
+  /** « Retirer ce relais » (#138): the relay leaves the bundle, its key revoked. */
+  removeRelay?: string;
 };
 
 /** The box password sealed for one relay: ciphertext, the body of PUT …/credentials. */

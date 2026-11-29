@@ -396,7 +396,9 @@ func TestRelay_PairingCodeExpires(t *testing.T) {
 }
 
 // TestRelay_RevokedAgentLosesEverything: revoking is how an owner removes a
-// phone from the household, so it must close every door at once.
+// relay from the household (« Retirer ce relais », #138), so it must close
+// every door at once. A removed relay is told so (410 RELAY_REMOVED), and
+// stops for good rather than retry as if the hub were down.
 func TestRelay_RevokedAgentLosesEverything(t *testing.T) {
 	srv := newTestHub(t)
 	h := signupHousehold(t, srv)
@@ -413,9 +415,59 @@ func TestRelay_RevokedAgentLosesEverything(t *testing.T) {
 		{"GET", "/relay/v1/commands?wait=1s"},
 		{"GET", "/relay/v1/trust"},
 		{"GET", "/relay/v1/credentials"},
+		{"GET", "/relay/v1/policy"},
+		{"POST", "/relay/v1/snapshots"},
 	} {
-		if code, _ := r.do(call.method, call.path, map[string]any{}); code != http.StatusUnauthorized {
-			t.Errorf("%s %s = %d, want 401 for a revoked agent", call.method, call.path, code)
+		code, body := r.do(call.method, call.path, map[string]any{})
+		e, _ := body["error"].(map[string]any)
+		if code != http.StatusGone || str(e, "code") != "RELAY_REMOVED" {
+			t.Errorf("%s %s = %d %v, want 410 RELAY_REMOVED for a revoked agent", call.method, call.path, code, body)
+		}
+	}
+	// A token that never existed is still a plain 401: a caller probing
+	// tokens learns nothing.
+	stranger := &testRelay{t: t, srv: srv, token: "kga_" + "nope"}
+	if code, _ := stranger.do("POST", "/relay/v1/heartbeat", map[string]any{}); code != http.StatusUnauthorized {
+		t.Errorf("an unknown token = %d, want 401", code)
+	}
+}
+
+// TestRelay_RemovingTheHolderFreesTheLeaseAtOnce (#138): the next relay
+// takes the box on its next heartbeat, not a minute later.
+func TestRelay_RemovingTheHolderFreesTheLeaseAtOnce(t *testing.T) {
+	srv := newTestHub(t)
+	h := signupHousehold(t, srv)
+	h.registerNetwork([]string{"MonWiFi-2G"})
+	first := h.enroll(h.pairingCode("pc"))
+	second := h.enroll(h.pairingCode("pc"))
+	h.publishBundle(first.trustRelay("pc"), second.trustRelay("pc"))
+	if lease, _ := first.heartbeat(routerPin, "MonWiFi-2G"); lease != "active" {
+		t.Fatal("the first relay did not take the lease")
+	}
+	if lease, _ := second.heartbeat(routerPin, "MonWiFi-2G"); lease != "standby" {
+		t.Fatal("the second relay should be standing by")
+	}
+
+	// The owner signs the bundle without the first relay, then removes it.
+	h.publishBundle(second.trustRelay("pc"))
+	if code, body := h.owner.do("DELETE", h.path("agents/"+first.id), nil); code != http.StatusNoContent {
+		t.Fatalf("DELETE agent = %d %v", code, body)
+	}
+	if lease, body := second.heartbeat(routerPin, "MonWiFi-2G"); lease != "active" {
+		t.Fatalf("the second relay did not take over at once: %v", body)
+	}
+	code, status := h.owner.do("GET", h.path("router/relay"), nil)
+	if code != http.StatusOK || str(status, "agentId") != second.id {
+		t.Fatalf("router/relay = %d %v, want the second relay", code, status)
+	}
+	// It is listed as revoked, so the app never offers it again.
+	code, list := h.owner.do("GET", h.path("agents"), nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET agents = %d", code)
+	}
+	for _, a := range list["agents"].([]any) {
+		if m := a.(map[string]any); m["id"] == first.id && m["revokedAt"] == nil {
+			t.Errorf("the removed relay is not marked revoked: %v", m)
 		}
 	}
 }

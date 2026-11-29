@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { Button, Card, Text } from 'react-native-paper';
+import { Button, Card, FAB, Text } from 'react-native-paper';
 
 import { useHouseInternet, useRemoteMode } from '../features/queries';
 import { t } from '../i18n';
@@ -11,13 +12,55 @@ import { Hud } from './Hud';
 import { useSemantic } from './theme';
 import { KCard } from './KCard';
 
+/** The FAB's margin above the tab bar, and from the screen's edge (#138). */
+export const FAB_MARGIN = 16;
+/** Room the list leaves under its last row for the floating button. */
+export const FAB_ROOM = 88;
+
+/**
+ * « Internet de la maison » as a floating button at the bottom of Appareils
+ * (#138), above the tab bar with a margin, never touching it: the screen
+ * ends at the bar, and the button floats FAB_MARGIN above that end. It opens
+ * the two actions (the card below, the cut still asked first) over the list,
+ * and « Fermer » or the button again closes them. Nothing when the house
+ * cannot be cut (no relay).
+ */
+export function HouseInternetFab() {
+  const { available } = useHouseInternet();
+  const [open, setOpen] = useState(false);
+  if (!available) return null;
+  return (
+    <>
+      {open ? (
+        <View style={styles.panel}>
+          <HouseInternet onClose={() => setOpen(false)} />
+        </View>
+      ) : null}
+      <View style={styles.dock} pointerEvents="box-none" testID="house-internet-fab-dock">
+        {/* The round button alone, no label: on a 320 px screen a wide one
+            covered the rows' middle at the bottom of the list. Its name is
+            read, and the panel it opens is titled. */}
+        <FAB
+          icon={open ? 'close' : 'web'}
+          accessibilityLabel={t('house.title')}
+          accessibilityHint={t('house.fabHint')}
+          accessibilityState={{ expanded: open }}
+          onPress={() => setOpen((o) => !o)}
+          testID="house-internet-fab"
+        />
+      </View>
+    </>
+  );
+}
+
 /**
  * "Internet de la maison" (#50): cut Internet for every device but the
  * relays and the protected ones (Basic), and give it back (free). Shown
  * only through the household's relay, or in the demo once its relay is
- * paired; the relay is the one that decides what is spared.
+ * paired; the relay is the one that decides what is spared. Opened from
+ * the floating button (#138), with « Fermer » under the actions.
  */
-export function HouseInternet() {
+export function HouseInternet({ onClose }: { onClose?: () => void } = {}) {
   const { available, run } = useHouseInternet();
   const remote = !!useRemoteMode().data;
   const { guard, can } = useGate();
@@ -94,6 +137,11 @@ export function HouseInternet() {
           ) : null}
           {!remote ? <Text variant="bodySmall">{t('house.demoNote')}</Text> : null}
           <ActionError error={run.error} />
+          {onClose ? (
+            <Button mode="text" compact onPress={onClose} style={styles.close} testID="house-internet-close">
+              {t('common.close')}
+            </Button>
+          ) : null}
         </Card.Content>
       </KCard>
     </Hud>
@@ -101,6 +149,10 @@ export function HouseInternet() {
 }
 
 const styles = StyleSheet.create({
+  dock: { position: 'absolute', right: FAB_MARGIN, bottom: FAB_MARGIN },
+  // Over the list, just above the button.
+  panel: { position: 'absolute', left: 0, right: 0, bottom: FAB_MARGIN + 64 },
+  close: { alignSelf: 'flex-end' },
   card: { marginHorizontal: 12, marginTop: 12 },
   content: { gap: 8 },
   row: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },

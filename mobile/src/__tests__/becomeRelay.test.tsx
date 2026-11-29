@@ -67,6 +67,7 @@ import BecomeRelayScreen, { STATUS_POLL_MS, TRUST_POLL_MS } from '../app/become-
 import Welcome from '../app/index';
 import { RelayPhoneSetting } from '../ui/RelayPhoneSetting';
 import { parseInvite, readStatus } from '../core/relayPhone';
+import { t } from '../i18n';
 import { relayConsent } from '../features/relayConsent';
 import { useSession } from '../session/store';
 
@@ -154,6 +155,9 @@ test('the status the core answers is read field by field', () => {
     autoReject: false,
   });
   expect(readStatus('{"state":"bizarre"}').state).toBe('stopped');
+  // Removed by the owner (#138): its own state, with its own words.
+  expect(readStatus('{"running":true,"state":"removed"}').state).toBe('removed');
+  expect(t('relayPhone.state.removed')).toContain('le propriétaire l’a retiré de la maison');
 });
 
 test('a new phone: what a relay is, the scan button and the code to type', async () => {

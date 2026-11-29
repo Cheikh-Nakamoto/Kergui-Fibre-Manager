@@ -272,11 +272,51 @@ test('device sheet: the relay reads an unverified deny list, and refusing the cu
   expect(boxCalls()).toEqual([]);
 });
 
+// « Internet de la maison » is a floating button at the bottom of Appareils
+// (#138), above the tab bar with a margin, no longer a card above the
+// search: it opens the two actions.
+async function openHouse(r: Root) {
+  await settle(() => !!byId(r, 'house-internet-fab'));
+  await press(byId(r, 'house-internet-fab'));
+  await settle(() => !!byId(r, 'house-internet'));
+}
+
+const flat = (style: unknown): Record<string, unknown> =>
+  Array.isArray(style) ? Object.assign({}, ...style.map(flat)) : ((style as Record<string, unknown>) ?? {});
+const ancestors = (n: TestInstance | null): TestInstance[] => (n ? [n, ...ancestors(n.parent)] : []);
+
+test('Internet de la maison: a floating button above the tab bar, not a card above the search', async () => {
+  const r = await render(<Devices />);
+  await settle(() => !!byId(r, 'house-internet-fab'));
+  // Closed: the two actions wait behind the button.
+  expect(byId(r, 'house-internet')).toBeUndefined();
+  expect(byId(r, 'house-cut')).toBeUndefined();
+  // Floating at the bottom of the screen, which ends at the tab bar: a
+  // margin under it, so it never touches the bar.
+  const dock = flat(byId(r, 'house-internet-fab-dock').props.style);
+  expect(dock.position).toBe('absolute');
+  expect(dock.bottom).toBeGreaterThanOrEqual(16);
+  expect(dock.right).toBeGreaterThanOrEqual(16);
+  // Outside the list: it does not scroll away with it.
+  const list = byId(r, 'devices-connected-list');
+  expect(ancestors(byId(r, 'house-internet-fab')).includes(list)).toBe(false);
+  expect(all(r, 'house-internet-fab').some((n) => n.props.accessibilityLabel === 'Internet de la maison')).toBe(true);
+  // Open: the two actions; closed again with « Fermer ».
+  await press(byId(r, 'house-internet-fab'));
+  await settle(() => !!byId(r, 'house-cut'));
+  expect(byId(r, 'house-restore')).toBeDefined();
+  expect(text(r)).toContain('Internet de la maison');
+  expect(ancestors(byId(r, 'house-internet')).includes(list)).toBe(false);
+  await press(byId(r, 'house-internet-close'));
+  await settle(() => !byId(r, 'house-internet'));
+  expect(byId(r, 'house-cut')).toBeUndefined();
+});
+
 test('Internet de la maison: cut and restore through the relay, the relays spared', async () => {
   answers['POST /api/internet/cut'] = [200, { cut: [PC], spared: ['02:00:00:00:00:99', '02:00:00:00:00:97'] }];
   answers['POST /api/internet/restore'] = [200, { restored: [PC] }];
   const r = await render(<Devices />);
-  await settle(() => !!byId(r, 'house-internet'));
+  await openHouse(r);
   await press(byId(r, 'house-cut'));
   await settle(() => !!byId(r, 'house-cut-done'));
   expect(text(r)).toContain('Internet coupé pour 1 appareil ✅ — 2 épargnés (relais, appareils protégés).');
@@ -298,7 +338,7 @@ test('Internet de la maison: cut and restore through the relay, the relays spare
 test('Internet de la maison: cutting is Basic, a lapsed pass gets the neutral lock', async () => {
   useEntitlement.setState({ boxId: 'ZTEG00000001', token: null, claims: null });
   const r = await render(<Devices />);
-  await settle(() => !!byId(r, 'house-internet'));
+  await openHouse(r);
   // The lock shows before the tap (#120), and the tap's alert names the action.
   expect(byId(r, 'house-cut-locked')).toBeDefined();
   await press(byId(r, 'house-cut'));
@@ -313,6 +353,7 @@ test('without a relay, the screens stay local and no house card shows', async ()
   );
   const r = await render(<Devices />);
   await settle(() => boxCalls().includes('GET /api/devices'));
+  expect(byId(r, 'house-internet-fab')).toBeUndefined();
   expect(byId(r, 'house-internet')).toBeUndefined();
   expect(core.signRemoteRequest).not.toHaveBeenCalled();
 });

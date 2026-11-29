@@ -95,6 +95,18 @@ func (r *Repo) Heartbeat(ctx context.Context, tenantID string, me domain.Presenc
 	return out, nil
 }
 
+// ReleaseAgent frees the household's lease if agentID holds it: the owner
+// removed that relay (#138). The epoch is kept, so the next grant moves it
+// on as for any handover.
+func (r *Repo) ReleaseAgent(ctx context.Context, tenantID, agentID string) error {
+	if _, err := r.db(ctx).Exec(ctx,
+		`UPDATE hub_relay_leases SET agent_id = NULL, expires_at = now(), updated_at = now()
+		 WHERE tenant_id = $1 AND agent_id = $2`, tenantID, agentID); err != nil {
+		return fmt.Errorf("relay: release a removed relay: %w", err)
+	}
+	return nil
+}
+
 func (r *Repo) savePresence(ctx context.Context, tenantID string, p domain.Presence, rep domain.Report, now time.Time) error {
 	_, err := r.db(ctx).Exec(ctx,
 		`INSERT INTO hub_relay_presence (agent_id, tenant_id, kind, is_owner, eligible, reason, ssid, bssid, router_pin, lan_ip, version, seen_at, auto_reject, paused, wifi_lock, wifi_lock_until, wifi_found_open)

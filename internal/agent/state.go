@@ -13,6 +13,11 @@ import (
 // joined a household.
 var ErrNotEnrolled = errors.New("agent: this relay is not enrolled; run `kergui hub enroll <invite>` first")
 
+// ErrRemoved is Run's answer once the household removed this relay (#138):
+// the owner signed a bundle that revokes its key, or the hub answered 410
+// for its token. It never comes back on its own; pairing again does.
+var ErrRemoved = errors.New("agent: the household removed this relay; pair it again to use it")
+
 // StateData is everything a relay must keep between runs. It holds the
 // relay's private identity and its hub token, so it belongs in the vault,
 // never in a plain file.

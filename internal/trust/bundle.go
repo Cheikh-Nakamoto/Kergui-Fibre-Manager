@@ -105,10 +105,11 @@ func (b *Bundle) delegation(keyID string) (Delegation, bool) {
 	return Delegation{}, false
 }
 
-// Relay finds a paired relay by its agent id.
+// Relay finds a paired relay by its agent id. A relay whose key the bundle
+// also revokes is not one (#138).
 func (b *Bundle) Relay(agentID string) (Relay, bool) {
 	for _, r := range b.Relays {
-		if r.AgentID == agentID {
+		if r.AgentID == agentID && !b.isRevoked(r.KeyID()) {
 			return r, true
 		}
 	}
@@ -119,7 +120,7 @@ func (b *Bundle) Relay(agentID string) (Relay, bool) {
 // checks the signature on a result or a snapshot.
 func (b *Bundle) RelayByKeyID(keyID string) (Relay, bool) {
 	for _, r := range b.Relays {
-		if r.KeyID() == keyID && keyID != "" {
+		if r.KeyID() == keyID && keyID != "" && !b.isRevoked(keyID) {
 			return r, true
 		}
 	}
@@ -303,6 +304,53 @@ func (b *Bundle) Revoke(keyID string) bool {
 		changed = true
 	}
 	return changed
+}
+
+// PutRelay signs r in, replacing a relay of the same agent id and lifting a
+// revocation of its key: a relay the owner removed and pairs again (#138).
+func (b *Bundle) PutRelay(r Relay) {
+	id := r.KeyID()
+	kept := b.Relays[:0:0]
+	for _, old := range b.Relays {
+		if old.AgentID != r.AgentID {
+			kept = append(kept, old)
+		}
+	}
+	b.Relays = append(kept, r)
+	revoked := b.Revoked[:0:0]
+	for _, k := range b.Revoked {
+		if k != id {
+			revoked = append(revoked, k)
+		}
+	}
+	b.Revoked = revoked
+}
+
+// RemoveRelay is « Retirer ce relais » (#138): the relay leaves the bundle
+// and its key is listed in Revoked, so a relay, a phone or a hub still
+// holding an older bundle refuses it by name, and the relay itself, reading
+// this one, knows it was removed. It returns the removed key id.
+func (b *Bundle) RemoveRelay(agentID string) (string, error) {
+	if agentID == "" {
+		return "", fmt.Errorf("%w: no relay to remove", ErrMalformed)
+	}
+	keyID := ""
+	kept := b.Relays[:0:0]
+	for _, r := range b.Relays {
+		if r.AgentID == agentID {
+			keyID = r.KeyID()
+			continue
+		}
+		kept = append(kept, r)
+	}
+	if keyID == "" {
+		return "", fmt.Errorf("%w: no relay %q", ErrMalformed, agentID)
+	}
+	b.Relays = kept
+	if !b.isRevoked(keyID) {
+		b.Revoked = append(append([]string(nil), b.Revoked...), keyID)
+	}
+	return keyID, nil
 }
 
 // RenewDelegations moves every member delegation that ends within

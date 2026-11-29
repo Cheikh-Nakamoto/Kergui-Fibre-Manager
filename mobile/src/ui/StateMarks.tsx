@@ -51,6 +51,11 @@ export function StateBadge({
  * A compact chip in the role's colour, its icon and word in the on-colour.
  * With onPress it is a button (a device's pill opens its choices, #108),
  * grown to the touch target (#125).
+ *
+ * The icon is drawn here, not by Paper (#138): an MD3 Chip paints its icon
+ * in the theme's primary whatever selectedColor says, and in the dark theme
+ * primary is the « connected » green, so « Autorisé » showed an empty green
+ * space where its icon was.
  */
 export function StateChip({
   role,
@@ -72,7 +77,7 @@ export function StateChip({
     // The site's small radius (6), not MD3's 8.
     <Chip
       compact
-      icon={icon}
+      icon={({ size }) => <Icon source={icon} size={size} color={tone.onColor} />}
       style={{ backgroundColor: tone.color, borderRadius: radius.sm }}
       selectedColor={tone.onColor}
       onPress={onPress}

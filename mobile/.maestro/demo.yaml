@@ -49,6 +49,10 @@
 # without a question and « Annuler » again (#125).
 # Before the demo: under « Autres choix » on the welcome screen,
 # « Ce téléphone servira de relais » and « J’ai perdu mon téléphone » (#116).
+# #138: the Kergui logo beside « Appareils »; « Internet de la maison » as a
+# floating button above the tab bar (cut and restored in it); « Paramètres
+# de sauvegarde », a row like « Compte », on its own screen; and last,
+# « Retirer ce relais »: cancelled, then confirmed.
 appId: org.kergui.app
 ---
 - launchApp:
@@ -59,6 +63,7 @@ appId: org.kergui.app
     id: welcome-demo
 - runFlow: macfilter-setup-steps.yaml
 - runFlow: design-steps.yaml
+- runFlow: brand-steps.yaml
 - runFlow: wifi-cut-steps.yaml
 - runFlow: closed-wifi-steps.yaml
 - runFlow: list-full-steps.yaml
@@ -78,6 +83,7 @@ appId: org.kergui.app
 - runFlow: relay-phone-steps.yaml
 - runFlow: remote-steps.yaml
 - runFlow: house-remote-steps.yaml
+- runFlow: house-fab-steps.yaml
 - runFlow: delegation-steps.yaml
 - runFlow: recovery-discovery-steps.yaml
 - runFlow: recovery-steps.yaml
@@ -91,9 +97,11 @@ appId: org.kergui.app
 - runFlow: self-lockout-steps.yaml
 - runFlow: report-steps.yaml
 - runFlow: hub-backup-steps.yaml
+- runFlow: backup-settings-steps.yaml
 - runFlow: account-privacy-steps.yaml
 - runFlow: locked-steps.yaml
 - runFlow: device-names-steps.yaml
 - runFlow: password-eye-steps.yaml
 - runFlow: wifi-password-steps.yaml
 - runFlow: notifications-a11y-steps.yaml
+- runFlow: relay-remove-steps.yaml

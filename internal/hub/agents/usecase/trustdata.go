@@ -17,6 +17,9 @@ const maxBlobBytes = 64 * 1024
 type Agents struct {
 	Repo domain.Repository
 	Now  Clock
+	// Revoked is told of every revocation, after it is stored: the relay
+	// module frees the removed relay's lease (#138). Optional.
+	Revoked func(ctx context.Context, tenantID, agentID string) error
 }
 
 // List returns the household's agents, newest first.
@@ -24,11 +27,21 @@ func (uc Agents) List(ctx context.Context, tenantID string) ([]*domain.Agent, er
 	return uc.Repo.ListByTenant(ctx, tenantID)
 }
 
-// Revoke ends an agent's access. Its token stops working at once; any
-// command it is already running will have its result refused by the lease
-// epoch check.
+// Revoke ends an agent's access (« Retirer ce relais », #138). Its token
+// stops working at once (410 on every relay route), and a lease it held is
+// freed, so the next relay takes the box on its next heartbeat instead of a
+// minute later; any command it is already running will have its result
+// refused by the lease epoch check.
 func (uc Agents) Revoke(ctx context.Context, tenantID, id string) error {
-	return uc.Repo.Revoke(ctx, tenantID, id, uc.Now().UTC())
+	if err := uc.Repo.Revoke(ctx, tenantID, id, uc.Now().UTC()); err != nil {
+		return err
+	}
+	if uc.Revoked != nil {
+		if err := uc.Revoked(ctx, tenantID, id); err != nil {
+			return fmt.Errorf("agents: free the removed relay's lease: %w", err)
+		}
+	}
+	return nil
 }
 
 // TrustMaterial stores what the owner signs or seals: the bundle, the sealed

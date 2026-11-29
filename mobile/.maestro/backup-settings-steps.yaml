@@ -1,0 +1,63 @@
+# « Paramètres de sauvegarde » (#138): in Réglages a row like « Compte »
+# (its icon, its line under the title, the arrow) opens its own screen:
+# the household's backup on Kergui (« Sauvegarder maintenant »), then, at
+# home only, « Faire une sauvegarde » and « Importer une sauvegarde » (not
+# in the demo, which has no box). Looked at, nothing sent
+# (hub-backup-steps.yaml taps « Sauvegarder maintenant »). No clearState:
+# runs after the demo is open, alone (local-e2e.sh --flow) or within
+# demo.yaml / demo-device.yaml. Starts on any tab (or on a screen above the
+# tabs), ends back in Réglages.
+appId: org.kergui.app
+---
+- runFlow:
+    when:
+      notVisible:
+        id: tab-settings
+    commands:
+      - back
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: settings-more-features
+    direction: UP
+    timeout: 20000
+# « Compte » first, then the backups' row, the same kind of row.
+- scrollUntilVisible:
+    element:
+      id: settings-account
+    direction: DOWN
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: settings-backup
+    direction: DOWN
+    timeout: 20000
+- assertVisible: "Paramètres de sauvegarde"
+- assertVisible: "Sauvegarde sur Kergui, copie à télécharger, export et import."
+- tapOn:
+    id: settings-backup
+- extendedWaitUntil:
+    visible:
+      id: backup-screen
+    timeout: 10000
+    label: "Paramètres de sauvegarde, its own screen"
+- assertVisible: "Paramètres de sauvegarde"
+- assertVisible: "Sur Kergui"
+- scrollUntilVisible:
+    element:
+      id: settings-hub-backup
+    direction: DOWN
+    timeout: 10000
+- assertVisible: "Sauvegarder maintenant"
+# The demo has no box: no .zip to export or import.
+- assertNotVisible:
+    id: settings-export-backup
+- assertNotVisible:
+    id: settings-import-backup
+- back
+- extendedWaitUntil:
+    visible:
+      id: settings-backup
+    timeout: 10000
+    label: "Back in Réglages"

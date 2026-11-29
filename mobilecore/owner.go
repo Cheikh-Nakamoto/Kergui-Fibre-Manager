@@ -224,6 +224,9 @@ type bundleChange struct {
 	} `json:"coOwner"`
 	// RemoveCoOwner is a co-owner key id to drop.
 	RemoveCoOwner string `json:"removeCoOwner"`
+	// RemoveRelay is « Retirer ce relais » (#138): the agent id of a paired
+	// relay to drop, its key listed as revoked.
+	RemoveRelay string `json:"removeRelay"`
 	// RenameRelay gives a paired relay the owner's name for it (#57).
 	RenameRelay *struct {
 		AgentID string `json:"agentId"`
@@ -250,7 +253,7 @@ type bundleChange struct {
 // "ssids", "delegate": {ed25519, x25519, scope, label}, "revoke": keyId,
 // "ownerOnly": bool, "coOwner": {ed25519, x25519, label}, "removeCoOwner":
 // keyId, "hubKey": {ed25519, x25519, label}, "renameRelay": {agentId,
-// label}}, every part optional. Every bundle signed also renews
+// label}, "removeRelay": agentId}, every part optional. Every bundle signed also renews
 // the member delegations due within a week (RenewDelegations).
 //
 // The version is one above both the hub's and the last one this phone
@@ -347,13 +350,13 @@ func (c *Core) SignTrustBundle(tenantID, current, change string) (string, error)
 		base.Network.SSIDs = ch.SSIDs
 	}
 	if relay != nil {
-		kept := base.Relays[:0:0]
-		for _, r := range base.Relays {
-			if r.AgentID != relay.AgentID {
-				kept = append(kept, r)
-			}
+		// Paired again after a removal (#138), the key is trusted again.
+		base.PutRelay(*relay)
+	}
+	if r := strings.TrimSpace(ch.RemoveRelay); r != "" {
+		if _, err := base.RemoveRelay(r); err != nil {
+			return "", err
 		}
-		base.Relays = append(kept, *relay)
 	}
 	if ch.RenameRelay != nil {
 		if err := base.RenameRelay(strings.TrimSpace(ch.RenameRelay.AgentID), ch.RenameRelay.Label); err != nil {

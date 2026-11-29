@@ -121,6 +121,11 @@ func (m *Module) SetWiFiFoundOpen(f func(ctx context.Context, tenantID string, s
 	m.Handler.Heartbeat.FoundOpen = f
 }
 
+// ReleaseAgent frees the lease a removed relay holds (#138), at once.
+func (m *Module) ReleaseAgent(ctx context.Context, tenantID, agentID string) error {
+	return m.Repo.ReleaseAgent(ctx, tenantID, agentID)
+}
+
 // WiFiLock is the household's reserved Wi-Fi as its relay last said it.
 func (m *Module) WiFiLock(ctx context.Context, tenantID string) (domain.WiFiLock, error) {
 	return m.Repo.WiFiLock(ctx, tenantID)

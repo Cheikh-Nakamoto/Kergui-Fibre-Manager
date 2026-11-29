@@ -1,17 +1,19 @@
 /* eslint-disable import/first -- the mocks must come before the modules they replace */
 // Réglages say what the box is (#124, audit L3): « Box : ZTE F6600P », the
 // model discovery found. Its address, its certificate's fingerprint and the
-// app's version wait, closed, under « Détails techniques ». The backups sit
-// under one title, « Paramètres de sauvegarde » (#134), and the visitors'
-// networks left for the Wi-Fi tab.
+// app's version wait, closed, under « Détails techniques ». The backups have
+// their own screen, « Paramètres de sauvegarde », opened from a row like
+// « Compte » (#134, #138), and the visitors' networks left for the Wi-Fi tab.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
+import { View } from 'react-native';
 import { PaperProvider } from 'react-native-paper';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 
+const mockStackTitle = jest.fn();
 jest.mock('expo-router', () => ({
   router: { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: () => true },
-  Stack: { Screen: () => null },
+  Stack: { Screen: ({ options }: { options?: { title?: string } }) => (mockStackTitle(options?.title), null) },
   useFocusEffect: (cb: () => void) => jest.requireActual('react').useEffect(cb, [cb]),
 }));
 jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { version: '0.2.0' } } }));
@@ -48,7 +50,10 @@ jest.mock('../ui/HubBackup', () => ({
 jest.mock('../ui/BoxPasswordSetting', () => ({ BoxPasswordSetting: () => null }));
 jest.mock('../licensing/useGate', () => ({ useGate: () => ({ tier: 'basic', demo: false, can: () => true, guard: jest.fn() }) }));
 
+import { router } from 'expo-router';
+
 import Settings from '../app/(tabs)/settings';
+import BackupScreen from '../app/backup';
 import { formatFingerprint } from '../lib/format';
 import { useSession } from '../session/store';
 import { fontStyles } from '../ui/theme';
@@ -83,7 +88,7 @@ async function render() {
   await act(async () => {
     root!.render(
       <QueryClientProvider client={qc}>
-        <PaperProvider settings={{ icon: () => null }}>
+        <PaperProvider settings={{ icon: ({ name }) => <View testID={`icon-${name}`} /> }}>
           <Settings />
         </PaperProvider>
       </QueryClientProvider>,
@@ -114,11 +119,6 @@ beforeEach(() => {
 });
 
 /** The nodes between one and the screen's root. */
-const ancestors = (n: TestInstance) => {
-  const out: TestInstance[] = [];
-  for (let p = n.parent; p; p = p.parent) out.push(p);
-  return out;
-};
 
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -172,27 +172,61 @@ test('the demo folds its version away too', async () => {
   expect(mockDiscover).not.toHaveBeenCalled();
 });
 
-test('« Paramètres de sauvegarde »: the hub backup, export and import under one title (#134)', async () => {
+// « Paramètres de sauvegarde » is a row like « Compte » (#138): same look,
+// a chevron, and its own screen with every backup item.
+// The icons are drawn as views named after them, so a row's look can be read.
+const iconsIn = (id: string) => {
+  const row = all(id)[0];
+  if (!row) throw new Error(`no row ${id}`);
+  return row.queryAll((n) => typeof n.props.testID === 'string' && n.props.testID.startsWith('icon-')).map((n) => n.props.testID as string);
+};
+
+test('« Paramètres de sauvegarde »: a row like « Compte », to its own screen (#138)', async () => {
   useSession.setState({ session: { mode: 'router', routerUrl: BOX, pin: PIN, model: 'ZTE F6600P' } });
   await render();
-  const section = all('settings-backup')[0];
-  expect(section).toBeDefined();
-  expect(texts(section)).toContain('Paramètres de sauvegarde');
-  // Both stand-ins are drawn inside it, and nowhere else.
-  for (const id of ['settings-hub-backup', 'settings-export-backup']) {
-    const drawn = all(id);
-    expect(drawn.length).toBeGreaterThan(0);
-    expect(drawn.every((n) => ancestors(n).includes(section))).toBe(true);
-  }
+  // Like « Compte »: an icon on the left, the chevron on the right, a title
+  // and a line under it.
+  const backup = iconsIn('settings-backup');
+  const account = iconsIn('settings-account');
+  expect(account).toEqual(['icon-account-circle-outline', 'icon-chevron-right']);
+  expect(backup).toEqual(['icon-backup-restore', 'icon-chevron-right']);
+  expect(texts(all('settings-backup')[0])).toEqual(['Paramètres de sauvegarde', 'Sauvegarde sur Kergui, copie à télécharger, export et import.']);
+  // The items wait on that screen, not in Réglages.
+  expect(all('settings-hub-backup')).toHaveLength(0);
+  expect(all('settings-export-backup')).toHaveLength(0);
   expect(text().match(/Paramètres de sauvegarde/g)).toHaveLength(1);
+  await press('settings-backup');
+  expect(router.push).toHaveBeenCalledWith('/backup');
 });
 
-test('the demo: the hub backup under « Paramètres de sauvegarde », no import of a .zip', async () => {
+async function renderBackup() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  root = createRoot();
+  await act(async () => {
+    root!.render(
+      <QueryClientProvider client={qc}>
+        <PaperProvider settings={{ icon: () => null }}>
+          <BackupScreen />
+        </PaperProvider>
+      </QueryClientProvider>,
+    );
+  });
+  await settle();
+}
+
+test('the « Paramètres de sauvegarde » screen: the hub backup, then export and import', async () => {
+  useSession.setState({ session: { mode: 'router', routerUrl: BOX, pin: PIN, model: 'ZTE F6600P' } });
+  await renderBackup();
+  expect(all('backup-screen').length).toBeGreaterThan(0);
+  expect(all('settings-hub-backup').length).toBeGreaterThan(0);
+  expect(all('settings-export-backup').length).toBeGreaterThan(0);
+  expect(mockStackTitle).toHaveBeenCalledWith('Paramètres de sauvegarde');
+});
+
+test('the demo: the hub backup on that screen, no import of a .zip', async () => {
   useSession.setState({ session: { mode: 'demo' } });
-  await render();
-  const section = all('settings-backup')[0];
-  expect(section).toBeDefined();
-  expect(all('settings-hub-backup').every((n) => ancestors(n).includes(section))).toBe(true);
+  await renderBackup();
+  expect(all('settings-hub-backup').length).toBeGreaterThan(0);
   expect(all('settings-export-backup')).toHaveLength(0);
 });
 

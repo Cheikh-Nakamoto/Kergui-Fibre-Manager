@@ -16,6 +16,7 @@ import {
   useDemoVisitor,
   useDevicesView,
   useFreeBlocked,
+  useHouseInternet,
   useWiFiDenied,
 } from '../../features/queries';
 import { useRelayDevices, useWiFiLock } from '../../features/wifiLock';
@@ -31,7 +32,7 @@ import { useSession } from '../../session/store';
 import { ErrorBanner } from '../../ui/ErrorBanner';
 import { GoTo } from '../../ui/GoTo';
 import { KCard } from '../../ui/KCard';
-import { HouseInternet } from '../../ui/HouseInternet';
+import { FAB_ROOM, HouseInternetFab } from '../../ui/HouseInternet';
 import { withMono } from '../../ui/Mono';
 import { Muted } from '../../ui/Muted';
 import { DemoRemoteBanner, RemoteBanner } from '../../ui/RemoteBanner';
@@ -364,6 +365,10 @@ export default function Devices() {
     return placesLine(count, lock.data.places, lock.data.places_known);
   }, [lock.data, listed, approvedMacs.data, relays.data]);
 
+  // The last row stays reachable above the floating button (#138).
+  const houseAvailable = useHouseInternet().available;
+  const houseRoom = houseAvailable ? styles.fabRoom : undefined;
+
   // The spinner is for a refresh the household asked for (#136): the
   // background ones and their quiet tries again keep the list as it is.
   const [pulled, setPulled] = useState(false);
@@ -405,7 +410,8 @@ export default function Devices() {
         </Muted>
       ) : null}
       {!remote && demo && demoRelay ? <DemoRemoteBanner relay={demoRelay} updatedAt={dataUpdatedAt} /> : null}
-      <HouseInternet />
+      {/* « Internet de la maison » is the floating button at the bottom
+          (#138), no longer a card above the search. */}
       {/* The Wi-Fi's card (« Réservé à la maison », « Gérer ») lives in the
           Wi-Fi tab (#134): Appareils keeps each device's state. */}
       {demo && !remote && data ? <DemoVisitor devices={data} /> : null}
@@ -479,6 +485,7 @@ export default function Devices() {
             </>
           }
           keyboardShouldPersistTaps="handled"
+          contentContainerStyle={houseRoom}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
           ListEmptyComponent={!isFetching ? <Muted style={styles.empty}>{t('devices.allowedEmpty')}</Muted> : undefined}
         />
@@ -497,6 +504,7 @@ export default function Devices() {
             ) : undefined
           }
           keyboardShouldPersistTaps="handled"
+          contentContainerStyle={houseRoom}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
           ListEmptyComponent={!isFetching ? <Muted style={styles.empty}>{t('devices.empty')}</Muted> : undefined}
         />
@@ -506,6 +514,7 @@ export default function Devices() {
           data={[] as Device[]}
           renderItem={() => null}
           keyboardShouldPersistTaps="handled"
+          contentContainerStyle={houseRoom}
           ListHeaderComponent={
             <>
               {top}
@@ -546,6 +555,8 @@ export default function Devices() {
       )}
       {/* « Bloqué · Annuler » until the next action (#111 R6). */}
       <TrustUndo />
+      {/* Above the tab bar, with a margin (#138). */}
+      <HouseInternetFab />
     </View>
   );
 }
@@ -564,4 +575,5 @@ const styles = StyleSheet.create({
   hidden: { textAlign: 'center', marginVertical: 16 },
   places: { marginHorizontal: 16, marginBottom: 8, gap: 4 },
   placesGo: { marginTop: 4 },
+  fabRoom: { paddingBottom: FAB_ROOM },
 });

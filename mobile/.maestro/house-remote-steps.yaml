@@ -4,7 +4,9 @@
 # la maison » cuts every device but the relays and the protected ones. The
 # demo has no hub: once its relay is paired (relay-pairing-steps.yaml), the
 # same screens carry the demo banner, and the cut is simulated on the demo
-# box. Starts on any tab (remote-steps.yaml ends on Appareils), ends there.
+# box. « Internet de la maison » is the floating button at the bottom of
+# Appareils (#138): it opens the two actions. Starts on any tab
+# (remote-steps.yaml ends on Appareils), ends there.
 appId: org.kergui.app
 ---
 - runFlow:
@@ -20,7 +22,7 @@ appId: org.kergui.app
 - runFlow:
     when:
       notVisible:
-        id: house-internet
+        id: house-internet-fab
     commands:
       - runFlow: relay-pairing-steps.yaml
       # It ends in Plus de fonctionnalités (#76), above the tabs.
@@ -29,9 +31,19 @@ appId: org.kergui.app
           id: tab-devices
 - extendedWaitUntil:
     visible:
-      id: house-internet
+      id: house-internet-fab
     timeout: 20000
-    label: "« Internet de la maison » (demo relay paired)"
+    label: "« Internet de la maison », the floating button (demo relay paired)"
+# Not open yet: the actions wait behind the button.
+- assertNotVisible:
+    id: house-cut
+- tapOn:
+    id: house-internet-fab
+- extendedWaitUntil:
+    visible:
+      id: house-internet
+    timeout: 10000
+    label: "The two actions"
 - assertVisible: "Internet de la maison"
 - tapOn:
     id: house-cut
@@ -52,6 +64,11 @@ appId: org.kergui.app
     timeout: 20000
     label: "Internet restored"
 - assertVisible: "Internet rétabli pour .* ✅"
+# « Fermer » puts the actions away.
+- tapOn:
+    id: house-internet-close
+- assertNotVisible:
+    id: house-internet
 # Conso and Wi-Fi: the same screens, marked as coming through the relay.
 - tapOn:
     id: tab-usage

@@ -1,13 +1,14 @@
 import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
-import { Button, HelperText, Text, useTheme } from 'react-native-paper';
+import { StyleSheet, View } from 'react-native';
+import { Button, HelperText, Text } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { errorMessage, t } from '../i18n';
 import { useSession } from '../session/store';
 import { ErrorText } from '../ui/ErrorText';
 import { Hud } from '../ui/Hud';
+import { KerguiLogo } from '../ui/KerguiLogo';
 import { Muted } from '../ui/Muted';
 
 // Two choices for a first-time user (#116, audit M9): « Connecter ma box »
@@ -15,7 +16,6 @@ import { Muted } from '../ui/Muted';
 // small « Autres choix » link.
 export default function Welcome() {
   const { session, bootError, enterDemo } = useSession();
-  const theme = useTheme();
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -40,11 +40,7 @@ export default function Welcome() {
       <View style={styles.body}>
         {/* One of the two places with the site's HUD corners (#128). */}
         <Hud style={styles.hud}>
-          <Image
-            source={theme.dark ? require('../../assets/logo-dark.png') : require('../../assets/logo.png')}
-            style={styles.logo}
-            accessibilityIgnoresInvertColors
-          />
+          <KerguiLogo size={120} testID="welcome-logo" />
         </Hud>
         <Text variant="displaySmall" style={styles.title}>
           {t('welcome.title')}
@@ -85,7 +81,6 @@ const styles = StyleSheet.create({
   root: { flex: 1, padding: 24 },
   body: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 16 },
   hud: { padding: 12, marginBottom: 8 },
-  logo: { width: 120, height: 120 },
   title: { textAlign: 'center' },
   subtitle: { textAlign: 'center' },
   actions: { gap: 12 },

@@ -1,0 +1,61 @@
+# « Internet de la maison » as a floating button (#138): at the bottom of
+# Appareils, above the tab bar without touching it, never in the list. It
+# opens the two actions, « Couper Internet » and « Rétablir Internet »
+# (nothing is cut here: house-remote-steps.yaml cuts and restores), and
+# « Fermer » puts them away. Needs the demo relay (paired here if this run
+# has not). No clearState: runs after the demo is open, alone
+# (local-e2e.sh --flow) or within demo.yaml / demo-device.yaml. Starts on
+# any tab (or on a screen above the tabs), ends on Appareils.
+appId: org.kergui.app
+---
+- runFlow:
+    when:
+      notVisible:
+        id: tab-devices
+    commands:
+      - back
+- tapOn:
+    id: tab-devices
+- runFlow:
+    when:
+      notVisible:
+        id: house-internet-fab
+    commands:
+      - runFlow: relay-pairing-steps.yaml
+      - back
+      - tapOn:
+          id: tab-devices
+- extendedWaitUntil:
+    visible:
+      id: house-internet-fab
+    timeout: 20000
+    label: "The floating button (demo relay paired)"
+# Both the button and the tab bar are on screen: the button floats above it.
+- assertVisible:
+    id: tab-devices
+- assertNotVisible:
+    id: house-internet
+# Scrolling the list does not move it.
+- scrollUntilVisible:
+    element: Laptop-Bureau
+    direction: DOWN
+    timeout: 20000
+- assertVisible:
+    id: house-internet-fab
+- tapOn:
+    id: house-internet-fab
+- extendedWaitUntil:
+    visible:
+      id: house-internet
+    timeout: 10000
+    label: "The two actions"
+- assertVisible: "Internet de la maison"
+- assertVisible:
+    id: house-cut
+- assertVisible:
+    id: house-restore
+- tapOn:
+    id: house-internet-close
+- assertNotVisible:
+    id: house-internet
+- runFlow: devices-top-steps.yaml

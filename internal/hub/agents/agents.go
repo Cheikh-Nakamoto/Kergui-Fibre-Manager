@@ -7,6 +7,7 @@
 package agents
 
 import (
+	"context"
 	"embed"
 	"net/http"
 	"time"
@@ -80,6 +81,12 @@ func (m *Module) RegisterRelayRoutes(mux *http.ServeMux) { m.Handler.RegisterRel
 // Agents exposes the agent repository to the relay module, which needs to
 // resolve tokens and read a relay's public keys.
 func (m *Module) Agents() domain.Repository { return m.Repo }
+
+// OnRevoked is told of every relay the owner removes, once it is revoked:
+// the hub wires the relay module's lease release here (#138).
+func (m *Module) OnRevoked(f func(ctx context.Context, tenantID, agentID string) error) {
+	m.Handler.Agents.Revoked = f
+}
 
 // TokenResolver exposes the relay authentication middleware.
 func (m *Module) TokenResolver() *handler.TokenResolver { return m.Tokens }

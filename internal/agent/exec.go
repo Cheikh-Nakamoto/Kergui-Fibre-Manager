@@ -215,6 +215,10 @@ func (a *Agent) serveOne(ctx context.Context) pollOutcome {
 // API. Every refusal is answered — signed — so the app sees why rather than
 // waiting for a timeout.
 func (a *Agent) run(ctx context.Context, q *queuedCommand) (int, []byte) {
+	if a.removed {
+		// Removed by the household (#138): whoever signed it.
+		return http.StatusForbidden, refusalCode(errRelayRemoved, "relay_removed")
+	}
 	cmd, err := a.verifier.VerifyCommand(q.Envelope, q.Body, a.now())
 	if err != nil {
 		a.log.Warnf("agent: refusing a command from the hub: %v", err)

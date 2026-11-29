@@ -239,7 +239,8 @@ func (c *Core) RelayRunning() bool {
 type relayStatusJSON struct {
 	Running bool `json:"running"`
 	// State is stopped, starting, active, paused (the owner holds the box
-	// at home, #94), standby, offline or wrong-network.
+	// at home, #94), standby, offline, wrong-network or removed (the owner
+	// removed this relay from the household, #138: it stopped for good).
 	State string `json:"state"`
 	// Reason says why it stands by or down, or that only the box identity
 	// was checked. English, for the journal; the app words it.

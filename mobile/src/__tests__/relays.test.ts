@@ -34,6 +34,8 @@ jest.mock('../licensing/config', () => ({
     return mockConfig;
   },
 }));
+const mockRemoteRelays = jest.fn();
+jest.mock('../core/remote', () => ({ remoteCore: { relays: (...a: unknown[]) => mockRemoteRelays(...a) } }));
 jest.mock('../core/owner', () => ({
   get owner() {
     return mockOwner;
@@ -175,4 +177,35 @@ test('different code: the relay is removed and nothing is signed', async () => {
   expect(mockHub.revokeAgent).toHaveBeenCalledWith('tok', 'T1', 'A2');
   expect(mockOwner.signBundle).not.toHaveBeenCalled();
   expect(mockHub.putTrustBundle).not.toHaveBeenCalled();
+});
+
+// « Retirer ce relais » (#138).
+test('removing a relay: the core signs it out of the bundle, then the hub cuts it', async () => {
+  const current = { payload: 'p', sig: 's', version: 4 };
+  mockHub.trustBundle.mockResolvedValue(current);
+  mockRemoteRelays.mockResolvedValue({ relays: [{ agentId: 'A1', kind: 'pc' }, { agentId: 'A2', kind: 'phone' }] });
+  mockOwner.signBundle.mockResolvedValue({ payload: 'P', sig: 'S', version: 5 });
+  await relays.remove('A1');
+  expect(mockOwner.signBundle).toHaveBeenCalledWith('T1', current, { removeRelay: 'A1' });
+  expect(mockHub.putTrustBundle).toHaveBeenCalledWith('tok', 'T1', { payload: 'P', sig: 'S', version: 5 });
+  expect(mockHub.revokeAgent).toHaveBeenCalledWith('tok', 'T1', 'A1');
+  // The bundle goes first: a hub that drops the revocation cannot keep it working.
+  expect(mockHub.putTrustBundle.mock.invocationCallOrder[0]).toBeLessThan(mockHub.revokeAgent.mock.invocationCallOrder[0]);
+});
+
+test('removing a relay the bundle already dropped only asks the hub again', async () => {
+  mockHub.trustBundle.mockResolvedValue({ payload: 'p', sig: 's', version: 5 });
+  mockRemoteRelays.mockResolvedValue({ relays: [{ agentId: 'A2', kind: 'phone' }] });
+  await relays.remove('A1');
+  expect(mockOwner.signBundle).not.toHaveBeenCalled();
+  expect(mockHub.putTrustBundle).not.toHaveBeenCalled();
+  expect(mockHub.revokeAgent).toHaveBeenCalledWith('tok', 'T1', 'A1');
+});
+
+test('a hub that refuses the bundle leaves the relay in place: nothing revoked', async () => {
+  mockHub.trustBundle.mockResolvedValue({ payload: 'p', sig: 's', version: 4 });
+  mockRemoteRelays.mockResolvedValue({ relays: [{ agentId: 'A1', kind: 'pc' }] });
+  mockHub.putTrustBundle.mockRejectedValue(new HubError(409, 'CONFLICT', 'stale'));
+  await expect(relays.remove('A1')).rejects.toBeInstanceOf(HubError);
+  expect(mockHub.revokeAgent).not.toHaveBeenCalled();
 });

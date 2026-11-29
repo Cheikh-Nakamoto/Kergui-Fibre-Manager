@@ -98,6 +98,9 @@ const (
 	// StatusPaused: it holds the lease, but the owner's phone holds the
 	// box at home and the relay leaves it alone until they leave (#94).
 	StatusPaused = "paused"
+	// StatusRemoved: the owner removed this relay from the household
+	// (#138); it stopped and does nothing until paired again.
+	StatusRemoved = "removed"
 )
 
 // Status is the relay's last round, for the phone's notification and its

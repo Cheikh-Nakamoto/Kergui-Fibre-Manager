@@ -5,7 +5,7 @@ import { Button, List, TextInput } from 'react-native-paper';
 import type { RemoteRelay } from '../core/remote';
 import { t } from '../i18n';
 import { confirm } from './confirm';
-import { fontStyles } from './theme';
+import { fontStyles, useSemantic } from './theme';
 
 // The household's relays by the name the owner gave them (issue #57): « PC
 // du salon », « Téléphone de Awa ». The name is the relay's label in the
@@ -28,11 +28,29 @@ type Props = {
   canRename: boolean;
   busy?: boolean;
   onRename?: (agentId: string, name: string) => void | Promise<unknown>;
+  /**
+   * « Retirer ce relais » (#138), in « Relais à la maison » only: given, each
+   * row offers it, after a titled confirmation with the red button.
+   */
+  onRemove?: (relay: RemoteRelay) => void | Promise<unknown>;
 };
 
-export function RelayNamesSection({ relays, canRename, busy = false, onRename }: Props) {
+export function RelayNamesSection({ relays, canRename, busy = false, onRename, onRemove }: Props) {
   const [editing, setEditing] = useState<{ agentId: string; name: string } | null>(null);
+  const tones = useSemantic();
   if (relays.length === 0) return null;
+
+  const remove = async (relay: RemoteRelay) => {
+    if (!onRemove) return;
+    const yes = await confirm({
+      title: t('relays.removeTitle', { name: relayName(relay) }),
+      message: t('relays.removeConfirm'),
+      confirmLabel: t('relays.removeYes'),
+      destructive: true,
+      icon: 'link-off',
+    });
+    if (yes) await onRemove(relay);
+  };
 
   const save = async () => {
     if (!editing || !onRename) return;
@@ -89,6 +107,19 @@ export function RelayNamesSection({ relays, canRename, busy = false, onRename }:
               </View>
             </View>
           ) : null}
+          {canRename && onRemove && editing?.agentId !== r.agentId ? (
+            <Button
+              compact
+              icon="link-off"
+              textColor={tones.blocked.color}
+              disabled={busy}
+              onPress={() => void remove(r)}
+              style={styles.remove}
+              testID={`relay-remove-${r.agentId}`}
+            >
+              {t('relays.remove')}
+            </Button>
+          ) : null}
         </View>
       ))}
     </List.Section>
@@ -98,4 +129,5 @@ export function RelayNamesSection({ relays, canRename, busy = false, onRename }:
 const styles = StyleSheet.create({
   edit: { gap: 8, paddingHorizontal: 16 },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
+  remove: { alignSelf: 'flex-start', marginLeft: 56 },
 });

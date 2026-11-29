@@ -28,6 +28,7 @@ import { ConfirmHost } from '../ui/ConfirmHost';
 import { headerTitleStyle, themes } from '../ui/theme';
 import { UpdateHost } from '../ui/UpdateHost';
 import { HeaderBackground } from '../ui/HeaderBackground';
+import { KerguiLogo } from '../ui/KerguiLogo';
 import { DevicesSkeleton } from '../ui/Skeleton';
 import { useSelfUpdate } from '../update/useSelfUpdate';
 
@@ -130,6 +131,10 @@ export default function RootLayout() {
             // launches land, in the theme's colours (inside Paper), not a
             // spinner. No text in it: the fonts may not be loaded yet.
             <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: paper.colors.background }}>
+              {/* The logo above it (#138), in the scheme's colours. */}
+              <View style={{ alignItems: 'center', paddingTop: 16 }} testID="start-brand">
+                <KerguiLogo size={56} testID="start-logo" />
+              </View>
               <DevicesSkeleton testID="skeleton-start" />
             </SafeAreaView>
           ) : (

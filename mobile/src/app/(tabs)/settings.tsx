@@ -28,8 +28,6 @@ import { useGate } from '../../licensing/useGate';
 import { useSession } from '../../session/store';
 import { MoreFeaturesTile } from '../../ui/FeatureTile';
 import { BoxPasswordSetting } from '../../ui/BoxPasswordSetting';
-import { HubBackup } from '../../ui/HubBackup';
-import { ImportBackup } from '../../ui/ImportBackup';
 import { confirm } from '../../ui/confirm';
 import { Fold } from '../../ui/Fold';
 import { Mono } from '../../ui/Mono';
@@ -173,12 +171,18 @@ export default function Settings() {
           testID="settings-battery"
         />
       ) : null}
-      {/* Every backup under one title (#134): the household's copy on the
-          Kergui server, then the .zip to export or import (at home only). */}
-      <List.Section titleStyle={fontStyles.display} title={t('settings.backupTitle')} testID="settings-backup">
-        <HubBackup />
-        {session?.mode === 'router' ? <ImportBackup /> : null}
-      </List.Section>
+      {/* Every backup on its own screen (#134, #138), from a row like
+          « Compte »: the household's copy on the Kergui server, then the
+          .zip to export or import (at home only). */}
+      <List.Item
+        title={t('settings.backupTitle')}
+        description={t('settings.backupHint')}
+        descriptionNumberOfLines={3}
+        left={(p) => <List.Icon {...p} icon="backup-restore" />}
+        right={(p) => <List.Icon {...p} icon="chevron-right" />}
+        onPress={() => router.push('/backup')}
+        testID="settings-backup"
+      />
       <List.Item
         title={t('settings.journal')}
         description={t('settings.journalHint')}

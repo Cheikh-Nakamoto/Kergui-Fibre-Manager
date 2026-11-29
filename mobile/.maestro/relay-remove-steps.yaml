@@ -1,0 +1,106 @@
+# « Retirer ce relais » (#138) in the demo: from Réglages > Plus de
+# fonctionnalités, « Relais à la maison » lists the demo relay with
+# « Retirer ce relais »; the confirmation is titled « Retirer « … » ? » with
+# the red « Oui, retirer »; « Annuler » keeps it, « Oui, retirer » removes
+# it: « … ne fait plus partie de la maison. », the row gone, and Appareils
+# no longer offers « Internet de la maison ». In memory only, nothing is
+# sent (with a hub, the core signs it out of the bundle and the hub cuts
+# its token). Pairs the demo relay first if this run has not. Runs last in
+# demo.yaml / demo-device.yaml: the flows before it need the relay. No
+# clearState. Ends on Appareils.
+appId: org.kergui.app
+---
+- runFlow: more-features-steps.yaml
+- scrollUntilVisible:
+    element:
+      id: settings-relay
+    direction: DOWN
+- tapOn:
+    id: settings-relay
+- extendedWaitUntil:
+    visible:
+      id: relay-intro
+    timeout: 10000
+    label: "Relais à la maison"
+- runFlow:
+    when:
+      notVisible:
+        id: relay-row-demo
+    commands:
+      - back
+      - runFlow: relay-pairing-steps.yaml
+      - scrollUntilVisible:
+          element:
+            id: settings-relay
+          direction: DOWN
+      - tapOn:
+          id: settings-relay
+      - extendedWaitUntil:
+          visible:
+            id: relay-row-demo
+          timeout: 10000
+          label: "The demo relay, listed"
+- scrollUntilVisible:
+    element:
+      id: relay-remove-demo
+    direction: DOWN
+    timeout: 10000
+- assertVisible: "Retirer ce relais"
+# « Annuler » keeps it.
+- tapOn:
+    id: relay-remove-demo
+- extendedWaitUntil:
+    visible:
+      id: confirm-title
+    timeout: 5000
+    label: "The titled confirmation"
+- assertVisible:
+    id: confirm-title
+    text: "Retirer « .* » \\?"
+- assertVisible:
+    id: confirm-message
+    text: "Il ne pourra plus rien faire sur la box.*"
+- assertVisible:
+    id: confirm-ok
+- assertVisible: "Oui, retirer"
+- tapOn:
+    id: confirm-cancel
+- scrollUntilVisible:
+    element:
+      id: relay-row-demo
+    direction: DOWN
+    timeout: 5000
+# « Oui, retirer » removes it.
+- scrollUntilVisible:
+    element:
+      id: relay-remove-demo
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: relay-remove-demo
+- extendedWaitUntil:
+    visible:
+      id: confirm-ok
+    timeout: 5000
+- tapOn:
+    id: confirm-ok
+- extendedWaitUntil:
+    visible:
+      id: relay-removed
+    timeout: 10000
+    label: "The relay removed"
+- assertVisible: "« .* » ne fait plus partie de la maison\\."
+- assertNotVisible:
+    id: relay-row-demo
+- back
+- runFlow:
+    when:
+      notVisible:
+        id: tab-devices
+    commands:
+      - back
+- tapOn:
+    id: tab-devices
+- runFlow: devices-top-steps.yaml
+- assertNotVisible:
+    id: house-internet-fab

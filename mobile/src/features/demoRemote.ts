@@ -16,6 +16,8 @@ type State = {
   kind: string;
   paired: (name: string, kind?: string) => void;
   rename: (name: string) => void;
+  /** « Retirer ce relais » in the demo (#138): back to no relay. */
+  forget: () => void;
 };
 
 export const useDemoRemote = create<State>((set) => ({
@@ -23,4 +25,5 @@ export const useDemoRemote = create<State>((set) => ({
   kind: 'pc',
   paired: (name, kind = 'pc') => set({ relay: name, kind }),
   rename: (name) => set((s) => (s.relay === null || !name.trim() ? s : { relay: name.trim() })),
+  forget: () => set({ relay: null, kind: 'pc' }),
 }));

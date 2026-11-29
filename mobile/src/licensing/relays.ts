@@ -1,5 +1,6 @@
 import { core } from '../core/client';
 import { owner, type RelayToSign, type SealedCredentials, type SignedBundle } from '../core/owner';
+import { remoteCore } from '../core/remote';
 import { syncRelayPolicy } from '../features/relayPolicy';
 import { HubError, type HubAgent } from './api';
 import { useAccount } from './account';
@@ -115,6 +116,24 @@ export const relays = {
       if (!current) return 0;
       const sealed = await owner.sealCredentials(tenantId, current);
       return sealed.boxPassword ? upload(tok, tenantId, sealed) : 0;
+    }),
+
+  /**
+   * « Retirer ce relais » (#138): the owner's core signs the next bundle
+   * without the relay, its key revoked, so the relay and every phone refuse
+   * it whatever the hub does; then the hub cuts its token and frees its
+   * lease. A bundle that no longer lists it (a removal whose second step
+   * failed) is not signed again: the hub is asked again.
+   */
+  remove: (agentId: string): Promise<void> =>
+    withHousehold(async (tok, tenantId) => {
+      const current = await hub.trustBundle(tok, tenantId);
+      const listed = current ? (await remoteCore.relays(tenantId, current)).relays.some((r) => r.agentId === agentId) : false;
+      if (listed) {
+        const next = await owner.signBundle(tenantId, current, { removeRelay: agentId });
+        await hub.putTrustBundle(tok, tenantId, next);
+      }
+      await hub.revokeAgent(tok, tenantId, agentId);
     }),
 
   /** "Non, le code est différent": the relay is removed, nothing is signed. */

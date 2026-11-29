@@ -288,6 +288,8 @@ func build(cfg config.Config, version string, pool *pgxpool.Pool, log *slog.Logg
 		CallerWait:  o.callerWait,
 		Timings:     o.leases,
 	})
+	// « Retirer ce relais » (#138): a removed relay's lease is freed at once.
+	agentsMod.OnRevoked(relayMod.ReleaseAgent)
 
 	// The alerts module turns a closed inventory window into a WhatsApp
 	// message. Its notifier is chosen by configuration, and a hub with none

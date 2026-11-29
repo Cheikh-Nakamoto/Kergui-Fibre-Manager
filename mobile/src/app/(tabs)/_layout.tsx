@@ -6,6 +6,7 @@ import { t } from '../../i18n';
 import { useSession } from '../../session/store';
 import { HeaderBackground } from '../../ui/HeaderBackground';
 import { InboxBell } from '../../ui/InboxBell';
+import { BrandTitle } from '../../ui/KerguiLogo';
 import { headerTitleStyle, useChrome } from '../../ui/theme';
 
 export default function TabsLayout() {
@@ -37,6 +38,8 @@ export default function TabsLayout() {
         name="devices"
         options={{
           title: t('tabs.devices'),
+          // The logo beside the first tab's title (#138), read « Kergui ».
+          headerTitle: ({ children, tintColor }) => <BrandTitle title={children} color={typeof tintColor === 'string' ? tintColor : undefined} />,
           tabBarButtonTestID: 'tab-devices',
           tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="devices" color={color as string} size={size} />,
         }}
