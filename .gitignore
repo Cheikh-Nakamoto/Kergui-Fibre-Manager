@@ -18,6 +18,7 @@ kergui.db
 .env
 .env.*
 !.env.example
+secrets.local.env
 
 # Captured router responses are often sensitive (real MACs, cookies) — keep them out
 captures/
