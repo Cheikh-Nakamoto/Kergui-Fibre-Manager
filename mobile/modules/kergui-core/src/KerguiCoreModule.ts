@@ -169,6 +169,11 @@ declare class KerguiCoreModule extends NativeModule<{}> {
   /** Stops the service; forgetKnown also drops the devices seen so far. */
   stopWatch?(forgetKnown: boolean): Promise<void>;
   watchEnabled?(): boolean;
+  /**
+   * The app's probe found the phone away until `untilMs` (ms since the
+   * epoch; 0: at home): the service does not read the box meanwhile (#150).
+   */
+  watchAway?(untilMs: number): boolean;
   /** True when the app is exempt from battery optimisation. */
   batteryUnrestricted?(): boolean;
   /** Opens the system prompt that exempts the app from battery optimisation. */

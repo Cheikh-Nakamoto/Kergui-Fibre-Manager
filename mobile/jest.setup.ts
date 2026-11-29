@@ -32,5 +32,6 @@ jest.mock('./modules/kergui-core', () => ({
     recoverAtHome: jest.fn(),
     findRelaysAtHome: jest.fn(),
     boxPassword: jest.fn(),
+    watchAway: jest.fn(),
   },
 }));

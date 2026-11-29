@@ -69,6 +69,17 @@ export const AWAY_AFTER_MISSES = 2;
 /** The least time between the start of a probe that missed and the next one. */
 export const RECHECK_MS = 1000;
 
+// The Android watch (WatchService) reads the box every 30 s, app open or
+// closed. Away, each of its reads waited 3 s for a box that is not there
+// (#150: `GET /api/devices -> 502` every 33 s, the whole time away): the
+// probe's word reaches it, and until then the watch leaves the box alone.
+// Renewed by every probe that finds the phone away (every 20 s while the app
+// is open); once it runs out (the app closed or asleep), the watch looks for
+// the box with the same probe before it reads it again.
+
+/** How long one « away » from the probe keeps the Android watch off the box. */
+export const WATCH_AWAY_MS = 60_000;
+
 /** Where one probe leaves the phone. */
 export type Verdict = {
   /** true at home, false away, null not sure yet: probe again. */

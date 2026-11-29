@@ -261,6 +261,13 @@ class KerguiCoreModule : Module() {
       appContext.reactContext?.let { WatchConfig.load(it).enabled } ?: false
     }
 
+    // The app's at-home probe found the phone away until untilMs (0: at
+    // home): the watch leaves the box alone meanwhile (#150).
+    Function("watchAway") { untilMs: Double ->
+      WatchService.appAwayUntil = untilMs.toLong()
+      true
+    }
+
     Function("batteryUnrestricted") {
       val ctx = appContext.reactContext ?: return@Function false
       (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)

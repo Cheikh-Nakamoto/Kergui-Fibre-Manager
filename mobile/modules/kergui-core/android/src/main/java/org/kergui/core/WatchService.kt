@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import org.json.JSONArray
 import org.json.JSONObject
+import org.kergui.mobilecore.Mobilecore
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -76,14 +77,31 @@ class WatchService : Service() {
     super.onDestroy()
   }
 
+  // Away from home (#150). A read of a box that is not there waits 3 s for
+  // nothing (`GET /api/devices -> 502`), every tick, the whole time away.
+  // Once a read found the box gone, or while the open app's probe says the
+  // phone is away (appAwayUntil, renewed every 20 s), the box is not read:
+  // the app's probe decides, and once its word runs out (the app closed),
+  // this service's own, the same one — the box's certificate at its address,
+  // no login, no admin session taken. Only the executor's thread touches it.
+  private var away = false
+
   private fun tick() {
     val cfg = WatchConfig.load(this)
     try {
+      if (stayAway(cfg)) {
+        updateOngoing(cfg, cfg.ongoingErrorText)
+        return
+      }
       val core = CoreHolder.open(this, cfg.vaultKey)
       CoreHolder.configureIfNeeded(core, cfg.routerUrl, cfg.pin)
       val res = CoreHolder.request(core, "GET", "/api/devices", "")
       if (res.status.toInt() != 200) {
-        CoreHolder.note("warn", "veille: /api/devices a répondu ${res.status}")
+        if (boxGone(res.status.toInt(), res.body)) {
+          goneAway("la box ne répond pas")
+        } else {
+          CoreHolder.note("warn", "veille: /api/devices a répondu ${res.status}")
+        }
         updateOngoing(cfg, cfg.ongoingErrorText)
         return
       }
@@ -122,6 +140,49 @@ class WatchService : Service() {
       CoreHolder.note("warn", "veille: ${e.message}")
       updateOngoing(cfg, cfg.ongoingErrorText)
     }
+  }
+
+  // Whether this tick leaves the box alone: the open app's probe found the
+  // phone away a moment ago, or a read found the box gone and the box still
+  // does not answer the probe.
+  private fun stayAway(cfg: WatchConfig): Boolean {
+    if (System.currentTimeMillis() < appAwayUntil) {
+      goneAway("l’app est hors de la maison")
+      return true
+    }
+    if (!away) return false
+    if (!boxAnswers(cfg)) return true
+    away = false
+    CoreHolder.note("info", "veille: la box répond de nouveau, contrôle repris")
+    return false
+  }
+
+  private fun goneAway(why: String) {
+    if (away) return
+    away = true
+    CoreHolder.note("info", "veille: $why, la box n’est plus lue jusqu’à son retour")
+  }
+
+  // The at-home probe of the app (features/atHome.ts): the box answers at
+  // the address the phone signed in to, with the certificate it pinned. A
+  // session without a pin has nothing to recognise it by: any certificate.
+  private fun boxAnswers(cfg: WatchConfig): Boolean {
+    val got: String = try {
+      Mobilecore.certificateFingerprint(cfg.routerUrl) ?: ""
+    } catch (e: Exception) {
+      return false
+    }
+    if (got.isEmpty()) return false
+    return cfg.pin.isEmpty() || hex(got) == hex(cfg.pin)
+  }
+
+  private fun hex(fp: String) = fp.replace(NOT_HEX, "").lowercase(Locale.ROOT)
+
+  // As the core tells it (mobilecore/core.go, boxGone): the box could not be
+  // reached, not a box that answered with another certificate.
+  private fun boxGone(status: Int, body: String?): Boolean {
+    val b = body ?: return false
+    return status == 502 && b.contains("router unreachable") && !b.contains("pinned fingerprint")
   }
 
   // The Conso tab counts only what the phone sampled: one reading of the
@@ -242,6 +303,14 @@ class WatchService : Service() {
     const val ONGOING_CHANNEL = "watch"
     // Same id as the JS side (expo-notifications), so both share one setting.
     const val ALERT_CHANNEL = "new-devices"
+
+    private val NOT_HEX = Regex("[^0-9a-fA-F]")
+
+    // Until when the open app's probe found the phone away (ms since the
+    // epoch; 0: at home), set through KerguiCoreModule's watchAway (#150).
+    // The app and this service share one process.
+    @Volatile
+    var appAwayUntil: Long = 0L
 
     fun ensureChannels(ctx: Context, cfg: WatchConfig) {
       val nm = ctx.getSystemService(NotificationManager::class.java)

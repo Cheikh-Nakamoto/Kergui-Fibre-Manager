@@ -345,6 +345,18 @@ export const core = {
     const parsed = JSON.parse(await KerguiCore.boxPassword()) as Partial<BoxPassword>;
     return { stored: parsed.stored === true, username: parsed.username ?? '', password: parsed.password ?? '' };
   },
+  /**
+   * Tells the Android watch the phone is away until `untilMs` (0: at home),
+   * so it does not read a box that is not there (#150, features/atHome.ts).
+   * Elsewhere (iOS, an older native side) nothing to tell; never an error.
+   */
+  watchAway: (untilMs: number) => {
+    try {
+      KerguiCore.watchAway?.(untilMs);
+    } catch {
+      // The watch then finds out by itself, at its next read.
+    }
+  },
   open: (vaultKey: string) => KerguiCore.open(vaultKey),
   /** The hub keys the core's own gate trusts (base64, comma-separated). */
   setPublicKeys: (keys: string) => KerguiCore.setPublicKeys(keys),

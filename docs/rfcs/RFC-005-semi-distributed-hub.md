@@ -731,6 +731,28 @@ applies; once the owner's session is gone, a read after 30 s is fresh from the b
 most every 30 s), `internal/trust/command_test.go`, `mobilecore/remote_test.go`, and jest
 `remote.test.ts`.
 
+### Away, only the probe asks for the box (#150)
+
+Measured on 2026-11-29 (Wi-Fi off, mobile data, 3 min): the relay answered in 8 s, the box again
+17 s after the Wi-Fi came back, but the whole time away `GET /api/devices -> 502` came every 33 s,
+each after its 3 s connection timeout, and the Wi-Fi networks were read through the relay once only.
+
+- **The reads every 33 s were the Android watch** (`WatchService.kt`: 30 s between two reads, plus
+  the 3 s of the failed one), not the screens: in remote mode they read nothing of the box. The
+  app's « at home » probe now tells it (`watchAway`, `WATCH_AWAY_MS` = 60 s, renewed by each probe
+  that finds the phone away, every 20 s while the app is open). Meanwhile the watch does not read
+  the box. Once that runs out (the app closed), or once one of its reads found the box gone, it
+  asks the same probe itself (the pinned certificate at the box's address, no login) and reads
+  the box only once that answers. So the probe alone decides the return.
+- **The networks through the relay are read every 30 s**, like the device list (at home, still
+  when the tab asks: the box keeps one admin session).
+- **No error banner during a switch** while data is shown: since #147 the banner shows only with
+  nothing on screen, and a read failing during a switch is retried quietly (#136).
+
+Tests: jest `relayAway.test.tsx` (3 min through the relay with Devices and Wi-Fi mounted: no box
+read but the probe, the watch told away and back, the networks never a minute old, no banner nor
+« Hors ligne » while leaving).
+
 ### The household's names through the relay (#95)
 
 Seen on 2026-11-25, once a household had added a relay: devices the owner had renamed showed their

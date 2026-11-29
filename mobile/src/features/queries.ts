@@ -15,7 +15,7 @@ import { config } from "../licensing/config";
 import { useEntitlement } from "../licensing/entitlement";
 import { createSampler, CURVE_MONTHS } from "../lib/usage";
 import { useSession } from "../session/store";
-import { boxLinkOf, boxUnreachable, locate } from "./atHome";
+import { boxLinkOf, boxUnreachable, locate, WATCH_AWAY_MS } from "./atHome";
 import { useHeld } from "./held";
 import { useDemoRemote } from "./demoRemote";
 import { lastList } from "./lastList";
@@ -116,6 +116,8 @@ export function useRemoteMode(): RemoteMode {
     queryKey: [...keys.atHome, routerUrl],
     queryFn: async ({ signal }) => {
       const at = await locate(boxLinkOf(qc), { signal });
+      // The Android watch leaves the box alone while the phone is away (#150).
+      core.watchAway(at.home ? 0 : Date.now() + WATCH_AWAY_MS);
       if (at.back) void rereadBox(qc);
       else if (at.excused) void qc.invalidateQueries({ queryKey: keys.devices }, { cancelRefetch: false });
       return at.home;
@@ -736,6 +738,10 @@ export function useSSIDsView() {
       return { ssids: await local(qc, () => api.ssids()), asOf: null };
     },
     enabled: mode.decided,
+    // Through the relay, read again like the device list (#150): they were
+    // read once, and « lu il y a 3 min » only grew. At home the box keeps
+    // one admin session: they are read when the tab asks.
+    refetchInterval: h ? 30_000 : false,
     placeholderData: keepPreviousData,
   });
   // The networks stay on screen through a switch (#136).
