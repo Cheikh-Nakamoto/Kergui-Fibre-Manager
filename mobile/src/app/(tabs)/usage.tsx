@@ -5,6 +5,7 @@ import { IconButton, Searchbar, Text, useTheme } from 'react-native-paper';
 
 import { useDemoRemote } from '../../features/demoRemote';
 import { useBlockedDevices, useDevices, useHouseholdLabels, useRemoteMode, useUsage, useUsageMonth } from '../../features/queries';
+import { usePublishStatus } from '../../features/status';
 import { t } from '../../i18n';
 import { formatBytes } from '../../lib/format';
 import {
@@ -23,7 +24,6 @@ import { useSession } from '../../session/store';
 import { ErrorBanner } from '../../ui/ErrorBanner';
 import { Mono } from '../../ui/Mono';
 import { Muted } from '../../ui/Muted';
-import { DemoRemoteBanner, RemoteAsOf } from '../../ui/RemoteBanner';
 import { UsageSkeleton } from '../../ui/Skeleton';
 
 // The Conso tab (RFC-006): the current month per device, most first, is
@@ -118,6 +118,23 @@ export default function UsageTab() {
     void usage.refetch();
     void devices.refetch();
   };
+  // The pill in the top bar (#147): through the relay, when it measured
+  // this month (the relay's state comes from Appareils); a read that failed
+  // while the figures stay on screen.
+  const error = usage.error ?? devices.error;
+  // A past month is read once: only this month's figures are kept through a switch.
+  const heldAt = back > 0 ? null : current.heldAt;
+  usePublishStatus(
+    'usage',
+    usage.data === undefined && !error
+      ? null
+      : remote
+        ? { where: 'relay', readAt: current.data?.asOf ?? null, error, retry: refresh }
+        : demo && demoRelay
+          ? { where: 'demoRelay', readAt: current.dataUpdatedAt || null, relay: { state: 'active', name: demoRelay }, error, retry: refresh }
+          : { where: 'home', readAt: heldAt ?? (usage.dataUpdatedAt || null), held: !!heldAt, relay: null, error, retry: refresh },
+  );
+
   const previous = () =>
     guard('monthly_filter', () => setBack((b) => Math.min(b + 1, OLDEST_MONTHS_BACK)), t('usage.prevMonth'));
   // Coming back towards this month needs nothing: this month is free.
@@ -132,9 +149,9 @@ export default function UsageTab() {
 
   return (
     <View style={{ flex: 1 }} testID="usage-screen">
-      <ErrorBanner error={usage.error ?? devices.error} onRetry={refresh} />
-      {remote ? <RemoteAsOf asOf={current.data?.asOf ?? null} kind="usage" testID="usage-remote" /> : null}
-      {!remote && demo && demoRelay ? <DemoRemoteBanner relay={demoRelay} updatedAt={current.dataUpdatedAt} /> : null}
+      {/* Where the figures were measured and when: the pill in the top bar
+          (#147); a banner only when there are none to show. */}
+      {usage.data === undefined ? <ErrorBanner error={error} onRetry={refresh} /> : null}
       <Searchbar
         placeholder={t('devices.search')}
         accessibilityLabel={t('devices.search')}

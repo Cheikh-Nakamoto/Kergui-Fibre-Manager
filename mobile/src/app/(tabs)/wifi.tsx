@@ -7,6 +7,7 @@ import { RemoteCommandError } from '../../core/remote';
 import type { WiFiSSID } from '../../core/types';
 import { useDemoRemote } from '../../features/demoRemote';
 import { useBlockedDevices, useDevices, useRemoteMode, useSSIDsView, useUpdateSSID } from '../../features/queries';
+import { usePublishStatus } from '../../features/status';
 import { lockKeys, useWiFiLock } from '../../features/wifiLock';
 import { t } from '../../i18n';
 import { wifiPasswordProblem } from '../../lib/boxPassword';
@@ -19,7 +20,6 @@ import { Muted } from '../../ui/Muted';
 import { PasswordInput } from '../../ui/PasswordInput';
 import { useSession } from '../../session/store';
 import { ErrorBanner } from '../../ui/ErrorBanner';
-import { DemoRemoteBanner, RemoteAsOf } from '../../ui/RemoteBanner';
 import { WifiSkeleton } from '../../ui/Skeleton';
 import { UnblockAll } from '../../ui/UnblockAll';
 import { useSemantic } from '../../ui/theme';
@@ -318,6 +318,21 @@ export default function WiFi() {
     }
   };
 
+  // The pill in the top bar (#147): through the relay, when it read the
+  // networks (the relay's state comes from Appareils); a read that failed
+  // while the networks stay on screen.
+  const error = ssids.error;
+  usePublishStatus(
+    'wifi',
+    view.data === undefined && !error
+      ? null
+      : remote
+        ? { where: 'relay', readAt: view.data?.asOf ?? null, error, retry: refresh }
+        : demo && demoRelay
+          ? { where: 'demoRelay', readAt: view.dataUpdatedAt || null, relay: { state: 'active', name: demoRelay }, error, retry: refresh }
+          : { where: 'home', readAt: view.heldAt ?? (view.dataUpdatedAt || null), held: !!view.heldAt, relay: null, error, retry: refresh },
+  );
+
   // The first load (#135): the reserved Wi-Fi's card and the networks'
   // shape. A refresh keeps the networks (keepPreviousData), never this.
   const firstLoad = view.isPending && !view.error;
@@ -326,9 +341,9 @@ export default function WiFi() {
     <ScrollView refreshControl={<RefreshControl refreshing={ssids.isFetching} onRefresh={refresh} />}>
       {/* The top of the tab, for the Maestro flows to scroll back to. */}
       <View testID="wifi-top" style={styles.topMark} />
-      <ErrorBanner error={ssids.error} onRetry={ssids.refetch} />
-      {remote ? <RemoteAsOf asOf={view.data?.asOf ?? null} kind="ssids" testID="wifi-remote" /> : null}
-      {!remote && demo && demoRelay ? <DemoRemoteBanner relay={demoRelay} updatedAt={view.dataUpdatedAt} /> : null}
+      {/* Where the networks were read and when: the pill in the top bar
+          (#147); a banner only when there are none to show. */}
+      {view.data === undefined ? <ErrorBanner error={ssids.error} onRetry={ssids.refetch} /> : null}
       {firstLoad ? (
         <WifiSkeleton />
       ) : (

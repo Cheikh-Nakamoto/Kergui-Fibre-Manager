@@ -6,7 +6,7 @@
 // relays and the protected devices. The box itself is never asked.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
-import { Alert, Text } from 'react-native';
+import { Alert, Text, View } from 'react-native';
 import { PaperProvider } from 'react-native-paper';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 
@@ -48,6 +48,7 @@ import DeviceScreen from '../app/device/[mac]';
 import { useAccount } from '../licensing/account';
 import { useEntitlement } from '../licensing/entitlement';
 import { useSession } from '../session/store';
+import { TabStatus } from '../ui/StatusPill';
 
 const core = KerguiCore as unknown as Record<string, jest.Mock>;
 const PC = 'ac:bb:cc:00:00:22';
@@ -99,6 +100,18 @@ const flip = async (r: Root, id: string, value: boolean) => {
 };
 const isDisabled = (r: Root, id: string) => all(r, id).some((n) => n.props.disabled === true || n.props.accessibilityState?.disabled === true);
 const text = (r: Root) => texts(r.container).join('\n');
+
+/** A tab as the app draws it: its pill in the top bar, the screen under it (#147). */
+const inTab = (tab: 'usage' | 'wifi', ui: React.ReactElement) => (
+  <>
+    <View testID="header">
+      <TabStatus tab={tab} />
+    </View>
+    <View testID="content">{ui}</View>
+  </>
+);
+const part = (r: Root, id: string) => texts(byId(r, id)).join('\n');
+const pills = (r: Root) => r.container.queryAll((n) => n.props.testID === 'status-pill' && n.props.accessibilityLabel !== undefined);
 const press = async (node: TestInstance) =>
   act(async () => void node.props.onClick({ nativeEvent: {}, persist: () => undefined, stopPropagation: () => undefined }));
 const signed = () => core.signRemoteRequest.mock.calls.map(([, , m, p, b]) => `${m} ${p}${b ? ' ' + b : ''}`);
@@ -166,10 +179,13 @@ afterEach(async () => {
 });
 
 test('Conso: the local screen, with what the relay measured and when', async () => {
-  const r = await render(<UsageTab />);
+  const r = await render(inTab('usage', <UsageTab />));
   await settle(() => !!byId(r, `usage-row-${PC}`));
-  expect(byId(r, 'usage-remote')).toBeDefined();
-  expect(text(r)).toContain('Via le relais · mesuré il y a 3 min');
+  // One pill in the top bar, when the relay measured (#147); no banner in the screen.
+  expect(pills(r)).toHaveLength(1);
+  expect(part(r, 'header')).toContain('Via le relais · il y a 3 min');
+  expect(byId(r, 'usage-remote')).toBeUndefined();
+  expect(part(r, 'content')).not.toMatch(/Via le relais|mesuré il y a/);
   expect(byId(r, `usage-row-${PC}`)).toBeDefined();
   expect(text(r)).toContain('Laptop-Bureau');
   // The past months are read at home: the arrow is off and says so.
@@ -182,15 +198,22 @@ test('Conso: the local screen, with what the relay measured and when', async () 
 
 test('Conso: an old measure is flagged', async () => {
   readAt = minutesAgo(20);
-  const r = await render(<UsageTab />);
+  const r = await render(inTab('usage', <UsageTab />));
+  await settle(() => pills(r).length > 0 && part(r, 'header').includes('20 min'));
+  expect(part(r, 'header')).toContain('Via le relais · il y a 20 min');
+  await press(pills(r)[0]);
   await settle(() => text(r).includes('dépassée'));
   expect(text(r)).toContain('Liste peut-être dépassée : le relais l’a lue il y a 20 min.');
 });
 
 test('Wi-Fi: the networks the relay read; off goes through the relay; « Débloquer tous » and the password stay at home', async () => {
-  const r = await render(<WiFi />);
+  const r = await render(inTab('wifi', <WiFi />));
   await settle(() => !!byId(r, 'wifi-ssid-DEV.WIFI.AP5'));
-  expect(text(r)).toContain('Via le relais · lu il y a 3 min');
+  // One pill in the top bar (#147); the content keeps only the sentences on its controls.
+  expect(pills(r)).toHaveLength(1);
+  expect(part(r, 'header')).toContain('Via le relais · il y a 3 min');
+  expect(byId(r, 'wifi-remote')).toBeUndefined();
+  expect(part(r, 'content')).not.toMatch(/Via le relais|lu il y a 3 min/);
   expect(byId(r, 'wifi-unblock-all-local')).toBeDefined();
   expect(text(r)).toContain('Les blocages se règlent à la maison, sur le Wi-Fi de la box.');
   expect(byId(r, 'wifi-unblock-all')).toBeUndefined();

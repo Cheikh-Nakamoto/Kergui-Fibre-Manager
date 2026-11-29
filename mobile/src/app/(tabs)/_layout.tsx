@@ -1,12 +1,15 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { Redirect, Tabs } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { StyleSheet, View } from 'react-native';
 
+import type { TabName } from '../../features/status';
 import { t } from '../../i18n';
 import { useSession } from '../../session/store';
 import { HeaderBackground } from '../../ui/HeaderBackground';
 import { InboxBell } from '../../ui/InboxBell';
 import { BrandTitle } from '../../ui/KerguiLogo';
+import { TabStatus } from '../../ui/StatusPill';
 import { headerTitleStyle, useChrome } from '../../ui/theme';
 
 export default function TabsLayout() {
@@ -18,10 +21,17 @@ export default function TabsLayout() {
     <>
       {/* Status icons that read on the header (#128). */}
       <StatusBar style={bars.statusBar} />
-      {/* The bell, top right on every tab: the notifications' own screen. */}
+      {/* Top right on every tab (#147): the house's state in a pill (« À la
+          maison », « Relais actif · il y a 1 min »…), then the bell, the
+          notifications' own screen. */}
       <Tabs
-        screenOptions={{
-          headerRight: () => <InboxBell color={bars.onBackground} />,
+        screenOptions={({ route }) => ({
+          headerRight: () => (
+            <View style={styles.right}>
+              <TabStatus tab={route.name as TabName} />
+              <InboxBell color={bars.onBackground} />
+            </View>
+          ),
           // Header and tab bar: the site's header, the page's background over a thin
           // line, no more solid green block (#128).
           headerStyle: { backgroundColor: bars.background },
@@ -32,7 +42,7 @@ export default function TabsLayout() {
           tabBarStyle: { backgroundColor: bars.background, borderTopColor: bars.border, borderTopWidth: 1 },
           tabBarActiveTintColor: bars.active,
           tabBarInactiveTintColor: bars.inactive,
-        }}
+        })}
       >
       <Tabs.Screen
         name="devices"
@@ -72,3 +82,8 @@ export default function TabsLayout() {
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  // The pill shrinks (two lines at most) before it pushes the title away.
+  right: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, marginLeft: 8 },
+});

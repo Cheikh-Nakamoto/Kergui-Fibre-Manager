@@ -603,7 +603,8 @@ carries it on `POST router/commands` (`{payload, sig, body}`, checked against th
 `carried`, then the same `Policy.CheckCommand` and queue as block / unblock), and the app believes
 the answer once `VerifyCommandResult` checks the relay's signature. The screens are the local
 ones; they show « Via le relais · mesuré / lu il y a … » from the result's `executedAt` (as_of)
-and the same staleness warning past 3 min. The Devices tab gains « Internet de la maison »:
+and the same staleness warning past 3 min (since #147 in the rounded pill of each tab's top bar,
+« Relais actif · il y a 1 min », its detail in the panel it opens, no more banners in the content). The Devices tab gains « Internet de la maison »:
 couper (Basic) / rétablir (free).
 
 The relay's allow-list is now exactly: `GET devices`, `wifi/ssids`, `wifi/blocked`, `filter`,

@@ -9,7 +9,7 @@
 // policy.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
-import { Text } from 'react-native';
+import { Text, View } from 'react-native';
 import { PaperProvider } from 'react-native-paper';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 
@@ -58,6 +58,7 @@ import { t } from '../i18n';
 import { useAccount } from '../licensing/account';
 import { useEntitlement } from '../licensing/entitlement';
 import { useSession } from '../session/store';
+import { TabStatus } from '../ui/StatusPill';
 
 const core = KerguiCore as unknown as Record<string, jest.Mock>;
 const PIN = 'ab:cd:ef:01';
@@ -108,7 +109,13 @@ async function render() {
     root!.render(
       <QueryClientProvider client={client}>
         <PaperProvider settings={{ icon: iconAsText }}>
-          <Devices />
+          {/* The tab's pill, as the top bar draws it (#147). */}
+          <View testID="header">
+            <TabStatus tab="devices" />
+          </View>
+          <View testID="content">
+            <Devices />
+          </View>
         </PaperProvider>
       </QueryClientProvider>,
     );
@@ -119,6 +126,14 @@ async function render() {
 const byId = (r: Root, id: string) => r.container.queryAll((n) => n.props.testID === id)[0];
 const text = (r: Root) => texts(r.container).join('\n');
 const shows = (r: Root, ...names: string[]) => names.some((n) => text(r).includes(n));
+const part = (r: Root, id: string) => texts(r.container.queryAll((n) => n.props.testID === id)[0]).join('\n');
+/** The pill says the list comes through the relay (#147). */
+const relayPill = (r: Root) => r.container.queryAll((n) => typeof n.props.testID === 'string' && n.props.testID.startsWith('status-pill-relay'))[0];
+const press = async (r: Root, id: string) => {
+  const node = r.container.queryAll((n) => n.props.testID === id && typeof n.props.onClick === 'function')[0];
+  await act(async () => void node.props.onClick({ nativeEvent: {}, persist: () => undefined, stopPropagation: () => undefined }));
+  await tick(500);
+};
 
 // Where the phone is.
 let home = true;
@@ -303,7 +318,7 @@ describe('the list never goes blank', () => {
     expect(shows(r, LOCAL_PC)).toBe(true);
     // The probe runs every 20 s: the box's list well within 30 s.
     expect(took).toBeLessThan(30_000);
-    expect(byId(r, 'remote-banner')).toBeUndefined();
+    expect(relayPill(r)).toBeUndefined();
   });
 
   test('a refresh that fails is tried again at 1, 2, 4, 8 s, unseen while the list is shown; « Réessayer » after', async () => {
@@ -323,13 +338,23 @@ describe('the list never goes blank', () => {
     });
     const gaps = at.slice(1).map((x, i) => x - at[i]);
     expect(gaps.slice(0, 3)).toEqual([1000, 2000, 4000]);
-    // After its last try, the error with « Réessayer », the list still under it.
+    // After its last try, the pill says it (#147), not a banner over the
+    // list: « Hors ligne », the time of the list still shown; touched, the
+    // error and « Réessayer ».
     await until(() => at.length >= RETRIES + 1, 60_000);
     await tick(100);
     expect(gaps.every((g) => g <= 8000)).toBe(true);
-    expect(text(r)).toContain(t('remote.error.hub'));
-    expect(text(r)).toContain(t('common.retry'));
+    expect(byId(r, 'status-pill-offline')).toBeDefined();
+    expect(part(r, 'header')).toMatch(/Hors ligne · lu (à l’instant|il y a \d+ min)/);
+    expect(part(r, 'content')).not.toContain(t('remote.error.hub'));
     expect(shows(r, RELAY_PC)).toBe(true);
+    await press(r, 'status-pill');
+    expect(text(r)).toContain(t('remote.error.hub'));
+    expect(byId(r, 'status-panel-retry')).toBeDefined();
+    const before = at.length;
+    await press(r, 'status-panel-retry');
+    await until(() => at.length > before, 5000);
+    expect(at.length).toBeGreaterThan(before);
   });
 });
 
@@ -517,7 +542,7 @@ describe('a late probe at home is not believed (#143)', () => {
     for (let s = 0; s < 120; s += 7) {
       await act(async () => void qc!.invalidateQueries({ queryKey: parts[(s / 7) % parts.length] }));
       await until(() => false, 7000, 100, () => {
-        if (shows(r, RELAY_PC) || byId(r, 'remote-banner')) relayShown++;
+        if (shows(r, RELAY_PC) || relayPill(r)) relayShown++;
       });
     }
     unsubscribe();
@@ -540,7 +565,7 @@ describe('a late probe at home is not believed (#143)', () => {
     await act(async () => void qc!.invalidateQueries({ queryKey: ['remote', 'atHome'] }));
     let relayShown = 0;
     await until(() => false, 10_000, 100, () => {
-      if (shows(r, RELAY_PC) || byId(r, 'remote-banner')) relayShown++;
+      if (shows(r, RELAY_PC) || relayPill(r)) relayShown++;
     });
     expect(core.certificateFingerprint.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(relayShown).toBe(0);

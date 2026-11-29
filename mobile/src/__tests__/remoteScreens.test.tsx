@@ -1,11 +1,11 @@
 /* eslint-disable import/first -- the mocks must come before the modules they replace */
 // Remote mode on screen (#46): the Devices tab shows the list the relay
-// signed with its age, warns when it is old, and says when the relay is
-// offline; the device sheet shows ✅ only once the core verified the relay's
+// signed; its age, a warning when it is old and the relay's state are in
+// the pill of the top bar (#147), never a banner in the list; the device sheet shows ✅ only once the core verified the relay's
 // answer, and an offline relay is a sentence, never a login to the box.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
-import { Alert, Text } from 'react-native';
+import { Alert, Text, View } from 'react-native';
 import { PaperProvider } from 'react-native-paper';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 
@@ -45,6 +45,7 @@ import { useDemoRemote } from '../features/demoRemote';
 import { useAccount } from '../licensing/account';
 import { useEntitlement } from '../licensing/entitlement';
 import { useSession } from '../session/store';
+import { TabStatus } from '../ui/StatusPill';
 
 const core = KerguiCore as unknown as Record<string, jest.Mock>;
 const PC = 'ac:bb:cc:00:00:22';
@@ -88,6 +89,23 @@ async function render(ui: React.ReactElement) {
 
 const byId = (r: Root, id: string) => r.container.queryAll((n) => n.props.testID === id)[0];
 const text = (r: Root) => texts(r.container).join('\n');
+
+/** The tab as the app draws it: the pill in the top bar, the screen under it (#147). */
+const inTab = (ui: React.ReactElement) => (
+  <>
+    <View testID="header">
+      <TabStatus tab="devices" />
+    </View>
+    <View testID="content">{ui}</View>
+  </>
+);
+const part = (r: Root, id: string) => texts(byId(r, id)).join('\n');
+/** The pills drawn: their touch targets, which carry their words. */
+const pills = (r: Root) => r.container.queryAll((n) => n.props.testID === 'status-pill' && n.props.accessibilityLabel !== undefined);
+const openPill = async (r: Root) => {
+  await press(pills(r)[0]);
+  await settle(() => !!byId(r, 'status-panel'));
+};
 const press = async (node: TestInstance) =>
   act(async () => void node.props.onClick({ nativeEvent: {}, persist: () => undefined, stopPropagation: () => undefined }));
 
@@ -140,26 +158,34 @@ afterEach(async () => {
 const boxCalls = () =>
   core.request.mock.calls.map(([m, p]) => `${m} ${p}`).filter((c) => c !== 'GET /api/autoreject' && c !== 'GET /api/approvals' && !c.endsWith(' /api/labels'));
 
-test('the remote list says how old it is, and the relay is active', async () => {
-  const r = await render(<Devices />);
+test('the remote list: one pill in the top bar says the relay is active and how old the list is; no banner in the list', async () => {
+  const r = await render(inTab(<Devices />));
   await settle(() => text(r).includes('Laptop-Bureau'));
-  expect(byId(r, 'remote-banner')).toBeDefined();
-  expect(byId(r, 'remote-as-of')).toBeDefined();
-  expect(text(r)).toContain('Via le relais · mis à jour il y a 2 min');
-  expect(byId(r, 'remote-relay-active')).toBeDefined();
-  expect(byId(r, 'remote-stale')).toBeUndefined();
+  expect(pills(r)).toHaveLength(1);
+  expect(byId(r, 'status-pill-relay-active')).toBeDefined();
+  expect(part(r, 'header')).toContain('Relais actif · il y a 2 min');
+  // Nothing about the relay left in the content: the list has the room.
+  expect(byId(r, 'remote-banner')).toBeUndefined();
+  expect(part(r, 'content')).not.toMatch(/Via le relais|Relais actif|mis à jour il y a/);
+  // Touched: when the relay read the box, and what is set at home only.
+  await openPill(r);
+  expect(text(r)).toMatch(/Lu à \d\d:\d\d, il y a 2 min\./);
+  expect(byId(r, 'status-panel-home-only')).toBeDefined();
+  expect(byId(r, 'status-panel-stale')).toBeUndefined();
   // Signature checked by the core against the owner's bundle.
   expect(core.openDeviceSnapshot).toHaveBeenCalledWith('T1', JSON.stringify(BUNDLE), JSON.stringify({ payload: 'cA==', sig: 'cw==' }));
   expect(boxCalls()).toEqual([]);
 });
 
-test('an old list is flagged, and an offline relay is said with since when', async () => {
+test('an old list is flagged, and an offline relay is said with since when, in the pill and its panel', async () => {
   asOf = listAsOf(25);
   mockHub.relayStatus.mockResolvedValue({ state: 'offline', agentId: 'A1', lastSeenAt: listAsOf(25), ageSeconds: 25 * 60 });
-  const r = await render(<Devices />);
-  await settle(() => !!byId(r, 'remote-stale'));
+  const r = await render(inTab(<Devices />));
+  await settle(() => !!byId(r, 'status-pill-relay-offline'));
+  expect(part(r, 'header')).toContain('Relais hors ligne · lu il y a 25 min');
+  await openPill(r);
   expect(text(r)).toContain('Liste peut-être dépassée : le relais l’a lue il y a 25 min.');
-  expect(byId(r, 'remote-relay-offline')).toBeDefined();
+  expect(byId(r, 'status-panel-relay-offline')).toBeDefined();
   expect(text(r)).toMatch(/Relais hors ligne depuis \d\d:\d\d \(il y a 25 min\)/);
   expect(boxCalls()).toEqual([]);
 });
@@ -208,29 +234,35 @@ test('without a relay in the owner’s bundle, the app stays local and reads the
       ? { status: 200, body: JSON.stringify([{ MAC: PC, IP: '', Hostname: 'Laptop-Bureau', CustomName: '', Vendor: '', SSID: '', Connected: true, Blocked: false, NewlySeen: false }]) }
       : { status: 200, body: '[]' },
   );
-  const r = await render(<Devices />);
+  const r = await render(inTab(<Devices />));
   await settle(() => text(r).includes('Laptop-Bureau'));
-  expect(byId(r, 'remote-banner')).toBeUndefined();
+  expect(byId(r, 'status-pill-home')).toBeDefined();
+  expect(part(r, 'header')).toContain('À la maison');
   expect(boxCalls()).toContain('GET /api/devices');
   expect(mockHub.routerDevices).not.toHaveBeenCalled();
 });
 
-test('the demo shows the remote banner, marked as the demo, once its relay is paired', async () => {
+test('the demo: « À la maison », then its relay in the pill, marked as the demo, once paired', async () => {
   useSession.setState({ session: { mode: 'demo' } });
   core.request.mockImplementation(async (method: string, path: string) =>
     method === 'GET' && path === '/api/devices'
       ? { status: 200, body: JSON.stringify([{ MAC: PC, IP: '', Hostname: 'Laptop-Bureau', CustomName: '', Vendor: '', SSID: '', Connected: true, Blocked: false, NewlySeen: false }]) }
       : { status: 200, body: '[]' },
   );
-  let r = await render(<Devices />);
+  let r = await render(inTab(<Devices />));
   await settle(() => text(r).includes('Laptop-Bureau'));
-  expect(byId(r, 'remote-banner')).toBeUndefined();
+  await settle(() => pills(r).length > 0);
+  expect(byId(r, 'status-pill-home')).toBeDefined();
   await act(async () => root?.unmount());
 
   useDemoRemote.getState().paired('PC du salon (démo)');
-  r = await render(<Devices />);
-  await settle(() => !!byId(r, 'remote-demo'));
-  expect(text(r)).toContain('Démo · Via le relais « PC du salon (démo) » · mis à jour il y a moins d’une minute');
+  r = await render(inTab(<Devices />));
+  await settle(() => !!byId(r, 'status-pill-demo-relay'));
+  expect(pills(r)).toHaveLength(1);
+  expect(part(r, 'header')).toContain('Relais de démo · à l’instant');
+  expect(part(r, 'content')).not.toMatch(/Via le relais|Simulé/);
+  await openPill(r);
+  expect(text(r)).toContain('Relais utilisé : PC du salon (démo).');
   expect(text(r)).toContain('Simulé');
   // The demo has no hub: nothing was asked of one.
   expect(mockHub.trustBundle).not.toHaveBeenCalled();

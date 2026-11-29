@@ -17,7 +17,9 @@
 # digits, confirmed → « Ce téléphone sert de relais »: its switch shows the
 # relay's disclosure, « Annuler » leaves it off (#53); then the demo owner's
 # QR, this phone's six digits, confirmed, the relay's state (no service)
-# → Appareils: the remote banner, simulated and marked as the demo →
+# → Appareils: the top bar's pill, « Relais de démo », simulated and marked
+# as the demo, on the four tabs (#147; « À la maison » on them before the
+# relay is paired) →
 # « Internet de la maison » cut and restored, Conso and Wi-Fi via the
 # (demo) relay → Foyer:
 # « Accès à distance », Contrôler / Voir for 30 days, revoked, owner-only
@@ -65,6 +67,10 @@ appId: org.kergui.app
 - runFlow: macfilter-setup-steps.yaml
 - runFlow: design-steps.yaml
 - runFlow: brand-steps.yaml
+- runFlow:
+    file: status-pill-steps.yaml
+    env:
+      PILL: home
 - runFlow: wifi-cut-steps.yaml
 - runFlow: closed-wifi-steps.yaml
 - runFlow: lock-panel-links-steps.yaml
@@ -84,6 +90,10 @@ appId: org.kergui.app
 - runFlow: relay-disclosure-steps.yaml
 - runFlow: relay-phone-steps.yaml
 - runFlow: remote-steps.yaml
+- runFlow:
+    file: status-pill-steps.yaml
+    env:
+      PILL: relay
 - runFlow: house-remote-steps.yaml
 - runFlow: house-fab-steps.yaml
 - runFlow: delegation-steps.yaml

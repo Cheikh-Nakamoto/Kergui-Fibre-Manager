@@ -1,0 +1,94 @@
+# The house's state in the top bar (#147): one rounded pill beside the bell
+# on each of the four tabs — « À la maison » before the demo relay is
+# paired, « Relais de démo · … » after — and no relay banner left in the
+# content. Touched, the pill opens its panel (« Lu à … »), closed again. A
+# screenshot of each tab and of the panel, design-pill-<PILL>-*.png, picked
+# up by the CI with the design-*.png shots.
+# PILL names the run: demo.yaml / demo-device.yaml call it twice, with
+# PILL=home (after brand-steps.yaml) and PILL=relay (after
+# remote-steps.yaml, the demo relay paired). Alone (local-e2e.sh --flow),
+# pass it: maestro test -e PILL=home status-pill-steps.yaml.
+# No clearState. Starts on any tab (or on a screen above the tabs), ends at
+# the top of Appareils.
+appId: org.kergui.app
+---
+- runFlow:
+    when:
+      notVisible:
+        id: tab-devices
+    commands:
+      - back
+- tapOn:
+    id: tab-devices
+- runFlow: devices-top-steps.yaml
+- extendedWaitUntil:
+    visible:
+      id: status-pill
+    timeout: 20000
+    label: "The pill in the top bar of Appareils"
+# What it says, by the run: at home, or through the demo relay.
+- runFlow:
+    when:
+      true: ${PILL == 'home'}
+    commands:
+      - assertVisible:
+          id: status-pill-home
+      - assertVisible: "À la maison"
+- runFlow:
+    when:
+      true: ${PILL == 'relay'}
+    commands:
+      - assertVisible:
+          id: status-pill-demo-relay
+      - assertVisible: "Relais de démo · .*"
+# No banner about the relay in the content any more.
+- assertNotVisible: "Démo · Via le relais.*"
+- assertNotVisible: "Via le relais · mis à jour.*"
+- takeScreenshot: design-pill-${PILL}-1-devices
+# Conso.
+- tapOn:
+    id: tab-usage
+- extendedWaitUntil:
+    visible:
+      id: status-pill
+    timeout: 20000
+    label: "The pill in the top bar of Conso"
+- assertNotVisible: "Via le relais · mesuré.*"
+- takeScreenshot: design-pill-${PILL}-2-conso
+# Wi-Fi.
+- tapOn:
+    id: tab-wifi
+- runFlow: wifi-top-steps.yaml
+- extendedWaitUntil:
+    visible:
+      id: status-pill
+    timeout: 20000
+    label: "The pill in the top bar of Wi-Fi"
+- assertNotVisible: "Via le relais · lu.*"
+- takeScreenshot: design-pill-${PILL}-3-wifi
+# Réglages: the house as Appareils read it.
+- tapOn:
+    id: tab-settings
+- extendedWaitUntil:
+    visible:
+      id: status-pill
+    timeout: 20000
+    label: "The pill in the top bar of Réglages"
+- takeScreenshot: design-pill-${PILL}-4-settings
+# Touched: the panel, with the time of the read; « Fermer » puts it away.
+- tapOn:
+    id: status-pill
+- extendedWaitUntil:
+    visible:
+      id: status-panel
+    timeout: 10000
+    label: "The pill's panel"
+- assertVisible: "Lu à .*"
+- takeScreenshot: design-pill-${PILL}-5-panel
+- tapOn:
+    id: status-panel-close
+- assertNotVisible:
+    id: status-panel
+- tapOn:
+    id: tab-devices
+- runFlow: devices-top-steps.yaml

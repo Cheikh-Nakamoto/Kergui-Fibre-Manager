@@ -19,6 +19,7 @@ import {
   useHouseInternet,
   useWiFiDenied,
 } from '../../features/queries';
+import { usePublishStatus } from '../../features/status';
 import { useRelayDevices, useWiFiLock } from '../../features/wifiLock';
 import { api } from '../../core/client';
 import { t } from '../../i18n';
@@ -35,7 +36,7 @@ import { KCard } from '../../ui/KCard';
 import { FAB_ROOM, HouseInternetFab } from '../../ui/HouseInternet';
 import { withMono } from '../../ui/Mono';
 import { Muted } from '../../ui/Muted';
-import { DemoRemoteBanner, RemoteBanner } from '../../ui/RemoteBanner';
+import { relayName } from '../../ui/RelayNames';
 import { DevicesSkeleton } from '../../ui/Skeleton';
 import { StateBadge, StateChip } from '../../ui/StateMarks';
 import { fontStyles, useSemantic } from '../../ui/theme';
@@ -384,6 +385,32 @@ export default function Devices() {
   };
   const refreshing = pulled && isFetching;
 
+  // The pill in the top bar (#147): through the relay, when the relay read
+  // the box (as_of) and its state; at home, the time of a list kept through
+  // a switch; a refresh that failed while the list stays.
+  const relayRow = remote ? view.remote?.relays.find((r) => r.agentId === remote.relay.agentId) : undefined;
+  usePublishStatus(
+    'devices',
+    listed === undefined && !error
+      ? null
+      : remote
+        ? {
+            where: 'relay',
+            readAt: remote.asOf,
+            relay: {
+              state: remote.relay.state,
+              name: relayRow ? relayName(relayRow) : undefined,
+              lastSeenAt: remote.relay.lastSeenAt,
+              ageSeconds: remote.relay.ageSeconds,
+            },
+            error,
+            retry: refresh,
+          }
+        : demo && demoRelay
+          ? { where: 'demoRelay', readAt: dataUpdatedAt || null, relay: { state: 'active', name: demoRelay }, error, retry: refresh }
+          : { where: 'home', readAt: heldAt ?? (dataUpdatedAt || null), held: !!heldAt, relay: null, error, retry: refresh },
+  );
+
   const counts = useMemo(() => {
     const all = data ?? [];
     return {
@@ -400,16 +427,10 @@ export default function Devices() {
     <>
       {/* The top of the list, for the Maestro flows to scroll back to. */}
       <View testID="devices-top" style={styles.topMark} />
-      <ErrorBanner error={error} onRetry={refetch} />
-      {remote ? <RemoteBanner remote={remote} /> : null}
-      {/* A list from before a switch or a failing refresh (#136): its time.
-          Through the relay the banner already says how old it is. */}
-      {heldAt && !remote ? (
-        <Muted variant="labelMedium" style={styles.summary} testID="devices-held">
-          {listLine(new Date(heldAt).toISOString())}
-        </Muted>
-      ) : null}
-      {!remote && demo && demoRelay ? <DemoRemoteBanner relay={demoRelay} updatedAt={dataUpdatedAt} /> : null}
+      {/* Where the list comes from, how old it is, the relay's state and a
+          refresh that failed with the list still shown: the pill in the top
+          bar (#147). A banner only when there is no list to show. */}
+      {listed === undefined ? <ErrorBanner error={error} onRetry={refetch} /> : null}
       {/* « Internet de la maison » is the floating button at the bottom
           (#138), no longer a card above the search. */}
       {/* The Wi-Fi's card (« Réservé à la maison », « Gérer ») lives in the

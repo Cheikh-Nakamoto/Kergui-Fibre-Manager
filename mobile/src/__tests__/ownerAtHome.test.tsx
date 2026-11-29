@@ -50,6 +50,7 @@ import { errorMessage, t } from '../i18n';
 import { useAccount } from '../licensing/account';
 import { useEntitlement } from '../licensing/entitlement';
 import { useSession } from '../session/store';
+import { TabStatus } from '../ui/StatusPill';
 
 const core = KerguiCore as unknown as Record<string, jest.Mock>;
 const PIN = 'ab:cd:ef:01';
@@ -82,7 +83,11 @@ async function render(ui: React.ReactElement) {
   await act(async () => {
     root!.render(
       <QueryClientProvider client={client}>
-        <PaperProvider settings={{ icon: iconAsText }}>{ui}</PaperProvider>
+        <PaperProvider settings={{ icon: iconAsText }}>
+          {/* The tab's pill, as the top bar draws it (#147). */}
+          <TabStatus tab="devices" />
+          {ui}
+        </PaperProvider>
       </QueryClientProvider>,
     );
   });
@@ -91,6 +96,8 @@ async function render(ui: React.ReactElement) {
 
 const byId = (r: Root, id: string) => r.container.queryAll((n) => n.props.testID === id)[0];
 const text = (r: Root) => texts(r.container).join('\n');
+/** The pill says the list comes through the relay (#147). */
+const relayPill = (r: Root) => r.container.queryAll((n) => typeof n.props.testID === 'string' && n.props.testID.startsWith('status-pill-relay'))[0];
 
 // Where the phone is: at home the box answers with the pinned certificate;
 // away the address does not answer.
@@ -180,7 +187,7 @@ describe('the owner chooses the box at home and the relay away', () => {
     const r = await render(<Devices />);
     await settle(() => text(r).includes(LOCAL_PC));
     expect(text(r)).toContain(LOCAL_PC);
-    expect(byId(r, 'remote-banner')).toBeUndefined();
+    expect(relayPill(r)).toBeUndefined();
     // The relay's list may be read, for the names given through it (#95),
     // but what is shown is the box's.
     expect(text(r)).not.toContain(RELAY_PC);
@@ -192,7 +199,7 @@ describe('the owner chooses the box at home and the relay away', () => {
     const r = await render(<Devices />);
     await settle(() => text(r).includes(RELAY_PC));
     expect(text(r)).toContain(RELAY_PC);
-    expect(byId(r, 'remote-banner')).toBeDefined();
+    expect(relayPill(r)).toBeDefined();
     expect(boxReads).toBe(0);
   });
 
@@ -206,7 +213,7 @@ describe('the owner chooses the box at home and the relay away', () => {
     await act(async () => void qc!.invalidateQueries({ queryKey: ['devices'] }));
     await settle(() => text(r).includes(RELAY_PC));
     expect(text(r)).toContain(RELAY_PC);
-    expect(byId(r, 'remote-banner')).toBeDefined();
+    expect(relayPill(r)).toBeDefined();
     expect(text(r)).not.toContain(t('error.unreachable'));
   });
 
@@ -219,7 +226,7 @@ describe('the owner chooses the box at home and the relay away', () => {
     await act(async () => void qc!.invalidateQueries({ queryKey: ['remote', 'atHome'] }));
     await settle(() => text(r).includes(LOCAL_PC));
     expect(text(r)).toContain(LOCAL_PC);
-    expect(byId(r, 'remote-banner')).toBeUndefined();
+    expect(relayPill(r)).toBeUndefined();
     expect(boxReads).toBeGreaterThan(0);
   });
 
@@ -232,10 +239,10 @@ describe('the owner chooses the box at home and the relay away', () => {
     const r = await render(<Devices />);
     await settle(() => mockHub.routerCommand.mock.calls.length > 0);
     expect(mockHub.routerCommand).toHaveBeenCalled();
-    // The banner renders after the relay status query settles, which can be
+    // The pill says it once the relay status query settles, which can be
     // a tick after the command on a slow runner: wait for it, then assert.
-    await settle(() => text(r).includes(t('remote.paused')));
-    expect(text(r)).toContain(t('remote.paused'));
+    await settle(() => !!byId(r, 'status-pill-relay-paused'));
+    expect(text(r)).toContain(t('pill.relayPaused'));
     expect(boxReads).toBe(0);
   });
 

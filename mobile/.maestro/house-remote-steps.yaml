@@ -1,9 +1,9 @@
 # Consumption, SSIDs and cut / restore through the relay (#50), as the demo
 # shows it. With a hub, the Conso and Wi-Fi tabs are the local screens fed by
-# what the relay read ("Via le relais · mesuré il y a …"), and « Internet de
+# what the relay read (its time in the top bar's pill, #147), and « Internet de
 # la maison » cuts every device but the relays and the protected ones. The
 # demo has no hub: once its relay is paired (relay-pairing-steps.yaml), the
-# same screens carry the demo banner, and the cut is simulated on the demo
+# same tabs carry the demo relay's pill, and the cut is simulated on the demo
 # box. « Internet de la maison » is the floating button at the bottom of
 # Appareils (#138): it opens the two actions. Starts on any tab
 # (remote-steps.yaml ends on Appareils), ends there.
@@ -74,7 +74,7 @@ appId: org.kergui.app
     id: tab-usage
 - extendedWaitUntil:
     visible:
-      id: remote-demo
+      id: status-pill-demo-relay
     timeout: 20000
     label: "The Conso tab through the (demo) relay"
 - assertVisible:
@@ -83,10 +83,10 @@ appId: org.kergui.app
     id: tab-wifi
 - extendedWaitUntil:
     visible:
-      id: remote-demo
+      id: status-pill-demo-relay
     timeout: 20000
     label: "The Wi-Fi tab through the (demo) relay"
-# The banner sits above the networks' skeleton (#135): the networks are
+# The pill shows above the networks' skeleton (#135): the networks are
 # waited for, not asserted at once.
 - extendedWaitUntil:
     visible:

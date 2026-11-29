@@ -26,6 +26,10 @@ appId: org.kergui.app
 - runFlow: macfilter-setup-steps.yaml
 - runFlow: design-steps.yaml
 - runFlow: brand-steps.yaml
+- runFlow:
+    file: status-pill-steps.yaml
+    env:
+      PILL: home
 - runFlow: wifi-cut-steps.yaml
 - runFlow: closed-wifi-steps.yaml
 - runFlow: lock-panel-links-steps.yaml
@@ -45,6 +49,10 @@ appId: org.kergui.app
 - runFlow: relay-disclosure-steps.yaml
 - runFlow: relay-phone-steps.yaml
 - runFlow: remote-steps.yaml
+- runFlow:
+    file: status-pill-steps.yaml
+    env:
+      PILL: relay
 - runFlow: house-remote-steps.yaml
 - runFlow: house-fab-steps.yaml
 - runFlow: delegation-steps.yaml
