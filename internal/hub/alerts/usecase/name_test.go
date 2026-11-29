@@ -189,6 +189,10 @@ func TestHouseholdTexts_OneVocabulary(t *testing.T) {
 	// The reserved Wi-Fi (#109) speaks the owner's words (#111): « Réservé à
 	// la maison », « Ouvert avec mot de passe », « Ajout d'appareil ».
 	texts = append(texts, ComposeWiFiLeftOpen(), PushTitleWiFiLeftOpen, ComposePushWiFiLeftOpen(), ComposeReservedWiFi)
+	// #132: the Wi-Fi opened outside Kergui, and the answers to « REFERMER ».
+	texts = append(texts, ComposeWiFiFoundOpen(), PushTitleWiFiFoundOpen, ComposePushWiFiFoundOpen(),
+		ComposeReservedAgain, ComposeNothingToReserve, ComposeReserveRefused("unverified"), ComposeReserveRefused(""),
+		ComposeReserveRefused("owner_at_home"), ComposeReservePending)
 	for _, d := range twoDevices().Devices {
 		texts = append(texts, ComposeApproved(d), ComposeApproveFailed(d), ComposeAdmitPending(d))
 		for _, reason := range []string{"not_arrived", "window_over", "unverified", "owner_at_home", "other"} {

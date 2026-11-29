@@ -216,6 +216,22 @@ devices still have no internet, but any newcomer with the password can join.
 is found open without an add window (box reset, someone used the box's web page), the app shows
 « Wi-Fi ouvert », writes it in the journal, and **never** closes it on its own.
 
+**Opened outside Kergui** (#132, the owner's decision of 2026-11-28 on #106). « No Kergui action
+explains it » is checked in the core, the one place that knows: the intent says reserved, no add
+window runs or is due, and the core did not open it (« Rouvrir » clears the intent). Then:
+- the core stores when it first saw it so (`wifi_lock.found_open`), writes one journal line, and
+  says it once (`WiFiTick.Alert`; a restarted core does not say it again); the rounds read a
+  reserved box at most once a minute for it (`TickIfDue`, `WiFiLookEvery`);
+- the card asks « Le Wi-Fi a été ouvert en dehors de Kergui. Le refermer ? », and « Le refermer »
+  is the reservation again: its preview, the one confirmation, `Close` with the household's own
+  choices (Max, like any reservation);
+- auto-reject runs again meanwhile (`WiFiLockIntent.AutoRejectPaused`), so the house is not left
+  unguarded;
+- the box reserved again (« Le refermer », or on its page) ends the opening, and auto-reject
+  pauses; an add window opened then is Kergui's own and ends it too;
+- with a relay, the hub tells the household once per opening on WhatsApp and in a notification,
+  and « REFERMER » reserves it again through the relay (D9, RFC-005).
+
 ### D5. Bloqué: « Couper internet », and optionally « Le déconnecter aussi du Wi-Fi »
 
 Two ways to block, chosen per device:
@@ -237,7 +253,7 @@ Auto-reject and WhatsApp « 1 » have no switch: they use « Couper internet ».
 | Bloquer (« Couper internet ») | firewall rule | firewall rule + allow rule removed |
 | « Le déconnecter aussi du Wi-Fi » on | + deny rule on each household AP (box goes to "open, with Wi-Fi refusals", D4) | recorded in kergui only (it is refused anyway); written back at the next open |
 | Débloquer | firewall rule and Wi-Fi refusal removed → « À vérifier » | firewall rule removed, refusal forgotten → « À vérifier » (still refused until authorised) |
-| Auto-reject | as RFC-006, refusing with a **firewall** rule | **paused**: it has nothing left to do. Its screen (`auto-reject.tsx`) says so. |
+| Auto-reject | as RFC-006, refusing with a **firewall** rule | **paused**: it has nothing left to do. Its screen (`auto-reject.tsx`) says so. Found open outside Kergui (D4, #132), it runs again until the Wi-Fi is reserved again. |
 | WhatsApp « 1 » | firewall rule | firewall rule + allow rule removed |
 
 - The separate « Couper l'accès » button disappears: it becomes the switch.
@@ -352,6 +368,15 @@ authorise, unblock and open. Only closing again needs Max.
   That gives the hub no power it did not already have: during the window anyone with the password
   can join anyway. Outside a window, a WhatsApp « OK » while closed answers « Ouvrez l'application
   pour autoriser cet appareil ».
+- **The household's wish and « Le refermer » from WhatsApp** (#132). The owner's phone signs its
+  wish (reserved or open, the networks, since when) in the relay policy; the relay's core keeps
+  it beside its own intent, and the later of the two tells a reserved Wi-Fi opened outside Kergui
+  (D4). Nothing else on the relay reads it (a block there stays the relay's own, #109). The
+  hub then sends « Le Wi-Fi a été ouvert en dehors de Kergui. Le refermer ? » once per opening,
+  and the reply « REFERMER » has the hub's narrow key ask the relay, which reserves it again only
+  while its core finds it open, the networks back to `Allow` with the box's rules (it knows no
+  approvals). This gives the hub no power the owner did not sign: it can only put back the
+  household's own reservation, while the box is found open.
 
 ### D10. Lost phone, new phone, backup
 
@@ -464,7 +489,7 @@ The owner's design, with the decisions above:
 | G2 | Co-owners' phones | Always in the list, like this phone |
 | G3 | Wi-Fi refusals already on the boxes | Purge the stale ones, add the missing firewall rule to the others |
 | G4 | Add window length | 5 min, « Encore 5 min », 15 min at most |
-| G5 | Window nobody closes / box found open | Notification + WhatsApp after 10 min; a box found open without a window is never closed by kergui |
+| G5 | Window nobody closes / box found open | Notification + WhatsApp after 10 min; a box found open without a window is never closed by kergui: one alert per opening, « Le refermer » in the app and « REFERMER » on WhatsApp, auto-reject running meanwhile (#132) |
 | G6 | Self-approval after 15 min | Only while the Wi-Fi is open |
 
 ## Consequences

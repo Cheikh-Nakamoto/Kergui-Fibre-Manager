@@ -314,6 +314,9 @@ func build(cfg config.Config, version string, pool *pgxpool.Pool, log *slog.Logg
 	// « Votre Wi-Fi est resté ouvert » (RFC-007 D9): the relay's heartbeat
 	// says it, the alerts module tells the household once per add window.
 	relayMod.SetWiFiLeftOpen(alertsMod.Alerts.WiFiLeftOpen)
+	// « Le Wi-Fi a été ouvert en dehors de Kergui. Le refermer ? » (#132):
+	// the relay's heartbeat says since when, the household is told once.
+	relayMod.SetWiFiFoundOpen(alertsMod.Alerts.WiFiFoundOpen)
 	member := []registrar{}
 	if wa != nil {
 		// whatsmeow receives the replies itself (no webhook), and its

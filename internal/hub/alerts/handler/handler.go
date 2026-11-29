@@ -230,7 +230,7 @@ func (h *Handler) handle(ctx context.Context, msg domain.InboundMessage) {
 		h.redeem(ctx, msg, intent)
 	case domain.KeywordStop:
 		h.stop(ctx, msg)
-	case domain.KeywordChoice, domain.KeywordApprove:
+	case domain.KeywordChoice, domain.KeywordApprove, domain.KeywordReserveAgain:
 		h.reply(ctx, msg, intent)
 	default:
 		if h.Inbox != nil {

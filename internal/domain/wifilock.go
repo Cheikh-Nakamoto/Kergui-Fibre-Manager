@@ -320,6 +320,20 @@ type WiFiLockIntent struct {
 	WindowStart time.Time
 	// Since is when the Wi-Fi was last closed or opened.
 	Since time.Time
+	// FoundOpen is when the box was found open while the household had
+	// reserved it, with no add window nor Kergui action to explain it (the
+	// box's own page, a phone at home; #132): the household is told once per
+	// opening, and auto-reject runs meanwhile. Zero otherwise. Kergui never
+	// closes such a box on its own (D4).
+	FoundOpen time.Time
+}
+
+// AutoRejectPaused reports whether auto-reject has nothing to do (RFC-007
+// D5): the Wi-Fi is reserved to the house and the box keeps it so. A box
+// found open outside Kergui lets anyone with the password in, so the rule
+// runs again until the Wi-Fi is reserved again (#132).
+func (i WiFiLockIntent) AutoRejectPaused() bool {
+	return i.Closed && i.FoundOpen.IsZero()
 }
 
 // WindowOpen reports whether an add window runs at now.
@@ -371,6 +385,9 @@ func (i WiFiLockIntent) StartWindow(now time.Time) (WiFiLockIntent, error) {
 		return i, ErrWiFiNotClosed
 	}
 	i.WindowStart, i.WindowUntil = now, now.Add(WiFiWindowStep)
+	// The window is Kergui's own: the box is open because it says so, and
+	// its deadline reserves the Wi-Fi again.
+	i.FoundOpen = time.Time{}
 	return i, nil
 }
 

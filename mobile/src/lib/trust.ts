@@ -26,13 +26,15 @@ export type LockView = {
   role: SemanticRole;
   /** An add window ended and nobody reserved the Wi-Fi again (D4). */
   ended: boolean;
+  /** Reserved, then opened outside Kergui (#132): « Le refermer ? ». */
+  foundOpen: boolean;
   minutesLeft: number;
 };
 
 /** The card's answer; null on a box that cannot reserve its Wi-Fi (D11). */
 export function lockView(s: WiFiLockStatus | null | undefined): LockView | null {
   if (!s) return null;
-  const base = { state: s.state, ended: false, minutesLeft: s.window?.minutes_left ?? 0 };
+  const base = { state: s.state, ended: false, foundOpen: false, minutesLeft: s.window?.minutes_left ?? 0 };
   switch (s.state) {
     case 'closed':
       return { ...base, reserved: true, title: t('lock.state.closed'), line: t('lock.state.closedLine'), icon: 'home-lock', role: 'connected' };
@@ -54,10 +56,11 @@ export function lockView(s: WiFiLockStatus | null | undefined): LockView | null 
         title: t('lock.state.open'),
         line: t('lock.state.openLine'),
         icon: 'lock-open-variant-outline',
-        role: 'neutral',
         // Reserved by the household, open on the box: an add window nobody
-        // closed (the box found open some other way is #132's).
+        // closed, or the box opened outside Kergui (#132), which asks.
+        role: s.intended && s.found_open ? 'attention' : 'neutral',
         ended: s.intended && !s.found_open,
+        foundOpen: s.intended && s.found_open,
       };
   }
 }

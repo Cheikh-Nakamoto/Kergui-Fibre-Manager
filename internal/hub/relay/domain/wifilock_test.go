@@ -46,3 +46,22 @@ func TestWiFiLockWindowRuns(t *testing.T) {
 		t.Error("Reserved")
 	}
 }
+
+// #132: since when the lease holder finds the reserved Wi-Fi opened outside
+// Kergui; only on a box it says open.
+func TestWiFiFoundOpen(t *testing.T) {
+	since := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	if at, ok := WiFiFoundOpen(Report{WiFiLock: WiFiLockOpen, WiFiFoundOpen: since}); !ok || !at.Equal(since) {
+		t.Errorf("found open = %v %v", at, ok)
+	}
+	for _, rep := range []Report{{WiFiLock: WiFiLockOpen}, {WiFiLock: WiFiLockClosed, WiFiFoundOpen: since},
+		{WiFiLock: WiFiLockWindow, WiFiFoundOpen: since}, {}} {
+		if _, ok := WiFiFoundOpen(rep); ok {
+			t.Errorf("%+v: found open", rep)
+		}
+	}
+	if !(WiFiLock{State: WiFiLockOpen, FoundOpen: since}).OpenedOutside() || (WiFiLock{State: WiFiLockOpen}).OpenedOutside() ||
+		(WiFiLock{State: WiFiLockClosed, FoundOpen: since}).OpenedOutside() {
+		t.Error("OpenedOutside")
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/adapter/discovery"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/adapter/persistence/sqlite"
@@ -178,4 +179,106 @@ func TestWiFiLock_RelayClosesAgainWithItselfIn(t *testing.T) {
 		t.Error("closing a closed Wi-Fi wrote the box")
 	}
 	r.noHazard(t)
+}
+
+// #132: the relay takes the household's wish the owner signed — the later
+// one wins, the intent only, never the box — so its own rounds tell a box
+// opened outside Kergui, once, and « Le refermer » sent from WhatsApp closes
+// it again with the household's choices.
+func TestWiFiLock_RelayAdoptsTheSignedWishAndTellsAnOpening(t *testing.T) {
+	r, relay := relayRig(t)
+	ctx := context.Background()
+	r.close(t)
+	phone := r.intent(t)
+	writes := r.box.WiFiWrites()
+
+	changed, err := relay.AdoptIntent(ctx, r.in.BaseURL, phone)
+	if err != nil || !changed {
+		t.Fatalf("AdoptIntent = %v, %v", changed, err)
+	}
+	if again, err := relay.AdoptIntent(ctx, r.in.BaseURL, phone); err != nil || again {
+		t.Fatalf("the same wish again = %v, %v; want nothing changed", again, err)
+	}
+	if r.box.WiFiWrites() != writes {
+		t.Fatal("adopting the wish wrote to the box")
+	}
+	if tick, err := relay.Tick(ctx, r.in); err != nil || tick.FoundOpen {
+		t.Fatalf("relay tick on the reserved box = %+v, %v", tick, err)
+	}
+
+	r.clock.advance(time.Hour)
+	r.openFromTheBoxPage()
+	if tick, err := relay.Tick(ctx, r.in); err != nil || !tick.FoundOpen || !tick.Alert {
+		t.Fatalf("relay tick on the opened box = %+v, %v; want told", tick, err)
+	}
+	if tick, err := relay.Tick(ctx, r.in); err != nil || tick.Alert {
+		t.Fatalf("next relay tick = %+v, %v; want no second alert", tick, err)
+	}
+	// An older wish (a phone that had not heard of the reservation) is
+	// not taken.
+	older := domain.WiFiLockIntent{Since: phone.Since.Add(-time.Minute)}
+	if changed, err := relay.AdoptIntent(ctx, r.in.BaseURL, older); err != nil || changed {
+		t.Fatalf("an older wish = %v, %v; want kept", changed, err)
+	}
+
+	st, err := relay.Status(ctx, r.in)
+	if err != nil || !st.FoundOpen {
+		t.Fatalf("relay status = %+v, %v", st, err)
+	}
+	// « Le refermer » from WhatsApp: the relay knows no approvals, so it
+	// never rebuilds the list: the networks go back to Allow, the rules the
+	// box keeps, the relay itself first in them.
+	if done, err := relay.ReserveAgain(ctx, r.in); err != nil || !done {
+		t.Fatalf("« Le refermer » on the relay = %v, %v", done, err)
+	}
+	if got := r.modes(lkAP1, lkAP5); !slices.Equal(got, []string{"Allow", "Allow"}) {
+		t.Fatalf("modes = %v", got)
+	}
+	r.wantAdmitted(t, map[string]bool{lkPhone: true, lkLaptop: true, lkRelay: true, lkGuest: false})
+	if st, err := relay.Status(ctx, r.in); err != nil || st.FoundOpen || st.State != usecase.WiFiStateClosed {
+		t.Fatalf("relay status after « Le refermer » = %+v, %v", st, err)
+	}
+	// Nothing to reserve again any more.
+	if done, err := relay.ReserveAgain(ctx, r.in); err != nil || done {
+		t.Fatalf("« Le refermer » twice = %v, %v; want nothing done", done, err)
+	}
+
+	// The household reopens on the phone: its later wish opens the relay's.
+	r.clock.advance(time.Hour)
+	open := domain.WiFiLockIntent{HouseholdAPs: phone.HouseholdAPs, Since: r.clock.Now()}
+	if changed, err := relay.AdoptIntent(ctx, r.in.BaseURL, open); err != nil || !changed {
+		t.Fatalf("the later open wish = %v, %v", changed, err)
+	}
+	r.openFromTheBoxPage()
+	if tick, err := relay.Tick(ctx, r.in); err != nil || tick.FoundOpen || tick.Alert {
+		t.Fatalf("relay tick once open by the household = %+v, %v", tick, err)
+	}
+}
+
+// The wish is the « found open » watch's only: the relay's own intent, which
+// a block through the relay reads, stays the relay's (#109), so « 1 » on
+// WhatsApp never rebuilds the allow list from the relay's approvals. And
+// what the relay itself did later wins: « Rouvrir » from away, through the
+// relay, is no opening outside Kergui.
+func TestWiFiLock_TheRelaysOwnDoingWins(t *testing.T) {
+	r, relay := relayRig(t)
+	ctx := context.Background()
+	r.close(t)
+	if _, err := relay.AdoptIntent(ctx, r.in.BaseURL, r.intent(t)); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := relay.Tracks(ctx, r.in.BaseURL, domain.MustMAC(lkLaptop)); err != nil || on {
+		t.Fatalf("Tracks on the relay after the wish = %v, %v; want the relay's own path", on, err)
+	}
+	r.clock.advance(time.Minute)
+	if _, err := relay.Open(ctx, r.in); err != nil {
+		t.Fatal(err)
+	}
+	r.runBackground()
+	if tick, err := relay.Tick(ctx, r.in); err != nil || tick.FoundOpen || tick.Alert {
+		t.Fatalf("relay tick after its own « Rouvrir » = %+v, %v", tick, err)
+	}
+	if st, err := relay.Status(ctx, r.in); err != nil || st.FoundOpen {
+		t.Fatalf("relay status = %+v, %v", st, err)
+	}
 }

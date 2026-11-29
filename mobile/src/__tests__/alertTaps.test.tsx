@@ -106,3 +106,22 @@ test('a tap on an announcement opens the notifications screen (#80), also at lau
   expect(mockPush).toHaveBeenCalledTimes(1);
   expect(mockPush).toHaveBeenCalledWith('/notifications');
 });
+
+test('a tap on « Le Wi-Fi a été ouvert en dehors de Kergui » opens the Wi-Fi tab and its « Le refermer » (#132)', async () => {
+  const FOUND_OPEN = { kind: 'wifi_found_open', tenantId: 'T1' };
+  await render(true);
+  await act(async () => mockListeners.forEach((l) => l(response('n7', FOUND_OPEN))));
+  await settle();
+  expect(mockHandle).not.toHaveBeenCalled();
+  expect(mockPush).toHaveBeenCalledWith('/wifi');
+
+  await act(async () => root?.unmount());
+  root = null;
+  mockPush.mockReset();
+  mockLast.current = response('n8', FOUND_OPEN);
+  await render(false);
+  expect(mockPush).not.toHaveBeenCalled();
+  await render(true);
+  expect(mockPush).toHaveBeenCalledTimes(1);
+  expect(mockPush).toHaveBeenCalledWith('/wifi');
+});

@@ -14,7 +14,8 @@ import (
 // domain.AutoRejectDelay of joining the box (RFC-006, Max), with a firewall
 // rule (« Couper internet »): RFC-007 D5 amends RFC-006, an automatic
 // refusal no longer takes a slot of the Wi-Fi access control. While the
-// household's Wi-Fi is closed it pauses: nobody unlisted gets in anyway.
+// household's Wi-Fi is closed it pauses: nobody unlisted gets in anyway —
+// unless the box is found open outside Kergui (#132).
 // The household turns it on from the app; whoever polls the box (the phone's
 // watch service, the app itself) calls Enforce on each round. It does not
 // check the tier: its caller does, so that a lapsed pass stops it.
@@ -116,8 +117,9 @@ func (uc *AutoReject) gateway(ctx context.Context, in MACFilterInput) (port.Rout
 	return loggedInGateway(ctx, uc.factory, uc.vault, uc.disco, routerTarget(in))
 }
 
-// paused reports whether the household's Wi-Fi is closed. An intent that
-// cannot be read pauses the rule: it only ever cuts.
+// paused reports whether the household's Wi-Fi is closed, and the box keeps
+// it so: a box found open outside Kergui runs the rule again (#132). An
+// intent that cannot be read pauses the rule: it only ever cuts.
 func (uc *AutoReject) paused(ctx context.Context, routerID string) bool {
 	if uc.lock == nil {
 		return false
@@ -127,7 +129,7 @@ func (uc *AutoReject) paused(ctx context.Context, routerID string) bool {
 		uc.log.Warnf("auto : état du Wi-Fi fermé illisible, rejet automatique en pause : %v", err)
 		return true
 	}
-	return i.Closed
+	return i.AutoRejectPaused()
 }
 
 // Enable turns the rule on: every device on the box now is accepted ("tout

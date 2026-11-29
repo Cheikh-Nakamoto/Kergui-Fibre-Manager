@@ -341,6 +341,20 @@ func (r *Repo) Forget(ctx context.Context, token string) error {
 	return nil
 }
 
+// ClaimWiFiFoundOpen implements domain.Repository: one row per household and
+// opening of its reserved Wi-Fi outside Kergui (#132).
+func (r *Repo) ClaimWiFiFoundOpen(ctx context.Context, tenantID string, since, now time.Time) (bool, error) {
+	tag, err := r.db(ctx).Exec(ctx,
+		`INSERT INTO hub_wifi_found_open (tenant_id, opened_at, sent_at)
+		 VALUES ($1, $2, $3)
+		 ON CONFLICT (tenant_id, opened_at) DO NOTHING`,
+		tenantID, since.UTC(), now)
+	if err != nil {
+		return false, fmt.Errorf("alerts: claim the Wi-Fi found open: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // ClaimWiFiLeftOpen implements domain.Repository: one row per household and
 // add window deadline (RFC-007 D9, #109).
 func (r *Repo) ClaimWiFiLeftOpen(ctx context.Context, tenantID string, until, now time.Time) (bool, error) {

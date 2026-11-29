@@ -533,6 +533,24 @@ func TestAutoReject_PausedWhileTheWiFiIsClosed(t *testing.T) {
 	}
 }
 
+// #132: reserved by the household but found open outside Kergui, the rule
+// takes up again until the Wi-Fi is reserved again.
+func TestAutoReject_RunsWhileTheReservedWiFiIsFoundOpen(t *testing.T) {
+	f := autoRejectSetup(t)
+	lock := &memWiFiLock{}
+	f.uc.WithWiFiLock(lock)
+	f.enable(t)
+	f.gw.join(stranger, "192.168.1.30", "")
+	f.run(t)
+	routerID := usecase.RouterID(f.in.BaseURL)
+	_ = lock.SaveWiFiLockIntent(context.Background(), routerID,
+		domain.WiFiLockIntent{Closed: true, FoundOpen: autoRejectT0})
+	f.clock.advance(time.Hour)
+	if res := f.run(t); res.Paused || len(res.Refused) != 1 || f.gw.refusals(stranger) != 1 {
+		t.Fatalf("found open: %+v, want the stranger refused", res)
+	}
+}
+
 // --- the relay's side (#36) -------------------------------------------------
 
 func (f *autoRejectFixture) adopt(t *testing.T, p usecase.AutoRejectPolicy) {

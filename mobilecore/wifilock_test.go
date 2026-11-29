@@ -31,16 +31,18 @@ const (
 )
 
 type lockStatus struct {
-	State     string   `json:"state"`
-	Intended  bool     `json:"intended"`
-	Since     string   `json:"since"`
-	Allowed   int      `json:"allowed"`
-	Places    int      `json:"places"`
-	Known     bool     `json:"places_known"`
-	FoundOpen bool     `json:"found_open"`
-	Cut       []string `json:"cut"`
-	Household []string `json:"household_aps"`
-	Window    struct {
+	State     string `json:"state"`
+	Intended  bool   `json:"intended"`
+	Since     string `json:"since"`
+	Allowed   int    `json:"allowed"`
+	Places    int    `json:"places"`
+	Known     bool   `json:"places_known"`
+	FoundOpen bool   `json:"found_open"`
+	// FoundOpenSince: when the core first saw it so (#132).
+	FoundOpenSince string   `json:"found_open_since"`
+	Cut            []string `json:"cut"`
+	Household      []string `json:"household_aps"`
+	Window         struct {
 		Until       string `json:"until"`
 		MinutesLeft int    `json:"minutes_left"`
 		CanExtend   bool   `json:"can_extend"`
@@ -508,4 +510,34 @@ func TestWiFiLock_DemoListFullAfterReopenRefusesNoAuthorisedDevice(t *testing.T)
 	if !box.WiFiBlocked(DemoRefusedMAC) {
 		t.Fatalf("%s is not refused: the demo's « liste pleine » has nothing to show", DemoRefusedMAC)
 	}
+}
+
+// #132: the reserved Wi-Fi opened on the box's page. The next device
+// listing sees it (at most a minute later), the button says « Ouvert avec
+// mot de passe » with « found open » since then, nothing is closed; « Le
+// refermer » is the close again, with the household's choices.
+func TestWiFiLock_FoundOpenOutsideKergui(t *testing.T) {
+	c, clk, box := lockCore(t)
+	closeWiFi(t, c)
+	box.SetWiFiPolicy(lockAP1, "Disabled")
+	box.SetWiFiPolicy(lockAP5, "Disabled")
+	at := gateT0.Add(time.Hour)
+	clk.set(at)
+	writes := box.WiFiWrites()
+	devices(t, c)
+	st := lockState(t, c)
+	if st.State != "open" || !st.Intended || !st.FoundOpen || st.FoundOpenSince != at.UTC().Format(time.RFC3339) {
+		t.Fatalf("status = %+v, want reserved, found open since %s", st, at)
+	}
+	if box.WiFiWrites() != writes {
+		t.Fatal("the core closed a box it found open")
+	}
+	status, body := call(t, c, "POST", "/api/wifi/lock/close", `{"visitor_aps":[],"visitors_closed":false}`)
+	if status != http.StatusOK {
+		t.Fatalf("« Le refermer » = %d %s", status, body)
+	}
+	if st := lockState(t, c); st.State != "closed" || st.FoundOpen || st.FoundOpenSince != "" {
+		t.Fatalf("status after « Le refermer » = %+v", st)
+	}
+	noHazard(t, box)
 }

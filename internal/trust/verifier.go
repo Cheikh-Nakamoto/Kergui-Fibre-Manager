@@ -260,9 +260,12 @@ func (v *Verifier) authorizeLocked(cmd Command, now time.Time) error {
 // never a protected one, and not too often. The action is a block, or the
 // « OK » of an add window (PUT /api/approvals/{mac}, RFC-007 D9), which the
 // relay then accepts only for a device it saw arrive during the window the
-// owner signed (agent: guardHubApproval).
+// owner signed (agent: guardHubApproval); or « Le refermer » (POST
+// /api/wifi/lock/close, #132), which the relay runs only while its core finds
+// the Wi-Fi the household reserved open outside Kergui (agent:
+// guardHubReserve).
 func (v *Verifier) authorizeHubBlockLocked(cmd Command, now time.Time) error {
-	if cmd.Method == "PUT" && IsApprovalPath(cmd.Path) {
+	if cmd.Method == "PUT" && IsApprovalPath(cmd.Path) || IsReserveAgain(cmd.Method, cmd.Path) {
 		return v.hubRateLocked(now)
 	}
 	mac, ok := BlockTargetMAC(cmd.Path)

@@ -192,8 +192,14 @@ export type WiFiLockStatus = {
   allowed: number;
   places: number;
   places_known: boolean;
-  /** Reserved by the household, found open without a window (#132). */
+  /**
+   * Reserved by the household, found open without an add window nor a
+   * Kergui action to explain it: the box's page, a phone at home (#132).
+   * The card asks « Le refermer ? »; auto-reject runs meanwhile.
+   */
   found_open: boolean;
+  /** When the core first saw it so; '' otherwise (older cores: absent). */
+  found_open_since?: string;
   intended: boolean;
   since: string;
   /** The devices « déconnectés du Wi-Fi » kept by Kergui (D5). */

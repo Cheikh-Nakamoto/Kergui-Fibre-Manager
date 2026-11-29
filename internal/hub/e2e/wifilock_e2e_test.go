@@ -79,3 +79,59 @@ func TestE2E_WiFiLeftOpenIsToldOnce(t *testing.T) {
 		t.Errorf("%d rows, want 1", n)
 	}
 }
+
+// #132 through the hub, with a real relay: its core finds the Wi-Fi the
+// household reserved opened outside Kergui, and its heartbeat says since
+// when, every round. The household is told once, on WhatsApp, « Le Wi-Fi a
+// été ouvert en dehors de Kergui. Le refermer ? »; « REFERMER » is a reply
+// the hub understands and hands to the relay, which decides.
+func TestE2E_WiFiFoundOpenIsToldOnce(t *testing.T) {
+	w := newWriteWorld(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	w.owner.registerNetwork(w.boxPin)
+	w.owner.publishBundle(w.boxPin)
+	w.box.Join(mockrouter.Station{MAC: relayMAC, Hostname: "PC-du-relais", IP: "192.168.1.50", AP: "DEV.WIFI.AP1"})
+	since := time.Now().UTC().Add(-time.Minute).Truncate(time.Second).Format(time.RFC3339)
+	_, state := w.startRelayWrapped(ctx, w.owner.invite("pc"), "pc", "192.168.1.50", func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && r.URL.Path == "/api/wifi/lock" {
+				rw.Header().Set("Content-Type", "application/json")
+				_, _ = rw.Write([]byte(`{"state":"open","window":{"until":""},"found_open":true,"found_open_since":"` + since + `"}`))
+				return
+			}
+			next.ServeHTTP(rw, r)
+		})
+	})
+	w.owner.publishBundleWith(w.boxPin, []trust.Relay{trustRelay(state, "pc", t)}, nil, nil)
+	w.optIn(t, ownerPhone)
+
+	foundOpen := func() int {
+		n := 0
+		for _, s := range w.notifier.Sent() {
+			if s.To == ownerPhone && strings.Contains(s.Text, "le Wi-Fi a été ouvert en dehors de Kergui. Le refermer ?") {
+				n++
+			}
+		}
+		return n
+	}
+	deadline := time.Now().Add(45 * time.Second)
+	for foundOpen() == 0 && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if foundOpen() != 1 {
+		t.Fatalf("the household was not told its Wi-Fi was opened outside Kergui (%d messages)", foundOpen())
+	}
+	time.Sleep(5 * w.timings.Heartbeat)
+	if n := foundOpen(); n != 1 {
+		t.Fatalf("told %d times, want once", n)
+	}
+	if n := countRows(t, `SELECT count(*) FROM hub_wifi_found_open WHERE tenant_id = $1`, w.owner.tenantID); n != 1 {
+		t.Errorf("%d rows, want 1", n)
+	}
+	answer := w.reply(t, ownerPhone, "REFERMER", "")
+	if strings.Contains(answer, "Je n'ai pas compris") || strings.Contains(answer, "rien à refermer") {
+		t.Fatalf("« REFERMER » answered %q", answer)
+	}
+}

@@ -88,6 +88,13 @@ describe('the card: always the box’s state, never the action (R3, R12)', () =>
     expect(lockView(status({ state: 'open', intended: false }))?.ended).toBe(false);
   });
 
+  it('asks « Le refermer ? » for a reserved Wi-Fi opened outside Kergui (#132)', () => {
+    const v = lockView(status({ state: 'open', intended: true, found_open: true }));
+    expect(v).toMatchObject({ state: 'open', title: 'Ouvert avec mot de passe', reserved: false, foundOpen: true, ended: false, role: 'attention' });
+    expect(lockView(status({ state: 'open', intended: true }))?.foundOpen).toBe(false);
+    expect(lockView(status({ state: 'closed', intended: true }))?.foundOpen).toBe(false);
+  });
+
   it('is nothing on a box that cannot (D11)', () => {
     expect(lockView(null)).toBeNull();
     expect(lockView(undefined)).toBeNull();

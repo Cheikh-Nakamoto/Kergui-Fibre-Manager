@@ -34,6 +34,11 @@ type lockBox struct {
 	present []string // MACs the box lists, besides the relay itself
 	state   string   // what GET /api/wifi/lock says: open, closed, window
 	calls   []string // the writes, with their body
+	// foundOpen is when the core found the reserved Wi-Fi opened outside
+	// Kergui (#132), "" when not.
+	foundOpen string
+	// noLock: the core has no reserved Wi-Fi (`kergui serve`, #142).
+	noLock bool
 }
 
 func (b *lockBox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -51,14 +56,26 @@ func (b *lockBox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotImplemented)
 	case k == "GET /api/wifi/ssids":
 		_, _ = w.Write([]byte(`[]`))
+	case b.noLock && strings.HasPrefix(r.URL.Path, "/api/wifi/lock"):
+		w.WriteHeader(http.StatusNotImplemented)
 	case k == "GET /api/wifi/lock":
-		_ = json.NewEncoder(w).Encode(map[string]any{"state": b.state, "window": map[string]any{"until": ""}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"state": b.state, "window": map[string]any{"until": ""},
+			"found_open": b.foundOpen != "", "found_open_since": b.foundOpen})
 	case r.Method == http.MethodGet:
 		_, _ = w.Write([]byte(`{}`))
 	default:
 		b.calls = append(b.calls, k+" "+strings.TrimSpace(string(body)))
 		if k == "POST /api/wifi/lock/reclose" {
 			b.state = "closed"
+		}
+		if k == "POST /api/wifi/lock/reserve-again" {
+			if b.foundOpen == "" {
+				_, _ = w.Write([]byte(`{"reserved":false}`))
+				return
+			}
+			b.state, b.foundOpen = "closed", ""
+			_, _ = w.Write([]byte(`{"reserved":true}`))
+			return
 		}
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}
@@ -199,7 +216,8 @@ func TestLock_RoutesThroughTheRelay(t *testing.T) {
 		}
 	}
 	// The relay's own routes are not the hub's to ask for.
-	for _, p := range []string{"/api/wifi/lock/reclose", "/api/wifi/lock/admit", "/api/wifi/lock/withdraw"} {
+	for _, p := range []string{"/api/wifi/lock/reclose", "/api/wifi/lock/admit", "/api/wifi/lock/withdraw",
+		"/api/wifi/lock/adopt", "/api/wifi/lock/reserve-again"} {
 		if _, err := checkAllowed(http.MethodPost, p); err == nil {
 			t.Errorf("POST %s is reachable from the hub", p)
 		}
@@ -524,4 +542,159 @@ func TestLock_TheRelayMarksItselfInItsDeviceList(t *testing.T) {
 	if marked != 1 || len(list) != 2 {
 		t.Fatalf("devices = %s, want the relay marked once", body)
 	}
+}
+
+// --- #132: the household's wish, and « Le refermer » from WhatsApp ---------
+
+// lastFoundOpen is what the last heartbeat said of an opening outside
+// Kergui.
+func (h *fakeHub) lastFoundOpen() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.foundOpen) == 0 {
+		return ""
+	}
+	return h.foundOpen[len(h.foundOpen)-1]
+}
+
+// wish is the owner's phone signing the household's wish for the Wi-Fi.
+func (w *lockWorld) wish(reserved bool, since time.Time) {
+	w.t.Helper()
+	w.version++
+	p := trust.Policy{TenantID: arTenant, Version: w.version, IssuedAt: w.clock.now(),
+		WiFiIntent: &trust.WiFiIntent{Box: lockPin, Reserved: reserved, HouseholdAPs: []string{"DEV.WIFI.AP1"},
+			VisitorAPs: []string{"DEV.WIFI.AP5"}, Since: since}}
+	s, err := trust.Sign(w.owner, trust.DomainPolicy, p)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.hub.mu.Lock()
+	w.hub.policy, w.hub.policyVer = s, w.version
+	w.hub.mu.Unlock()
+}
+
+func (w *lockWorld) adopted() []string {
+	var out []string
+	for _, c := range w.box.writes() {
+		if strings.HasPrefix(c, "POST /api/wifi/lock/adopt ") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// The relay hands the household's wish the owner signed to its core, once
+// per wish; the core keeps the later of its own and this one (usecase).
+func TestLock_TheRelayTakesTheSignedWish(t *testing.T) {
+	w := newLockWorld(t, false)
+	since := arT0.Add(-time.Hour)
+	w.wish(true, since)
+	w.at(arT0.Add(time.Second))
+	got := w.adopted()
+	if len(got) != 1 || !strings.Contains(got[0], `"reserved":true`) || !strings.Contains(got[0], since.Format(time.RFC3339)) ||
+		!strings.Contains(got[0], `"household_aps":["DEV.WIFI.AP1"]`) || !strings.Contains(got[0], `"visitor_aps":["DEV.WIFI.AP5"]`) {
+		t.Fatalf("adopt calls = %v", got)
+	}
+	w.at(arT0.Add(2 * time.Minute))
+	if got := w.adopted(); len(got) != 1 {
+		t.Fatalf("the same wish was handed again: %v", got)
+	}
+	w.wish(false, arT0)
+	w.at(arT0.Add(4 * time.Minute))
+	if got := w.adopted(); len(got) != 2 || !strings.Contains(got[1], `"reserved":false`) {
+		t.Fatalf("the reopening was not handed: %v", got)
+	}
+
+	// A wish for another box is not this relay's.
+	other := newLockWorld(t, false)
+	other.version++
+	s, _ := trust.Sign(other.owner, trust.DomainPolicy, trust.Policy{TenantID: arTenant, Version: other.version,
+		WiFiIntent: &trust.WiFiIntent{Box: "ffff", Reserved: true, Since: since}})
+	other.hub.mu.Lock()
+	other.hub.policy, other.hub.policyVer = s, other.version
+	other.hub.mu.Unlock()
+	other.at(arT0.Add(time.Second))
+	if got := other.adopted(); len(got) != 0 {
+		t.Fatalf("another box's wish was handed: %v", got)
+	}
+}
+
+// The heartbeat says when the core found the reserved Wi-Fi opened outside
+// Kergui, so the hub tells the household once; nothing while it is not.
+func TestLock_HeartbeatSaysFoundOpen(t *testing.T) {
+	w := newLockWorld(t, false)
+	w.at(arT0.Add(time.Second))
+	if last := w.hub.lastFoundOpen(); last != "" {
+		t.Fatalf("found open = %q on a reserved box", last)
+	}
+	at := arT0.Add(time.Minute).UTC().Format(time.RFC3339)
+	w.box.mu.Lock()
+	w.box.state, w.box.foundOpen = "open", at
+	w.box.mu.Unlock()
+	w.at(arT0.Add(2 * time.Minute))
+	w.at(arT0.Add(2*time.Minute + time.Second))
+	if last := w.hub.lastFoundOpen(); last != at {
+		t.Fatalf("found open = %q, want %s", last, at)
+	}
+	if state, _ := w.hub.lastLock(); state != "open" {
+		t.Fatalf("state = %v", state)
+	}
+}
+
+// « Le refermer » on WhatsApp is the hub's narrow key asking POST
+// /api/wifi/lock/close. The relay runs it only while its core finds the
+// Wi-Fi the household reserved open outside Kergui, after the box model's
+// writes are validated, and then reserves it again itself: never the close
+// the hub's body would ask (a preview to slip past the check included).
+func TestLock_HubReserveAgain(t *testing.T) {
+	foundOpen := func(w *lockWorld) {
+		w.box.mu.Lock()
+		w.box.state, w.box.foundOpen = "open", arT0.UTC().Format(time.RFC3339)
+		w.box.mu.Unlock()
+	}
+	t.Run("found open: reserved again", func(t *testing.T) {
+		w := newLockWorld(t, true)
+		foundOpen(w)
+		status, body := w.send(w.hubKey, http.MethodPost, trust.PathWiFiLockClose, `{"visitors_closed":true,"visitor_aps":[]}`)
+		if status != http.StatusOK || !strings.Contains(body, `"reserved":true`) {
+			t.Fatalf("« Le refermer » = %d %s", status, body)
+		}
+		got := w.box.writes()
+		if len(got) != 1 || strings.TrimSpace(got[0]) != "POST /api/wifi/lock/reserve-again" {
+			t.Fatalf("writes = %v, want the reservation again alone", got)
+		}
+	})
+	t.Run("not found open: refused, nothing written", func(t *testing.T) {
+		w := newLockWorld(t, true)
+		status, body := w.send(w.hubKey, http.MethodPost, trust.PathWiFiLockClose, "")
+		if status != http.StatusConflict || !strings.Contains(body, `"not_found_open"`) {
+			t.Fatalf("« Le refermer » on a reserved box = %d %s", status, body)
+		}
+		if got := w.box.writes(); len(got) != 0 {
+			t.Fatalf("writes = %v", got)
+		}
+	})
+	t.Run("unverified box model: refused, a preview body included", func(t *testing.T) {
+		w := newLockWorld(t, false)
+		foundOpen(w)
+		for _, b := range []string{"", `{"preview":true}`} {
+			status, body := w.send(w.hubKey, http.MethodPost, trust.PathWiFiLockClose, b)
+			if status != http.StatusNotImplemented || !strings.Contains(body, `"unverified"`) {
+				t.Fatalf("« Le refermer » %s = %d %s, want 501 unverified", b, status, body)
+			}
+		}
+		if got := w.box.writes(); len(got) != 0 {
+			t.Fatalf("writes = %v", got)
+		}
+	})
+	t.Run("the owner's close is still the close", func(t *testing.T) {
+		w := newLockWorld(t, true)
+		foundOpen(w)
+		if status, body := w.send(w.owner, http.MethodPost, trust.PathWiFiLockClose, `{}`); status != http.StatusOK {
+			t.Fatalf("the owner's close = %d %s", status, body)
+		}
+		if got := w.box.writes(); len(got) != 1 || !strings.HasPrefix(got[0], "POST /api/wifi/lock/close") {
+			t.Fatalf("writes = %v", got)
+		}
+	})
 }

@@ -168,6 +168,9 @@ func New(cfg Config) *Service {
 // text, which never names a key, a MAC it did not already know, or a
 // household it is not part of.
 func (s *Service) Reply(ctx context.Context, msg alertsdomain.InboundMessage, intent alertsdomain.Intent) (string, error) {
+	if intent.Keyword == alertsdomain.KeywordReserveAgain {
+		return s.reserveAgain(ctx, msg.From, s.now().UTC())
+	}
 	// « OK », and a bare « 2 » that may be the transitional one, approve
 	// rather than block, which needs no hub key: only a reply that can be
 	// nothing but a block is turned away here.
@@ -326,6 +329,85 @@ func (s *Service) admitOne(ctx context.Context, alert alertsdomain.Alert, d aler
 		return alertsusecase.ComposeApproveFailed(d)
 	}
 	return alertsusecase.ComposeApproved(d)
+}
+
+// reserveAgain is « REFERMER » (#132): for each household of this number
+// whose relay says its reserved Wi-Fi is found open outside Kergui, the
+// hub's narrow key asks the relay to reserve it again (POST
+// /api/wifi/lock/close, no body). The relay checks again that its core finds
+// it so, and reserves it with the household's own choices; the hub decides
+// nothing. It answers no alert, so it is tied to the households of the
+// number, never to the text of the message.
+func (s *Service) reserveAgain(ctx context.Context, from alertsdomain.Phone, now time.Time) (string, error) {
+	if s.cfg.WiFiLock == nil {
+		return alertsusecase.ComposeNothingToReserve, nil
+	}
+	optIns, err := s.cfg.Alerts.OptInsByPhone(ctx, from)
+	if err != nil {
+		return "", err
+	}
+	var answers []string
+	seen := map[string]bool{}
+	for _, o := range optIns {
+		if !o.Active() || seen[o.TenantID] {
+			continue
+		}
+		seen[o.TenantID] = true
+		lock, err := s.cfg.WiFiLock(ctx, o.TenantID)
+		if err != nil {
+			s.warn("replyblock: cannot read the reserved Wi-Fi", o.TenantID, err)
+			continue
+		}
+		if !lock.OpenedOutside() {
+			continue
+		}
+		userID, err := s.member(ctx, from, o.TenantID)
+		if err != nil {
+			answers = append(answers, "Ce numéro ne peut pas réserver le Wi-Fi de ce foyer.")
+			continue
+		}
+		answers = append(answers, s.reserveOne(ctx, o.TenantID, userID, now))
+	}
+	if len(answers) == 0 {
+		return alertsusecase.ComposeNothingToReserve, nil
+	}
+	return strings.Join(answers, "\n"), nil
+}
+
+func (s *Service) reserveOne(ctx context.Context, tenantID, userID string, now time.Time) string {
+	if !s.enabled {
+		return alertsusecase.ComposeReserveRefused("unverified")
+	}
+	key, err := s.cfg.Keys.For(tenantID)
+	if err != nil {
+		s.warn("replyblock: cannot derive the hub key", tenantID, err)
+		return alertsusecase.ComposeReserveRefused("")
+	}
+	if reason, ok := s.allowed(ctx, tenantID, alertsdomain.AlertDevice{}, key.KeyID()); !ok {
+		s.warn("replyblock: « REFERMER » not sent to the relay", tenantID, errors.New(reason))
+		return alertsusecase.ComposeReserveRefused("")
+	}
+	signed, err := trust.NewCommand(key, tenantID, http.MethodPost, trust.PathWiFiLockClose, nil, now, CommandTTL)
+	if err != nil {
+		return alertsusecase.ComposeReserveRefused("")
+	}
+	out, err := s.cfg.Commands.Run(ctx, relay.RunParams{
+		TenantID: tenantID, IssuerUserID: userID, Signed: signed,
+		WantMethod: http.MethodPost, WantPath: trust.PathWiFiLockClose, Wait: s.wait,
+	})
+	switch {
+	case err != nil:
+		s.warn("replyblock: « REFERMER » could not be run", tenantID, err)
+		return alertsusecase.ComposeReserveRefused("")
+	case !out.Answered:
+		return alertsusecase.ComposeReservePending
+	case out.Status >= 300:
+		return alertsusecase.ComposeReserveRefused(refusalCode(out.Body))
+	}
+	if s.log != nil {
+		s.log.Info("replyblock: the household's Wi-Fi reserved again from WhatsApp", "tenant_id", tenantID)
+	}
+	return alertsusecase.ComposeReservedAgain
 }
 
 // member resolves which member of the household this number belongs to,

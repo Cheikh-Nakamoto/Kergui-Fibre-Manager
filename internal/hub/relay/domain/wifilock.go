@@ -27,12 +27,33 @@ func WiFiLeftOpen(rep Report, now time.Time) (time.Time, bool) {
 	return rep.WiFiLockUntil, !now.Before(rep.WiFiLockUntil.Add(LeftOpenAfter))
 }
 
+// WiFiFoundOpen reports since when a heartbeat says the household's
+// reserved Wi-Fi is found open outside Kergui (#132): the box's page, a
+// phone at home. Only on a box it says open; the household is told once per
+// such time.
+func WiFiFoundOpen(rep Report) (time.Time, bool) {
+	if rep.WiFiLock != WiFiLockOpen || rep.WiFiFoundOpen.IsZero() {
+		return time.Time{}, false
+	}
+	return rep.WiFiFoundOpen, true
+}
+
 // WiFiLock is the household's reserved Wi-Fi as the lease holder last said
 // it; the zero value is a relay that said nothing (no reserved Wi-Fi, or no
 // relay).
 type WiFiLock struct {
 	State string
 	Until time.Time
+	// FoundOpen is since when it is found open outside Kergui (#132), zero
+	// when not.
+	FoundOpen time.Time
+}
+
+// OpenedOutside reports whether the household's reserved Wi-Fi is found
+// open outside Kergui: WhatsApp « Le refermer » may then reach the relay,
+// which checks its core finds it so.
+func (w WiFiLock) OpenedOutside() bool {
+	return w.State == WiFiLockOpen && !w.FoundOpen.IsZero()
 }
 
 // WindowRuns reports whether an add window runs at now: WhatsApp « OK » may

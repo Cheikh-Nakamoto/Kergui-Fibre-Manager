@@ -57,6 +57,11 @@ type lockRig struct {
 	pending []func()
 	self    port.SelfLocator
 	build   func() *usecase.WiFiLock
+	// What auto-reject is built from, on the same box and database.
+	db      *sqlite.DB
+	factory port.RouterFactory
+	vault   port.CredentialVault
+	disco   port.DiscoveryPort
 }
 
 func newLockRig(t *testing.T) *lockRig {
@@ -80,6 +85,7 @@ func newLockRig(t *testing.T) *lockRig {
 	factory := catalog.New()
 	disco := discovery.New(factory, r.clock)
 	vlt := newVault()
+	r.db, r.factory, r.vault, r.disco = db, factory, vlt, disco
 	devices := sqlite.NewDeviceRepo(db)
 	purge := usecase.NewPurgeStaleRules(factory, vlt, disco, devices, sqlite.NewRulePurgeRepo(db), r.clock, r.log)
 	r.build = func() *usecase.WiFiLock {
@@ -500,31 +506,188 @@ func TestWiFiLock_WindowClosedAgainByTheNextRound(t *testing.T) {
 	r.noHazard(t)
 }
 
-// A box found open with no add window (a reset, the box's own page) is never
-// closed by kergui: one journal line, and the status says « Wi-Fi ouvert ».
-func TestWiFiLock_FoundOpenIsNeverClosed(t *testing.T) {
+// openFromTheBoxPage is someone opening the reserved Wi-Fi outside Kergui:
+// the box's own page, or a phone at home (#132).
+func (r *lockRig) openFromTheBoxPage() {
+	r.box.SetWiFiPolicy(lkAP1, "Disabled")
+	r.box.SetWiFiPolicy(lkAP5, "Disabled")
+}
+
+// autoReject is the rule on the same box and the same database, turned on
+// with what is there now accepted.
+func (r *lockRig) autoReject(t *testing.T) *usecase.AutoReject {
+	t.Helper()
+	ar := usecase.NewAutoReject(r.factory, r.vault, r.disco, sqlite.NewDeviceRepo(r.db), sqlite.NewAutoRejectRepo(r.db),
+		r.self, r.clock, r.log).WithApprovals(r.approvals).WithWiFiLock(r.store)
+	if _, err := ar.Enable(context.Background(), r.in); err != nil {
+		t.Fatalf("auto-reject Enable: %v", err)
+	}
+	return ar
+}
+
+// A box reserved to the house and found open with no add window and no
+// Kergui action to explain it (#132, the owner's decision on #106): Kergui
+// never closes it on its own; it tells the household once per opening, with
+// a journal line, and takes auto-reject up again meanwhile. « Le refermer »
+// is the close again, which pauses auto-reject.
+func TestWiFiLock_FoundOpenOutsideKergui(t *testing.T) {
+	r := newLockRig(t)
+	ctx := context.Background()
+	ar := r.autoReject(t)
+	r.close(t)
+	if run, err := ar.Enforce(ctx, r.in); err != nil || !run.Paused {
+		t.Fatalf("auto-reject on a reserved Wi-Fi = %+v, %v; want paused", run, err)
+	}
+
+	r.clock.advance(time.Hour)
+	r.openFromTheBoxPage()
+	opened := r.clock.Now()
+	writes := r.box.WiFiWrites()
+	tick, err := r.uc.Tick(ctx, r.in)
+	if err != nil || !tick.FoundOpen || !tick.Alert || tick.Reclosed {
+		t.Fatalf("tick = %+v, %v; want found open, one alert, nothing closed", tick, err)
+	}
+	if got := r.intent(t); !got.Closed || !got.FoundOpen.Equal(opened) {
+		t.Fatalf("intent = %+v, want still reserved, found open at %s", got, opened)
+	}
+	if n := r.log.count("ouvert en dehors de Kergui"); n != 1 {
+		t.Errorf("%d journal lines for the opening, want 1: %v", n, r.log.lines)
+	}
+
+	// Meanwhile auto-reject takes up again: a stranger who joins is cut
+	// once the delay is over.
+	r.box.Join(mockrouter.Station{MAC: lkGuest, IP: "192.168.1.90", AP: lkAP1})
+	if run, err := ar.Enforce(ctx, r.in); err != nil || run.Paused {
+		t.Fatalf("auto-reject on a box found open = %+v, %v; want running", run, err)
+	}
+	r.clock.advance(domain.AutoRejectDelay + time.Minute)
+	run, err := ar.Enforce(ctx, r.in)
+	if err != nil || run.Paused || len(run.Refused) != 1 || !r.box.Blocked(lkGuest) {
+		t.Fatalf("auto-reject after the delay = %+v, %v; want the stranger's internet cut", run, err)
+	}
+
+	// The next rounds: no second alert, no second line, nothing closed —
+	// a new core on the same database included.
+	for _, uc := range []*usecase.WiFiLock{r.uc, r.build()} {
+		r.clock.advance(time.Hour)
+		tick, err := uc.Tick(ctx, r.in)
+		if err != nil || !tick.FoundOpen || tick.Alert || tick.Reclosed {
+			t.Fatalf("next tick = %+v, %v; want found open, no second alert", tick, err)
+		}
+	}
+	st, err := r.uc.Status(ctx, r.in)
+	if err != nil || st.State != usecase.WiFiStateOpen || !st.FoundOpen || !st.FoundOpenSince.Equal(opened) {
+		t.Fatalf("status = %+v, %v; want open, found open since %s", st, err, opened)
+	}
+	if r.box.WiFiWrites() != writes || r.box.WiFiPolicy(lkAP1) != "Disabled" || r.box.WiFiPolicy(lkAP5) != "Disabled" {
+		t.Fatal("Kergui closed a box it found open")
+	}
+	if n := r.log.count("ouvert en dehors de Kergui"); n != 1 {
+		t.Errorf("%d journal lines, want 1: %v", n, r.log.lines)
+	}
+
+	// « Le refermer »: the close again, with the household's choices.
+	i := r.intent(t)
+	if _, err := r.uc.Close(ctx, usecase.WiFiCloseInput{MACFilterInput: r.in, VisitorAPs: i.VisitorAPs, VisitorsClosed: i.VisitorsClosed}); err != nil {
+		t.Fatalf("« Le refermer »: %v", err)
+	}
+	if got := r.modes(lkAP1, lkAP5); !slices.Equal(got, []string{"Allow", "Allow"}) {
+		t.Fatalf("modes after « Le refermer » = %v", got)
+	}
+	if got := r.intent(t); !got.Closed || !got.FoundOpen.IsZero() {
+		t.Fatalf("intent after « Le refermer » = %+v", got)
+	}
+	if tick, err := r.uc.Tick(ctx, r.in); err != nil || tick.FoundOpen || tick.Alert {
+		t.Fatalf("tick after « Le refermer » = %+v, %v", tick, err)
+	}
+	if run, err := ar.Enforce(ctx, r.in); err != nil || !run.Paused {
+		t.Fatalf("auto-reject after « Le refermer » = %+v, %v; want paused again", run, err)
+	}
+
+	// Another opening is another alert.
+	r.clock.advance(time.Hour)
+	r.openFromTheBoxPage()
+	if tick, err := r.uc.Tick(ctx, r.in); err != nil || !tick.Alert {
+		t.Fatalf("tick after a second opening = %+v, %v; want a new alert", tick, err)
+	}
+	if n := r.log.count("ouvert en dehors de Kergui"); n != 2 {
+		t.Errorf("%d journal lines after two openings, want 2", n)
+	}
+	r.noHazard(t)
+}
+
+// The box reserved again outside Kergui (its page again) ends the opening:
+// auto-reject pauses, and the next opening is told again.
+func TestWiFiLock_FoundOpenEndsWhenTheBoxIsReservedAgain(t *testing.T) {
 	r := newLockRig(t)
 	ctx := context.Background()
 	r.close(t)
-	r.box.SetWiFiPolicy(lkAP1, "Disabled")
-	r.box.SetWiFiPolicy(lkAP5, "Disabled")
-	writes := r.box.WiFiWrites()
-	for range 3 {
-		r.clock.advance(time.Hour)
-		tick, err := r.uc.Tick(ctx, r.in)
-		if err != nil || !tick.FoundOpen || tick.Reclosed {
-			t.Fatalf("tick = %+v, %v; want found open, not closed", tick, err)
-		}
+	r.openFromTheBoxPage()
+	if tick, err := r.uc.Tick(ctx, r.in); err != nil || !tick.Alert {
+		t.Fatalf("tick = %+v, %v", tick, err)
 	}
-	if r.box.WiFiWrites() != writes || r.box.WiFiPolicy(lkAP1) != "Disabled" {
-		t.Fatal("kergui closed a box it found open")
+	r.box.SetWiFiPolicy(lkAP1, "Allow")
+	r.box.SetWiFiPolicy(lkAP5, "Allow")
+	if tick, err := r.uc.Tick(ctx, r.in); err != nil || tick.FoundOpen || tick.Alert {
+		t.Fatalf("tick on a box reserved again = %+v, %v", tick, err)
 	}
-	if n := r.log.count("trouvé ouvert"); n != 1 {
-		t.Errorf("%d journal lines for the open box, want 1: %v", n, r.log.lines)
+	if got := r.intent(t); !got.Closed || !got.FoundOpen.IsZero() || !got.AutoRejectPaused() {
+		t.Fatalf("intent = %+v, want reserved, no opening", got)
 	}
-	st, err := r.uc.Status(ctx, r.in)
-	if err != nil || st.State != usecase.WiFiStateOpen || !st.FoundOpen {
-		t.Fatalf("status = %+v, %v", st, err)
+	r.openFromTheBoxPage()
+	if tick, err := r.uc.Tick(ctx, r.in); err != nil || !tick.Alert {
+		t.Fatalf("tick after the box opened again = %+v, %v; want an alert", tick, err)
+	}
+}
+
+// What Kergui did itself explains an open box: an add window, running or
+// past its deadline, and « Rouvrir avec le mot de passe ». No alert then.
+func TestWiFiLock_KerguisOwnOpeningIsNoAlert(t *testing.T) {
+	r := newLockRig(t)
+	ctx := context.Background()
+	r.close(t)
+	if _, err := r.uc.OpenWindow(ctx, r.in); err != nil {
+		t.Fatal(err)
+	}
+	r.clock.advance(time.Minute)
+	if tick, err := r.uc.Tick(ctx, r.in); err != nil || tick.FoundOpen || tick.Alert {
+		t.Fatalf("tick during the add window = %+v, %v", tick, err)
+	}
+	if st, err := r.uc.Status(ctx, r.in); err != nil || st.FoundOpen {
+		t.Fatalf("status during the add window = %+v, %v", st, err)
+	}
+	r.clock.advance(10 * time.Minute)
+	if tick, err := r.uc.Tick(ctx, r.in); err != nil || !tick.Reclosed || tick.Alert {
+		t.Fatalf("tick past the deadline = %+v, %v; want closed again, no alert", tick, err)
+	}
+	if _, err := r.uc.Open(ctx, r.in); err != nil {
+		t.Fatal(err)
+	}
+	r.runBackground()
+	if tick, err := r.uc.Tick(ctx, r.in); err != nil || tick.FoundOpen || tick.Alert {
+		t.Fatalf("tick after « Rouvrir » = %+v, %v", tick, err)
+	}
+	if r.log.count("ouvert en dehors de Kergui") != 0 {
+		t.Errorf("journal: %v", r.log.lines)
+	}
+	r.noHazard(t)
+}
+
+// An add window opened on a box found open is Kergui's own again: the
+// opening is over, and the deadline reserves the Wi-Fi again.
+func TestWiFiLock_AnAddWindowEndsTheOpening(t *testing.T) {
+	r := newLockRig(t)
+	ctx := context.Background()
+	r.close(t)
+	r.openFromTheBoxPage()
+	if tick, err := r.uc.Tick(ctx, r.in); err != nil || !tick.Alert {
+		t.Fatalf("tick = %+v, %v", tick, err)
+	}
+	if _, err := r.uc.OpenWindow(ctx, r.in); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.intent(t); !got.FoundOpen.IsZero() {
+		t.Fatalf("intent = %+v, want the opening over", got)
 	}
 }
 

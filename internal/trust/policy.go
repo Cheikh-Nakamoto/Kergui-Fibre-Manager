@@ -35,6 +35,9 @@ type Policy struct {
 	// WiFiWindow is the closed Wi-Fi's add window the owner opened (RFC-007
 	// D9, wifiwindow.go), nil when none runs.
 	WiFiWindow *WiFiWindow `json:"wifi_window,omitempty"`
+	// WiFiIntent is the household's reserved Wi-Fi as the owner's phone
+	// last set it (RFC-007 D9, #132, wifiintent.go), nil when it never did.
+	WiFiIntent *WiFiIntent `json:"wifi_intent,omitempty"`
 }
 
 // AutoRejectPolicy is the auto-reject rule as the owner set it on the phone.

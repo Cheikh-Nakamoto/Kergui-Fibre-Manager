@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,6 +36,17 @@ import (
 //     may join while the window runs.
 //   - « 1 » (« Couper internet ») on a reserved Wi-Fi also takes the device
 //     off the allow list (D5), never a relay nor a protected device (#106).
+//   - The owner's phone signs the household's wish too (#132): reserved or
+//     open, its networks, since when. The relay hands it to its core, which
+//     keeps the later of its own and this one; the core's rounds then tell a
+//     reserved Wi-Fi opened outside Kergui (the box's page, a phone at home),
+//     and the heartbeat says since when, so the hub tells the household once:
+//     « Le Wi-Fi a été ouvert en dehors de Kergui. Le refermer ? ».
+//   - WhatsApp « Le refermer » reaches the relay as POST /api/wifi/lock/close
+//     signed with the hub's narrow key. The relay runs it only while its core
+//     finds the reserved Wi-Fi open, and reserves it again itself (the
+//     networks back to Allow, the box's rules kept): never the close the hub
+//     sent.
 //
 // The relay's approvals are the box side only: the household's « Autorisé »
 // itself is the hub's inventory (#58), which the hub or the co-owner's app
@@ -56,6 +68,10 @@ const (
 	routeLockAdmit    = RouteWiFiLock + "/admit"
 	routeLockWithdraw = RouteWiFiLock + "/withdraw"
 	routeLockReclose  = RouteWiFiLock + "/reclose"
+	// routeLockAdopt hands the core the household's wish the owner signed,
+	// routeLockReserveAgain is « Le refermer » from WhatsApp (#132).
+	routeLockAdopt        = RouteWiFiLock + "/adopt"
+	routeLockReserveAgain = RouteWiFiLock + "/reserve-again"
 )
 
 // The reserved Wi-Fi as the heartbeat says it.
@@ -69,6 +85,10 @@ const (
 // not know its own address on the box: the reserved Wi-Fi would refuse it,
 // and the household would lose its remote access.
 var ErrRelayUnknown = errors.New("agent: this relay does not know its own address on the box, a reserved Wi-Fi would refuse it")
+
+// ErrNotFoundOpen refuses WhatsApp « Le refermer » while the relay's core
+// does not find the Wi-Fi the household reserved open outside Kergui (#132).
+var ErrNotFoundOpen = errors.New("agent: the household's reserved Wi-Fi is not found open")
 
 // lockState is what the relay knows of the reserved Wi-Fi. The loop and the
 // commands run on the same goroutine, so it needs no lock.
@@ -88,6 +108,13 @@ type lockState struct {
 	// which it did not see arrive. looked: that first look happened.
 	seen   map[string]time.Time
 	looked bool
+	// foundOpen is when the core found the reserved Wi-Fi opened outside
+	// Kergui (RFC 3339, #132), "" when it is not.
+	foundOpen string
+	// wish is the household's wish last handed to the core, wished whether
+	// one was.
+	wish   trust.WiFiIntent
+	wished bool
 }
 
 // noteSeen records the addresses of one device list: an address absent from
@@ -246,6 +273,7 @@ func (a *Agent) dropFromAllowList(ctx context.Context, mac string) {
 // closed again at its deadline, and the state read for the heartbeat, at the
 // snapshots' pace.
 func (a *Agent) maybeWiFiLock(ctx context.Context) {
+	a.adoptWish(ctx)
 	w := a.signedWindow()
 	if w != nil && !a.now().Before(w.Until) && !a.lock.reclosed.Equal(w.Until) {
 		a.recloseWindow(ctx, *w)
@@ -254,6 +282,61 @@ func (a *Agent) maybeWiFiLock(ctx context.Context) {
 		return
 	}
 	a.readLock(ctx)
+}
+
+// adoptWish hands the core the household's wish the owner signed for this
+// box (#132), once per wish. The core keeps the later of its own and this
+// one, and writes nothing on the box. A core without the reserved Wi-Fi
+// (`kergui serve`, #142) answers 501: the wish is not handed again.
+func (a *Agent) adoptWish(ctx context.Context) {
+	w, ok := a.verifier.Policy().Intent(a.boxPin())
+	if !ok || a.lock.wished && sameWish(a.lock.wish, w) {
+		return
+	}
+	body, _ := json.Marshal(map[string]any{"reserved": w.Reserved, "household_aps": w.HouseholdAPs,
+		"visitor_aps": w.VisitorAPs, "visitors_closed": w.VisitorsClosed, "since": w.Since.UTC().Format(time.RFC3339)})
+	status, out := a.call(ctx, http.MethodPost, routeLockAdopt, body)
+	switch {
+	case status == http.StatusNotImplemented:
+		a.log.Infof("agent: this relay cannot watch the reserved Wi-Fi: an opening outside Kergui is not told from here")
+	case status >= 300:
+		a.log.Warnf("agent: the household's wish for the Wi-Fi was not taken: %d %s", status, out)
+		return
+	}
+	a.lock.wish, a.lock.wished = w, true
+	a.lock.readAt = time.Time{} // read the box again with the new wish
+}
+
+func sameWish(a, b trust.WiFiIntent) bool {
+	return a.Box == b.Box && a.Reserved == b.Reserved && a.VisitorsClosed == b.VisitorsClosed && a.Since.Equal(b.Since) &&
+		slices.Equal(a.HouseholdAPs, b.HouseholdAPs) && slices.Equal(a.VisitorAPs, b.VisitorAPs)
+}
+
+// guardHubReserve is WhatsApp « Le refermer » (#132): the relay's core finds
+// the Wi-Fi the household reserved open outside Kergui, read fresh.
+func (a *Agent) guardHubReserve(ctx context.Context) error {
+	if a.readLock(ctx); a.lock.foundOpen == "" {
+		return ErrNotFoundOpen
+	}
+	return nil
+}
+
+// reserveAgain runs « Le refermer » on the core: the networks the household
+// reserved back to Allow, the box's rules kept. The hub's body is not read.
+func (a *Agent) reserveAgain(ctx context.Context) (int, []byte) {
+	status, body := a.call(ctx, http.MethodPost, routeLockReserveAgain, nil)
+	a.lock.readAt = time.Time{}
+	if status >= 300 {
+		return status, body
+	}
+	var out struct {
+		Reserved bool `json:"reserved"`
+	}
+	if json.Unmarshal(body, &out) == nil && !out.Reserved {
+		return http.StatusConflict, refusalCode(ErrNotFoundOpen, "not_found_open")
+	}
+	a.log.Infof("agent: « Le refermer » from WhatsApp: the Wi-Fi is reserved to the house again")
+	return status, body
 }
 
 // recloseWindow closes the networks of the signed window again, once.
@@ -292,7 +375,7 @@ func (a *Agent) readLock(ctx context.Context) string {
 		if !errors.Is(err, errNotImplemented) {
 			a.log.Warnf("agent: reading the reserved Wi-Fi: %v", err)
 		}
-		a.lock.state, a.lock.until = "", time.Time{}
+		a.lock.state, a.lock.until, a.lock.foundOpen = "", time.Time{}, ""
 		return ""
 	}
 	var st struct {
@@ -300,12 +383,21 @@ func (a *Agent) readLock(ctx context.Context) string {
 		Window struct {
 			Until string `json:"until"`
 		} `json:"window"`
+		FoundOpen      bool   `json:"found_open"`
+		FoundOpenSince string `json:"found_open_since"`
 	}
+	a.lock.foundOpen = ""
 	if err := json.Unmarshal(body, &st); err != nil {
 		a.lock.state, a.lock.until = "", time.Time{}
 		return ""
 	}
 	a.lock.state, a.lock.until = LockOpen, time.Time{}
+	if st.State == LockOpen && st.FoundOpen {
+		a.lock.foundOpen = st.FoundOpenSince
+		if _, err := time.Parse(time.RFC3339, st.FoundOpenSince); err != nil {
+			a.lock.foundOpen = a.now().UTC().Format(time.RFC3339)
+		}
+	}
 	switch st.State {
 	case LockClosed:
 		a.lock.state = LockClosed
@@ -320,7 +412,7 @@ func (a *Agent) readLock(ctx context.Context) string {
 		// and the relay has not closed again yet, its deadline passed or
 		// not, or the household's choice.
 		if w := a.signedWindow(); w != nil && !a.lock.reclosed.Equal(w.Until) {
-			a.lock.state, a.lock.until = LockWindow, w.Until
+			a.lock.state, a.lock.until, a.lock.foundOpen = LockWindow, w.Until, ""
 		}
 	default:
 		a.lock.state = ""
@@ -328,10 +420,11 @@ func (a *Agent) readLock(ctx context.Context) string {
 	return a.lock.state
 }
 
-// lockReport is the heartbeat's state and deadline.
-func (a *Agent) lockReport() (string, string) {
+// lockReport is the heartbeat's state, deadline, and since when the
+// reserved Wi-Fi is found open outside Kergui.
+func (a *Agent) lockReport() (state, until, foundOpen string) {
 	if a.lock.state == LockWindow && !a.lock.until.IsZero() {
-		return a.lock.state, a.lock.until.UTC().Format(time.RFC3339)
+		return a.lock.state, a.lock.until.UTC().Format(time.RFC3339), ""
 	}
-	return a.lock.state, ""
+	return a.lock.state, "", a.lock.foundOpen
 }

@@ -38,8 +38,10 @@ func TestWiFiLock_PreviewNamesTheRelays(t *testing.T) {
 }
 
 // TickIfDue is what every device listing runs (the watch service's round,
-// the app back in the foreground): it reaches the box only once an add
-// window is past its deadline, and then closes the Wi-Fi again.
+// the app back in the foreground): it never reaches the box of a Wi-Fi the
+// household left open, reads a reserved one at most once a minute (#132: is
+// it found open?), and closes the Wi-Fi again once an add window is past its
+// deadline.
 func TestWiFiLock_TickIfDueOnlyAtTheDeadline(t *testing.T) {
 	r := newLockRig(t)
 	ctx := context.Background()
@@ -49,10 +51,24 @@ func TestWiFiLock_TickIfDueOnlyAtTheDeadline(t *testing.T) {
 		t.Fatalf("tick on a Wi-Fi never closed = %+v, %v, %d logins", tick, err, r.box.Logins()-logins)
 	}
 	r.close(t)
-	logins = r.box.Logins()
 	r.clock.advance(time.Hour)
-	if tick, err := r.uc.TickIfDue(ctx, r.in); err != nil || tick != (usecase.WiFiTick{}) || r.box.Logins() != logins {
-		t.Fatalf("tick on a closed Wi-Fi = %+v, %v, %d logins; want nothing asked of the box", tick, err, r.box.Logins()-logins)
+	if tick, err := r.uc.TickIfDue(ctx, r.in); err != nil || tick != (usecase.WiFiTick{}) {
+		t.Fatalf("tick on a reserved Wi-Fi = %+v, %v", tick, err)
+	}
+	r.openFromTheBoxPage()
+	r.clock.advance(30 * time.Second)
+	if tick, err := r.uc.TickIfDue(ctx, r.in); err != nil || tick != (usecase.WiFiTick{}) {
+		t.Fatalf("tick 30 s after the last look = %+v, %v; want the box left alone", tick, err)
+	}
+	r.clock.advance(time.Minute)
+	if tick, err := r.uc.TickIfDue(ctx, r.in); err != nil || !tick.FoundOpen || !tick.Alert || tick.Reclosed {
+		t.Fatalf("tick a minute later = %+v, %v; want found open, told", tick, err)
+	}
+	r.box.SetWiFiPolicy(lkAP1, "Allow")
+	r.box.SetWiFiPolicy(lkAP5, "Allow")
+	r.clock.advance(2 * time.Minute)
+	if tick, err := r.uc.TickIfDue(ctx, r.in); err != nil || tick.FoundOpen {
+		t.Fatalf("tick on the box reserved again = %+v, %v", tick, err)
 	}
 
 	if _, err := r.uc.OpenWindow(ctx, r.in); err != nil {

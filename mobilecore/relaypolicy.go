@@ -75,6 +75,7 @@ func (c *Core) SignRelayPolicy(tenantID, bundle, current string) (string, error)
 		return "", nil
 	}
 	window := c.relayWindow(owned.Network.RouterPin)
+	wish := c.relayIntent(owned.Network.RouterPin)
 
 	stored := cur.Version
 	if len(cur.Payload) > 0 {
@@ -83,7 +84,8 @@ func (c *Core) SignRelayPolicy(tenantID, bundle, current string) (string, error)
 			stored = p.Version
 		}
 		if p, err := signed.Open(trust.DomainPolicy, id.Public().SigningKey()); err == nil &&
-			p.TenantID == tenantID && p.Entitlement == token && sameRule(p.AutoReject, rule) && sameWindow(p.WiFiWindow, window) {
+			p.TenantID == tenantID && p.Entitlement == token && sameRule(p.AutoReject, rule) && sameWindow(p.WiFiWindow, window) &&
+			sameIntent(p.WiFiIntent, wish) {
 			return "", nil
 		}
 	}
@@ -91,7 +93,7 @@ func (c *Core) SignRelayPolicy(tenantID, bundle, current string) (string, error)
 	now := c.gate.now()
 	p := trust.Policy{
 		TenantID: tenantID, Version: max(stored, st.PolicyVersion) + 1, IssuedAt: now.UTC(),
-		AutoReject: rule, Entitlement: token, WiFiWindow: window,
+		AutoReject: rule, Entitlement: token, WiFiWindow: window, WiFiIntent: wish,
 	}
 	signed, err := trust.Sign(id, trust.DomainPolicy, p)
 	if err != nil {
@@ -107,8 +109,8 @@ func (c *Core) SignRelayPolicy(tenantID, bundle, current string) (string, error)
 		return "", err
 	}
 	*st = next
-	c.log.Infof("owner: relay policy v%d signed (auto-reject %t, %d accepted, token %t, add window %t)",
-		p.Version, rule.Enabled, len(rule.Accepted), token != "", window != nil)
+	c.log.Infof("owner: relay policy v%d signed (auto-reject %t, %d accepted, token %t, add window %t, reserved %t)",
+		p.Version, rule.Enabled, len(rule.Accepted), token != "", window != nil, wish != nil && wish.Reserved)
 	out, err := json.Marshal(signedJSON{Payload: signed.Payload, Sig: signed.Sig, Version: p.Version})
 	return string(out), err
 }
@@ -180,4 +182,35 @@ func sameWindow(a, b *trust.WiFiWindow) bool {
 		return a == b
 	}
 	return a.Box == b.Box && a.Start.Equal(b.Start) && a.Until.Equal(b.Until) && slices.Equal(a.APs, b.APs)
+}
+
+// relayIntent is the household's wish for the Wi-Fi of the box the core
+// points at (RFC-007 D9, #132), for the household's relay: reserved or open,
+// its networks, since when. The relay keeps the later of its own and this
+// one, so it tells a box opened outside Kergui, and knows what « Le
+// refermer » reserves again. Nil when the household never set one, or the
+// core cannot say.
+func (c *Core) relayIntent(box string) *trust.WiFiIntent {
+	c.mu.RLock()
+	base, demo := c.routerURL, c.demo != nil
+	c.mu.RUnlock()
+	if base == "" || demo || c.wifiLock == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+	defer cancel()
+	intent, err := c.wifiLock.WiFiLockIntent(ctx, usecase.RouterID(base))
+	if err != nil || intent.Since.IsZero() {
+		return nil
+	}
+	return &trust.WiFiIntent{Box: box, Reserved: intent.Closed, HouseholdAPs: intent.HouseholdAPs,
+		VisitorAPs: intent.VisitorAPs, VisitorsClosed: intent.VisitorsClosed, Since: intent.Since.UTC()}
+}
+
+func sameIntent(a, b *trust.WiFiIntent) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Box == b.Box && a.Reserved == b.Reserved && a.VisitorsClosed == b.VisitorsClosed && a.Since.Equal(b.Since) &&
+		slices.Equal(a.HouseholdAPs, b.HouseholdAPs) && slices.Equal(a.VisitorAPs, b.VisitorAPs)
 }

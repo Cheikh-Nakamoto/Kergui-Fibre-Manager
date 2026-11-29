@@ -68,6 +68,49 @@ func TestSignRelayPolicy_CarriesTheAddWindow(t *testing.T) {
 	}
 }
 
+// #132: the owner's core signs its wish for the Wi-Fi — reserved or open,
+// its networks, since when — so the relay keeps the same and tells a box
+// opened outside Kergui. A wish never set is not signed; an unchanged one is
+// not signed again.
+func TestSignRelayPolicy_CarriesTheHouseholdsWish(t *testing.T) {
+	c, clk, _ := lockCore(t)
+	bundle, _ := signBundle(t, c, "T1", nil, map[string]any{"routerPin": pinOfTheBox})
+	first, ok := signPolicy(t, c, "T1", bundle, nil)
+	if !ok {
+		t.Fatal("nothing signed")
+	}
+	if p := openPolicy(t, c, "T1", first); p.WiFiIntent != nil {
+		t.Fatalf("a wish is signed while the household never set one: %+v", p.WiFiIntent)
+	}
+
+	closeWiFi(t, c)
+	second, ok := signPolicy(t, c, "T1", bundle, &first)
+	if !ok {
+		t.Fatal("the reservation did not move the policy")
+	}
+	p := openPolicy(t, c, "T1", second)
+	w, ok := p.Intent(pinOfTheBox)
+	if !ok || !w.Reserved || !w.Since.Equal(clk.now()) || !slices.Equal(w.HouseholdAPs, []string{lockAP1, lockAP5}) {
+		t.Fatalf("signed wish = %+v, %v", p.WiFiIntent, ok)
+	}
+	if _, ok := signPolicy(t, c, "T1", bundle, &second); ok {
+		t.Fatal("an unchanged wish was signed again")
+	}
+
+	clk.set(clk.now().Add(time.Hour))
+	if status, body := call(t, c, "POST", "/api/wifi/lock/open", ""); status != http.StatusOK {
+		t.Fatalf("open = %d %s", status, body)
+	}
+	third, ok := signPolicy(t, c, "T1", bundle, &second)
+	if !ok {
+		t.Fatal("« Rouvrir » did not move the policy")
+	}
+	opened := openPolicy(t, c, "T1", third)
+	if w, ok := opened.Intent(pinOfTheBox); !ok || w.Reserved || !w.Since.Equal(clk.now()) {
+		t.Fatalf("signed wish after « Rouvrir » = %+v, %v", w, ok)
+	}
+}
+
 // The relay marks itself in the device list it signs; the owner's core,
 // once it checked the signature, keeps that address among the household's
 // relays for the box, so « Réserver à la maison » lets the relay in.

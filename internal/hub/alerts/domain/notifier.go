@@ -144,6 +144,11 @@ const (
 	// of the alert answered, so none of them is signalled again (issue #58).
 	// The alerts teach "OK" only.
 	KeywordApprove
+	// KeywordReserveAgain is "REFERMER" (also "LE REFERMER", the app's
+	// button, and "FERMER"): reserve the household's Wi-Fi to the house
+	// again after it was opened outside Kergui (#132). It answers no alert:
+	// the household's relay says the Wi-Fi is found open.
+	KeywordReserveAgain
 )
 
 // Intent is what an inbound message asks for.
@@ -176,6 +181,14 @@ func ReadIntent(text string) Intent {
 	case "OK", "AUTORISER", "AUTORISE", "AUTORISÉ", "APPROUVER", "APPROUVE", "APPROUVÉ":
 		if len(fields) == 1 {
 			return Intent{Keyword: KeywordApprove}
+		}
+	case "REFERMER", "FERMER":
+		if len(fields) == 1 {
+			return Intent{Keyword: KeywordReserveAgain}
+		}
+	case "LE":
+		if len(fields) == 2 && fields[1] == "REFERMER" {
+			return Intent{Keyword: KeywordReserveAgain}
 		}
 	}
 	var choices []int

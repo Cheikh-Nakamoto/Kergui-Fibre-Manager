@@ -91,6 +91,9 @@ type heartbeatRequest struct {
 	// 3339) when it says window (RFC-007 D9, #109).
 	WiFiLock      string `json:"wifiLock"`
 	WiFiLockUntil string `json:"wifiLockUntil"`
+	// WiFiLockFoundOpen is since when the relay's core finds the reserved
+	// Wi-Fi opened outside Kergui (RFC 3339, #132).
+	WiFiLockFoundOpen string `json:"wifiLockFoundOpen"`
 }
 
 type heartbeatResponse struct {
@@ -116,6 +119,7 @@ func (h *Handler) heartbeat(w http.ResponseWriter, r *http.Request) {
 		SSID: req.WiFi.SSID, BSSID: req.WiFi.BSSID, RouterPin: req.RouterIdentity.Pin,
 		LANIP: req.LANIP, Version: req.Version, Released: req.Released, AutoReject: req.AutoReject,
 		Paused: req.Paused, WiFiLock: wifiLockState(req.WiFiLock), WiFiLockUntil: stampOrZero(req.WiFiLockUntil),
+		WiFiFoundOpen: stampOrZero(req.WiFiLockFoundOpen),
 	})
 	if err != nil {
 		response.Error(w, mapErr(err))

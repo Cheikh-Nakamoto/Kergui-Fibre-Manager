@@ -78,6 +78,11 @@ func TestReadIntent(t *testing.T) {
 		{name: "nothing", text: "   ", want: KeywordNone},
 		{name: "zero is not a device", text: "0", want: KeywordNone},
 		{name: "a number nobody would be shown", text: "100", want: KeywordNone},
+		// #132: « Le refermer » on the Wi-Fi opened outside Kergui.
+		{name: "reserve again", text: "REFERMER", want: KeywordReserveAgain},
+		{name: "reserve again, as the app says it", text: "le refermer", want: KeywordReserveAgain},
+		{name: "reserve again, short", text: "Fermer", want: KeywordReserveAgain},
+		{name: "refermer inside a sentence", text: "refermer la porte", want: KeywordNone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := ReadIntent(tc.text)

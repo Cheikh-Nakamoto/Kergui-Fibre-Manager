@@ -22,6 +22,8 @@ func TestAPI_WiFiLockWithoutTheUseCase(t *testing.T) {
 		{"POST", "/api/wifi/lock/admit", `{"mac":"ac:bb:cc:00:00:11"}`},
 		{"POST", "/api/wifi/lock/withdraw", `{"mac":"ac:bb:cc:00:00:11"}`},
 		{"POST", "/api/wifi/lock/reclose", `{"aps":["DEV.WIFI.AP1"]}`},
+		{"POST", "/api/wifi/lock/adopt", `{"reserved":true,"since":"2026-11-29T10:00:00Z"}`},
+		{"POST", "/api/wifi/lock/reserve-again", ""},
 	} {
 		if code, body := send(t, tc.method, api.URL+tc.path, tc.body); code != http.StatusNotImplemented {
 			t.Errorf("%s %s = %d %v, want 501", tc.method, tc.path, code, body)

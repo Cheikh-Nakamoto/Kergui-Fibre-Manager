@@ -257,9 +257,20 @@ func (a *Agent) run(ctx context.Context, q *queuedCommand) (int, []byte) {
 			return http.StatusForbidden, refusalCode(err, approvalRefusalCode(err))
 		}
 	}
+	// The hub's narrow key asking for a reservation is WhatsApp « Le
+	// refermer » (#132): only while the core finds the Wi-Fi the household
+	// reserved open outside Kergui. Its body is never read, a preview
+	// included: the relay reserves the Wi-Fi again itself.
+	hubReserve := rt.kind == kindLockClose && a.verifier.IsHubBlock(cmd.KeyID)
+	if hubReserve {
+		if err := a.guardHubReserve(ctx); err != nil {
+			a.log.Warnf("agent: %v", err)
+			return http.StatusConflict, refusalCode(err, "not_found_open")
+		}
+	}
 	// Fail closed for writes only (#96): an unvalidated read cannot harm the
 	// box, while an unvalidated write might do something other than asked.
-	if rt.op != "" && cmd.Method != http.MethodGet && !isPreview(rt, q.Body) {
+	if rt.op != "" && cmd.Method != http.MethodGet && (hubReserve || !isPreview(rt, q.Body)) {
 		if err := a.requireVerified(ctx, rt.op); err != nil {
 			a.log.Warnf("agent: %v", err)
 			return http.StatusNotImplemented, refusalCode(err, "unverified")
@@ -282,6 +293,9 @@ func (a *Agent) run(ctx context.Context, q *queuedCommand) (int, []byte) {
 	case kindRestore:
 		return a.restoreInternet(ctx, q.Body)
 	case kindLockClose:
+		if hubReserve {
+			return a.reserveAgain(ctx)
+		}
 		if !isPreview(rt, q.Body) {
 			if err := a.guardRelayKnown(ctx); err != nil {
 				a.log.Warnf("agent: %v", err)

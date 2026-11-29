@@ -72,6 +72,11 @@ type heartbeatRequest struct {
 	// heartbeat.
 	WiFiLock      string `json:"wifiLock,omitempty"`
 	WiFiLockUntil string `json:"wifiLockUntil,omitempty"`
+	// WiFiLockFoundOpen is since when the household's reserved Wi-Fi is
+	// found open outside Kergui (RFC 3339, #132): the hub tells the
+	// household once per opening. Omitted otherwise, so an older hub still
+	// reads the heartbeat while nothing was opened.
+	WiFiLockFoundOpen string `json:"wifiLockFoundOpen,omitempty"`
 }
 
 type heartbeatResponse struct {

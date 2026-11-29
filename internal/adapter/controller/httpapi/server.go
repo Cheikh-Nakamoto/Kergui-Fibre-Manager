@@ -156,6 +156,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/wifi/lock/admit", s.wifiLockAdmit)
 	mux.HandleFunc("POST /api/wifi/lock/withdraw", s.wifiLockWithdraw)
 	mux.HandleFunc("POST /api/wifi/lock/reclose", s.wifiLockReclose)
+	// The household's wish the owner signed, and « Le refermer » from
+	// WhatsApp (#132).
+	mux.HandleFunc("POST /api/wifi/lock/adopt", s.wifiLockAdopt)
+	mux.HandleFunc("POST /api/wifi/lock/reserve-again", s.wifiLockReserveAgain)
 	mux.HandleFunc("GET /api/wifi/ssids", s.wifiSSIDs)
 	mux.HandleFunc("PATCH /api/wifi/ssids/{id}", s.updateWiFiSSID)
 	mux.HandleFunc("GET /api/autoreject", s.autoRejectStatus)

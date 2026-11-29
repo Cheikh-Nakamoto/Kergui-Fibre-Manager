@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/domain"
 )
@@ -158,22 +159,74 @@ func (uc *WiFiLock) EndWindowOn(ctx context.Context, in MACFilterInput, aps []st
 	if err != nil {
 		return false, err
 	}
-	targets := s.relayAPs(aps, domain.WiFiModeDisabled)
-	if len(aps) == 0 || len(targets) == 0 {
+	if len(aps) == 0 {
 		return false, nil
 	}
-	me, ok, err := selfDevice(ctx, uc.self, s.gw, s.baseURL)
+	targets, err := uc.allowAgain(ctx, s, aps, "Fenêtre d'ajout terminée")
+	if err != nil || len(targets) == 0 {
+		return false, err
+	}
+	if !s.intent.WindowUntil.IsZero() {
+		if err := uc.store.SaveWiFiLockIntent(ctx, s.routerID, s.intent.EndWindow()); err != nil {
+			return true, err
+		}
+	}
+	uc.log.Infof("Ajout d'appareil terminé : Wi-Fi réservé à la maison à nouveau sur %s", s.names(targets))
+	return true, nil
+}
+
+// ReserveAgain is « Le refermer » on WhatsApp (#132), run by the relay: the
+// Wi-Fi the household reserved, found open outside Kergui, goes back to
+// Allow on its networks still open (Disabled), the rules the box keeps, the
+// relay itself first in them. The relay knows no approvals, so it never
+// rebuilds the list. False: the household's Wi-Fi is not found open (not
+// reserved, reserved again, or a window explains it), nothing is written.
+func (uc *WiFiLock) ReserveAgain(ctx context.Context, in MACFilterInput) (bool, error) {
+	s, err := uc.session(ctx, in)
 	if err != nil {
 		return false, err
 	}
+	now := uc.clock.Now()
+	if s.intent.WindowOpen(now) || s.intent.WindowDue(now) {
+		return false, nil
+	}
+	w, key, err := uc.watched(ctx, s)
+	if err != nil || !w.intent.Closed || w.boxClosed() {
+		return false, err
+	}
+	targets, err := uc.allowAgain(ctx, w, w.closedAPs(), "« Le refermer »")
+	if err != nil || len(targets) == 0 {
+		return false, err
+	}
+	intent := w.intent
+	intent.FoundOpen = time.Time{}
+	if err := uc.store.SaveWiFiLockIntent(ctx, key, intent); err != nil {
+		return true, err
+	}
+	uc.log.Infof("« Le refermer » : Wi-Fi réservé à la maison à nouveau sur %s", s.names(targets))
+	return true, nil
+}
+
+// allowAgain puts the networks of aps still open (Disabled) back to Allow,
+// their rules kept, with this device (the relay) in them first, and returns
+// them; none when none was open.
+func (uc *WiFiLock) allowAgain(ctx context.Context, s *lockSession, aps []string, what string) ([]string, error) {
+	targets := s.relayAPs(aps, domain.WiFiModeDisabled)
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	me, ok, err := selfDevice(ctx, uc.self, s.gw, s.baseURL)
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
-		uc.log.Warnf("Fenêtre d'ajout terminée, mais le relais ne se trouve pas sur la box : le Wi-Fi reste ouvert")
-		return false, &domain.SelfLockoutError{Reason: domain.SelfLockoutAllowList}
+		uc.log.Warnf("%s, mais le relais ne se trouve pas sur la box : le Wi-Fi reste ouvert", what)
+		return nil, &domain.SelfLockoutError{Reason: domain.SelfLockoutAllowList}
 	}
 	set, everywhere := s.listed(targets, me.MAC)
 	if everywhere {
 		if err := s.box.CheckModeSwitch(targets, domain.WiFiModeAllow); err != nil {
-			return false, err
+			return nil, err
 		}
 		err = s.al.SetWiFiMode(ctx, targets, domain.WiFiModeAllow)
 	} else {
@@ -185,13 +238,34 @@ func (uc *WiFiLock) EndWindowOn(ctx context.Context, in MACFilterInput, aps []st
 	}
 	if err != nil {
 		uc.log.Warnf("Le Wi-Fi n'a pas pu être réservé à nouveau : %v", err)
+		return nil, err
+	}
+	return targets, nil
+}
+
+// AdoptIntent is the relay taking the household's wish the owner signed in
+// the relay policy (RFC-007 D9, #132): reserved or open, its networks, since
+// when. It is kept beside the relay's own intent (wishKey), the later one of
+// the two deciding whether a box found open is told (watched). Nothing else
+// reads it: a block through the relay stays the relay's own (#109), and the
+// box is never written: a wish to reserve a box the relay finds open is
+// « found open » at its next round, which tells the household. True: the
+// wish changed.
+func (uc *WiFiLock) AdoptIntent(ctx context.Context, baseURL string, w domain.WiFiLockIntent) (bool, error) {
+	key := wishKey(RouterID(baseURL))
+	cur, err := uc.store.WiFiLockIntent(ctx, key)
+	if err != nil || w.Since.IsZero() || !cur.Since.IsZero() && !w.Since.After(cur.Since) {
 		return false, err
 	}
-	if !s.intent.WindowUntil.IsZero() {
-		if err := uc.store.SaveWiFiLockIntent(ctx, s.routerID, s.intent.EndWindow()); err != nil {
-			return true, err
-		}
+	next := domain.WiFiLockIntent{Closed: w.Closed, HouseholdAPs: w.HouseholdAPs, VisitorAPs: w.VisitorAPs,
+		VisitorsClosed: w.VisitorsClosed, Since: w.Since}
+	if err := uc.store.SaveWiFiLockIntent(ctx, key, next); err != nil {
+		return false, err
 	}
-	uc.log.Infof("Ajout d'appareil terminé : Wi-Fi réservé à la maison à nouveau sur %s", s.names(targets))
+	if next.Closed {
+		uc.log.Infof("Le propriétaire a réservé le Wi-Fi à la maison : le relais le surveille")
+	} else {
+		uc.log.Infof("Le propriétaire a rouvert le Wi-Fi avec le mot de passe : le relais le laisse ainsi")
+	}
 	return true, nil
 }

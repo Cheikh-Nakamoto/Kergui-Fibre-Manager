@@ -150,7 +150,7 @@ function core(b: Partial<Box> = {}) {
         full: null,
         closed: !body.preview,
       };
-      if (!body.preview && box.lock !== 'unsupported') box.lock = { ...box.lock, state: 'closed', intended: true };
+      if (!body.preview && box.lock !== 'unsupported') box.lock = { ...box.lock, state: 'closed', intended: true, found_open: false, found_open_since: '' };
       return ok(p);
     }
     if (method === 'POST' && path === '/api/wifi/lock/open') {
@@ -301,6 +301,75 @@ describe('the card in the Wi-Fi tab: the box’s state in words (R2, R3, R12, #1
     const r = await render(<WiFi />);
     await settle(() => !!byId(r, 'lock-ended'));
     expect(texts(byId(r, 'lock-ended')).join('')).toBe('L’ajout est terminé : réservez à nouveau votre Wi-Fi à la maison.');
+    expect(byId(r, 'lock-found-open')).toBeUndefined();
+  });
+});
+
+// #132: reserved by the household, opened on the box's page or by a phone at
+// home. Kergui does not close it on its own: it asks, and « Le refermer »
+// is the reservation again, after its preview, with the household's choices.
+describe('the Wi-Fi opened outside Kergui: « Le refermer ? » (#132)', () => {
+  const foundOpen = () =>
+    lockStatus({ state: 'open', intended: true, found_open: true, found_open_since: '2026-11-29T10:00:00Z', visitor_aps: [], visitors_closed: false });
+
+  it('the card says it, with « Le refermer », and nothing is written', async () => {
+    core({ lock: foundOpen() });
+    const r = await render(<WiFi />);
+    await settle(() => !!byId(r, 'lock-found-open'));
+    expect(texts(byId(r, 'lock-state'))).toEqual(['Ouvert avec mot de passe']);
+    expect(texts(byId(r, 'lock-found-open')).join('')).toBe('Le Wi-Fi a été ouvert en dehors de Kergui. Le refermer ?');
+    expect(text(r)).toContain('Kergui ne le referme pas tout seul. En attendant, le rejet automatique reprend s’il est activé.');
+    expect(byId(r, 'lock-ended')).toBeUndefined();
+    expect(byId(r, 'lock-reclose')).toBeDefined();
+    expect(calls('POST', '/api/wifi/lock/close')).toHaveLength(0);
+  });
+
+  it('« Le refermer »: the preview, one confirmation, then the box is reserved again', async () => {
+    core({ lock: foundOpen() });
+    sayYes();
+    const r = await render(<WiFi />);
+    await settle(() => !!byId(r, 'lock-reclose'));
+    await press(byId(r, 'lock-reclose'));
+    await settle(() => calls('POST', '/api/wifi/lock/close').some(([, , b]) => !JSON.parse(b).preview));
+    const bodies = calls('POST', '/api/wifi/lock/close').map(([, , b]) => JSON.parse(b));
+    expect(bodies[0]).toEqual({ preview: true, visitor_aps: [], visitors_closed: false });
+    expect(bodies[bodies.length - 1]).toEqual({ visitor_aps: [], visitors_closed: false });
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert.mock.calls[0][0]).toBe('Réserver votre Wi-Fi à la maison ?');
+    await settle(() => texts(byId(r, 'lock-state')).join('') === 'Réservé à la maison');
+    expect(byId(r, 'lock-found-open')).toBeUndefined();
+  });
+
+  it('this phone not on the box: « Le refermer » says why, and writes nothing', async () => {
+    core({ lock: foundOpen(), self: '' });
+    const r = await render(<WiFi />);
+    await settle(() => !!byId(r, 'lock-reclose'));
+    await press(byId(r, 'lock-reclose'));
+    await settle(() => !!byId(r, 'lock-reclose-why'));
+    expect(texts(byId(r, 'lock-reclose-why')).join('')).toBe('Autorisez d’abord ce téléphone : Kergui ne le trouve pas sur la box.');
+    expect(calls('POST', '/api/wifi/lock/close').every(([, , b]) => JSON.parse(b).preview === true)).toBe(true);
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('without Max: the cadenas and the neutral sentence, nothing else (R1)', async () => {
+    core({ lock: foundOpen() });
+    tier('basic');
+    const r = await render(<WiFi />);
+    await settle(() => !!byId(r, 'lock-reclose-locked'));
+    expect(texts(byId(r, 'lock-reclose-locked'))).toEqual(['Pas disponible pour votre compte']);
+    await press(byId(r, 'lock-reclose'));
+    await settle();
+    expect(alert).toHaveBeenCalledWith('Le refermer', NEUTRAL, expect.anything());
+    expect(calls('POST', '/api/wifi/lock/close')).toHaveLength(0);
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(text(r)).not.toMatch(/prix|payer|abonne|offre/i);
+  });
+
+  it('auto-reject says it runs again, not paused', async () => {
+    core({ lock: foundOpen() });
+    const r = await render(<AutoRejectScreen />);
+    await settle(() => !!byId(r, 'auto-reject-middle'));
+    expect(byId(r, 'auto-reject-paused')).toBeUndefined();
   });
 });
 

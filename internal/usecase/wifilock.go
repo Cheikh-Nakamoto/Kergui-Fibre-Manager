@@ -22,7 +22,8 @@ import (
 // relays and the Owner phones are always in the allow list; the places are
 // checked before any write; the add window's deadline is stored, and the
 // next one to reach the box after it closes the Wi-Fi again; a box found
-// open without a window is never closed by kergui. The adapter
+// open without a window is never closed by kergui: the household is told
+// once per opening, and auto-reject runs meanwhile (#132). The adapter
 // (port.WiFiAllowList) owns the box's ordering and the rollback.
 //
 // The approvals themselves (« Autorisé ») are kept by the host (#58): SetTrust
@@ -42,9 +43,16 @@ type WiFiLock struct {
 	spawn     func(func())
 
 	mu        sync.Mutex
-	restoring map[string]bool // boxes whose refusals are being written back
-	foundOpen map[string]bool // boxes found open without a window, journaled
+	restoring map[string]bool      // boxes whose refusals are being written back
+	looked    map[string]time.Time // when TickIfDue last read each reserved box
+	// noted serialises the « found open » bookkeeping, so that two rounds
+	// at once tell the household once.
+	noted sync.Mutex
 }
+
+// WiFiLookEvery is how often the rounds read a reserved box, to see whether
+// it was opened outside Kergui (#132).
+const WiFiLookEvery = time.Minute
 
 // The state the Wi-Fi button shows (RFC-007 D12), from what the box says.
 const (
@@ -59,7 +67,7 @@ func NewWiFiLock(f port.RouterFactory, v port.CredentialVault, d port.DiscoveryP
 	c port.Clock, l port.Logger) *WiFiLock {
 	return &WiFiLock{factory: f, vault: v, disco: d, store: store, clock: c, log: l,
 		spawn:     func(f func()) { go f() },
-		restoring: map[string]bool{}, foundOpen: map[string]bool{}}
+		restoring: map[string]bool{}, looked: map[string]time.Time{}}
 }
 
 // WithSelf finds the device running Kergui at the address self gives: it is
@@ -392,7 +400,6 @@ func (uc *WiFiLock) Close(ctx context.Context, in WiFiCloseInput) (WiFiLockPrevi
 	if err := uc.store.SaveWiFiLockIntent(ctx, s.routerID, intent); err != nil {
 		return p, err
 	}
-	uc.setFoundOpen(s.routerID, false)
 	uc.log.Infof("Wi-Fi fermé : %d appareil(s) autorisé(s) sur %s ; les autres en sont retirés dans moins d'une minute",
 		len(target.MACs), s.names(p.ClosedAPs))
 	return p, nil
@@ -429,12 +436,11 @@ func (uc *WiFiLock) Open(ctx context.Context, in MACFilterInput) (WiFiOpenResult
 		}
 	}
 	intent := s.intent.EndWindow()
-	intent.Closed, intent.Since = false, uc.clock.Now()
+	intent.Closed, intent.Since, intent.FoundOpen = false, uc.clock.Now(), time.Time{}
 	if err := uc.store.SaveWiFiLockIntent(ctx, s.routerID, intent); err != nil {
 		return WiFiOpenResult{}, err
 	}
 	s.intent = intent
-	uc.setFoundOpen(s.routerID, false)
 	uc.log.Infof("Wi-Fi ouvert : tout appareil qui a le mot de passe peut se connecter")
 
 	m, err := uc.members(ctx, s)
@@ -621,13 +627,32 @@ func (uc *WiFiLock) reclose(ctx context.Context, s *lockSession, line string) er
 }
 
 // TickIfDue is Tick for whoever lists the devices (the phone's watch
-// service, the app back in the foreground): it reaches the box only once an
-// add window is past its deadline (stored in the database, so a killed app
-// closes it again on its next start).
+// service, the app back in the foreground, the relay): it reaches the box
+// once an add window is past its deadline (stored in the database, so a
+// killed app closes it again on its next start), and reads a reserved box at
+// most every WiFiLookEvery otherwise, to see it opened outside Kergui
+// (#132). A Wi-Fi the household left open is never read.
 func (uc *WiFiLock) TickIfDue(ctx context.Context, in MACFilterInput) (WiFiTick, error) {
-	intent, err := uc.store.WiFiLockIntent(ctx, RouterID(in.BaseURL))
-	if err != nil || !intent.WindowDue(uc.clock.Now()) {
+	routerID := RouterID(in.BaseURL)
+	intent, err := uc.store.WiFiLockIntent(ctx, routerID)
+	if err != nil {
 		return WiFiTick{}, err
+	}
+	now := uc.clock.Now()
+	if reserved, err := uc.reservedHere(ctx, routerID, intent); err != nil || !reserved {
+		return WiFiTick{}, err
+	}
+	if !intent.WindowDue(now) {
+		uc.mu.Lock()
+		last, ok := uc.looked[routerID]
+		due := !ok || now.Sub(last) >= WiFiLookEvery || now.Before(last)
+		if due {
+			uc.looked[routerID] = now
+		}
+		uc.mu.Unlock()
+		if !due {
+			return WiFiTick{}, nil
+		}
 	}
 	return uc.Tick(ctx, in)
 }
@@ -650,18 +675,30 @@ func (uc *WiFiLock) Tracks(ctx context.Context, baseURL string, mac domain.MAC) 
 type WiFiTick struct {
 	// Reclosed: an add window was over, the Wi-Fi is closed again.
 	Reclosed bool
-	// FoundOpen: closed by the household, found open without a window.
+	// FoundOpen: closed by the household, found open without a window nor
+	// a Kergui action to explain it (#132).
 	FoundOpen bool
+	// Alert: that opening is new, the household is to be told now: « Le
+	// Wi-Fi a été ouvert en dehors de Kergui. Le refermer ? ». Once per
+	// opening, a restarted core included.
+	Alert bool
 }
 
 // Tick is one round of whoever polls the box (the relay, the phone's watch
 // service, the app back in the foreground; RFC-007 D4). An add window past
-// its deadline is closed again; a box the household closed and that is found
-// open without a window is written in the journal once, and never closed by
-// kergui. An open Wi-Fi does not reach the box.
+// its deadline is closed again. A box the household closed and that is found
+// open without a window is never closed by kergui (#132): the opening is
+// stored and written in the journal once, the household told once
+// (WiFiTick.Alert), and auto-reject runs again until the Wi-Fi is reserved
+// again, by « Le refermer » (Close) or on the box. An open Wi-Fi does not
+// reach the box.
 func (uc *WiFiLock) Tick(ctx context.Context, in MACFilterInput) (WiFiTick, error) {
-	intent, err := uc.store.WiFiLockIntent(ctx, RouterID(in.BaseURL))
-	if err != nil || !intent.Closed || intent.WindowOpen(uc.clock.Now()) {
+	routerID := RouterID(in.BaseURL)
+	intent, err := uc.store.WiFiLockIntent(ctx, routerID)
+	if err != nil {
+		return WiFiTick{}, err
+	}
+	if reserved, err := uc.reservedHere(ctx, routerID, intent); err != nil || !reserved {
 		return WiFiTick{}, err
 	}
 	s, err := uc.session(ctx, in)
@@ -674,32 +711,84 @@ func (uc *WiFiLock) Tick(ctx context.Context, in MACFilterInput) (WiFiTick, erro
 		}
 		return WiFiTick{Reclosed: true}, nil
 	}
-	if s.boxClosed() {
-		uc.setFoundOpen(s.routerID, false)
+	w, key, err := uc.watched(ctx, s)
+	if err != nil || !w.intent.Closed {
+		return WiFiTick{}, err
+	}
+	return uc.noteFoundOpen(ctx, w, key, !w.boxClosed())
+}
+
+// wishKey is where a relay's core keeps the household's wish the owner's
+// phone signed (AdoptIntent, #132), beside its own intent: only the « found
+// open » watch reads it. The relay's own intent — what Tracks, SetTrust and
+// auto-reject read — stays what the relay itself did, so a block through
+// the relay never rebuilds the allow list from the relay's approvals.
+func wishKey(routerID string) string { return routerID + "#owner-wish" }
+
+// reservedHere reports whether the box's Wi-Fi is reserved to the house as
+// far as this core knows, with no add window running: its own intent, or
+// the owner's signed wish when that is later (a relay's core).
+func (uc *WiFiLock) reservedHere(ctx context.Context, routerID string, own domain.WiFiLockIntent) (bool, error) {
+	if own.Closed {
+		return !own.WindowOpen(uc.clock.Now()), nil
+	}
+	wish, err := uc.store.WiFiLockIntent(ctx, wishKey(routerID))
+	return err == nil && wish.Closed && wish.Since.After(own.Since), err
+}
+
+// watched is the wish an open box is judged against (#132), with the key it
+// is stored under: this core's own intent, or the owner's signed wish when
+// it is later and no add window of this core's runs. s is copied, the box
+// as read.
+func (uc *WiFiLock) watched(ctx context.Context, s *lockSession) (*lockSession, string, error) {
+	wish, err := uc.store.WiFiLockIntent(ctx, wishKey(s.routerID))
+	if err != nil {
+		return s, s.routerID, err
+	}
+	if !wish.Since.IsZero() && wish.Since.After(s.intent.Since) && s.intent.WindowUntil.IsZero() {
+		w := *s
+		w.intent = wish
+		return &w, wishKey(s.routerID), nil
+	}
+	return s, s.routerID, nil
+}
+
+// noteFoundOpen keeps what the box says of a Wi-Fi the household reserved
+// and no add window explains (#132): open, the opening is stored under key,
+// journaled and told once (Alert); reserved again (on the box's page too),
+// it is over. The wish is read again under the lock, so two rounds at once
+// tell once.
+func (uc *WiFiLock) noteFoundOpen(ctx context.Context, s *lockSession, key string, open bool) (WiFiTick, error) {
+	uc.noted.Lock()
+	defer uc.noted.Unlock()
+	cur, err := uc.store.WiFiLockIntent(ctx, key)
+	if err != nil {
+		return WiFiTick{FoundOpen: open}, err
+	}
+	if !cur.Closed || cur.WindowOpen(uc.clock.Now()) || cur.WindowDue(uc.clock.Now()) {
+		return WiFiTick{}, nil // Kergui changed it meanwhile: its own doing
+	}
+	switch {
+	case !open && cur.FoundOpen.IsZero(), open && !cur.FoundOpen.IsZero():
+		s.intent = cur
+		return WiFiTick{FoundOpen: open}, nil
+	case !open:
+		cur.FoundOpen = time.Time{}
+		if err := uc.store.SaveWiFiLockIntent(ctx, key, cur); err != nil {
+			return WiFiTick{}, err
+		}
+		s.intent = cur
+		uc.log.Infof("Wi-Fi de nouveau réservé à la maison sur la box : le rejet automatique se met en pause")
 		return WiFiTick{}, nil
 	}
-	uc.noteFoundOpen(s)
-	return WiFiTick{FoundOpen: true}, nil
-}
-
-func (uc *WiFiLock) noteFoundOpen(s *lockSession) {
-	uc.mu.Lock()
-	seen := uc.foundOpen[s.routerID]
-	uc.foundOpen[s.routerID] = true
-	uc.mu.Unlock()
-	if !seen {
-		uc.log.Warnf("Wi-Fi trouvé ouvert sans fenêtre d'ajout (box remise à zéro, ou changée depuis sa page) : Kergui ne le referme pas de lui-même")
+	cur.FoundOpen = uc.clock.Now()
+	if err := uc.store.SaveWiFiLockIntent(ctx, key, cur); err != nil {
+		return WiFiTick{FoundOpen: true}, err
 	}
-}
-
-func (uc *WiFiLock) setFoundOpen(routerID string, v bool) {
-	uc.mu.Lock()
-	defer uc.mu.Unlock()
-	if v {
-		uc.foundOpen[routerID] = true
-	} else {
-		delete(uc.foundOpen, routerID)
-	}
+	s.intent = cur
+	uc.log.Warnf("Le Wi-Fi a été ouvert en dehors de Kergui (page de la box, ou un téléphone à la maison) : " +
+		"Kergui ne le referme pas de lui-même et propose « Le refermer » ; le rejet automatique reprend en attendant")
+	return WiFiTick{FoundOpen: true, Alert: true}, nil
 }
 
 func (uc *WiFiLock) setRestoring(routerID string, v bool) {
@@ -734,8 +823,11 @@ type WiFiLockStatus struct {
 	Allowed     int
 	Places      int
 	PlacesKnown bool
-	// FoundOpen: the household closed it, the box is open with no window.
-	FoundOpen bool
+	// FoundOpen: the household closed it, the box is open with no window
+	// nor Kergui action to explain it (#132); FoundOpenSince is when Kergui
+	// first saw it so.
+	FoundOpen      bool
+	FoundOpenSince time.Time
 	// Closed and Since are the stored intent: the household closed its
 	// Wi-Fi, and when it last closed or opened it.
 	Closed bool
@@ -744,7 +836,8 @@ type WiFiLockStatus struct {
 	Cut []domain.MAC
 }
 
-// Status reads the box and the stored intent. It writes nothing.
+// Status reads the box and the stored intent. It writes nothing on the box;
+// a box found open outside Kergui, or reserved again, is noted as Tick does.
 func (uc *WiFiLock) Status(ctx context.Context, in MACFilterInput) (WiFiLockStatus, error) {
 	s, err := uc.session(ctx, in)
 	if err != nil {
@@ -777,9 +870,19 @@ func (uc *WiFiLock) Status(ctx context.Context, in MACFilterInput) (WiFiLockStat
 		st.State = WiFiStateClosed
 	default:
 		st.State = WiFiStateOpen
-		st.FoundOpen = s.intent.Closed && !s.intent.WindowDue(now)
-		if st.FoundOpen {
-			uc.noteFoundOpen(s)
+	}
+	if st.State == WiFiStateOpen || st.State == WiFiStateClosed {
+		w, key, err := uc.watched(ctx, s)
+		if err == nil && w.intent.Closed && !w.intent.WindowDue(now) {
+			var tick WiFiTick
+			tick, err = uc.noteFoundOpen(ctx, w, key, st.State == WiFiStateOpen && !w.boxClosed())
+			st.FoundOpen = tick.FoundOpen
+			if st.FoundOpen {
+				st.FoundOpenSince = w.intent.FoundOpen
+			}
+		}
+		if err != nil {
+			uc.log.Warnf("Ouverture du Wi-Fi en dehors de Kergui pas notée : %v", err)
 		}
 	}
 	return st, nil

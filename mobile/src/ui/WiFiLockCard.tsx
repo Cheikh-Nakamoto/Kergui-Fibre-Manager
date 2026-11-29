@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Card, Modal, Portal, Switch, Text, useTheme } from 'react-native-paper';
 
+import { api } from '../core/client';
 import type { Device, WiFiLockCloseRequest, WiFiLockStatus } from '../core/types';
 import { useDevices, useRemoteMode } from '../features/queries';
 import {
@@ -80,6 +81,7 @@ export function WiFiLockCard() {
               {t('lock.ended')}
             </Text>
           ) : null}
+          {v.foundOpen ? <FoundOpen status={s} /> : null}
           <View style={styles.row}>
             <Button mode="contained" icon="tune-variant" onPress={panel.show} testID="lock-manage">
               {t('lock.manage')}
@@ -94,6 +96,80 @@ export function WiFiLockCard() {
         </Card.Content>
       </KCard>
       {panel.open ? <LockPanel status={s} view={v} onClose={panel.hide} /> : null}
+    </View>
+  );
+}
+
+/**
+ * Reserved, then opened outside Kergui: the box's page, a phone at home
+ * (#132, the owner's decision on #106). Kergui never closes it on its own:
+ * it asks, and « Le refermer » is the reservation again — its preview, the
+ * one confirmation, then the close — with the household's own choices of
+ * visitors' networks. Max, like any reservation; the cadenas opens nothing.
+ */
+function FoundOpen({ status }: { status: WiFiLockStatus }) {
+  const act = useLockAction();
+  const mode = useRemoteMode();
+  const { guard, can } = useGate();
+  const [why, setWhy] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [failed, setFailed] = useState<unknown>(null);
+  const reclose = () =>
+    guard(
+      'wifi_lock',
+      async () => {
+        const req: WiFiLockCloseRequest = { visitor_aps: status.visitor_aps, visitors_closed: status.visitors_closed };
+        setWhy(null);
+        setFailed(null);
+        setChecking(true);
+        try {
+          const p = await api.wifiLockPreview(req);
+          const check = reserveCheck(p, { viaRelay: false, hasRelay: !!mode.household });
+          if (!check.ok) {
+            setWhy(check.why);
+            return;
+          }
+          const yes = await confirm({
+            title: t('lock.confirmTitle'),
+            message: t('lock.confirmBody', { n: p.devices.length }),
+            confirmLabel: t('lock.confirmYes'),
+            icon: 'home-lock',
+          });
+          if (yes) act.mutate({ kind: 'reserve', req });
+        } catch (e) {
+          setFailed(e);
+        } finally {
+          setChecking(false);
+        }
+      },
+      t('lock.reclose'),
+    );
+  return (
+    <View style={styles.actions} testID="lock-found-open-block">
+      <Text variant="titleSmall" testID="lock-found-open">
+        {t('lock.foundOpen')}
+      </Text>
+      <Muted variant="bodySmall">{t('lock.foundOpenLine')}</Muted>
+      {can('wifi_lock') ? (
+        <Button
+          mode="contained"
+          icon="home-lock"
+          onPress={reclose}
+          loading={checking || act.isPending}
+          disabled={checking || act.isPending}
+          testID="lock-reclose"
+        >
+          {t('lock.reclose')}
+        </Button>
+      ) : (
+        <LockedButton label={t('lock.reclose')} onPress={reclose} testID="lock-reclose" />
+      )}
+      {why ? (
+        <Text variant="bodySmall" testID="lock-reclose-why">
+          {why}
+        </Text>
+      ) : null}
+      <ActionError error={failed ?? act.error} />
     </View>
   );
 }

@@ -26,6 +26,9 @@ import (
 //	POST /api/wifi/lock/admit     {"mac", "aps"}: one address added (« OK » in a window, a co-owner away)
 //	POST /api/wifi/lock/withdraw  {"mac"}: one address taken off (« 1 » on a reserved Wi-Fi)
 //	POST /api/wifi/lock/reclose   {"aps"}: the signed window's networks closed again at its deadline
+//	POST /api/wifi/lock/adopt     {"reserved", "household_aps", "visitor_aps", "visitors_closed", "since"}:
+//	                              the household's wish the owner signed, the later one wins (#132)
+//	POST /api/wifi/lock/reserve-again  « Le refermer » from WhatsApp: a box found open, back to Allow (#132)
 //
 // « Refermer maintenant » (window "close") is not gated: it only does early
 // what the deadline does anyway, for free, a few minutes later. Neither is the
@@ -58,7 +61,10 @@ type wifiLockStatusView struct {
 	Allowed        int            `json:"allowed"`
 	Places         int            `json:"places"`
 	PlacesKnown    bool           `json:"places_known"`
-	FoundOpen      bool           `json:"found_open"`
+	// FoundOpen: reserved by the household, found open outside Kergui
+	// (#132), since FoundOpenSince: the app asks « Le refermer ? ».
+	FoundOpen      bool   `json:"found_open"`
+	FoundOpenSince string `json:"found_open_since"`
 	// Intended: the household closed its Wi-Fi (the stored intent).
 	Intended bool     `json:"intended"`
 	Since    string   `json:"since"`
@@ -161,7 +167,7 @@ func (s *Server) wifiLockStatus(w http.ResponseWriter, r *http.Request) {
 	v := wifiLockStatusView{
 		State: st.State, APs: []wifiAPView{}, HouseholdAPs: orEmpty(st.HouseholdAPs), VisitorAPs: orEmpty(st.VisitorAPs),
 		VisitorsClosed: st.VisitorsClosed, Window: windowView(st.Window), Allowed: st.Allowed,
-		Places: st.Places, PlacesKnown: st.PlacesKnown, FoundOpen: st.FoundOpen,
+		Places: st.Places, PlacesKnown: st.PlacesKnown, FoundOpen: st.FoundOpen, FoundOpenSince: stamp(st.FoundOpenSince),
 		Intended: st.Closed, Since: stamp(st.Since), Cut: macList(st.Cut),
 	}
 	for _, ap := range st.APs {
@@ -370,4 +376,51 @@ func (s *Server) wifiLockReclose(w http.ResponseWriter, r *http.Request) {
 		s.changed()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"reclosed": done})
+}
+
+func (s *Server) wifiLockAdopt(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Reserved       bool     `json:"reserved"`
+		HouseholdAPs   []string `json:"household_aps"`
+		VisitorAPs     []string `json:"visitor_aps"`
+		VisitorsClosed bool     `json:"visitors_closed"`
+		Since          string   `json:"since"`
+	}
+	if err := decodeOptional(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	if s.svc.WiFiLock == nil {
+		s.writeErr(w, domain.ErrNotImplemented)
+		return
+	}
+	since, err := time.Parse(time.RFC3339, req.Since)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "since: not an RFC 3339 time"})
+		return
+	}
+	changed, err := s.svc.WiFiLock.AdoptIntent(r.Context(), s.cfg.BaseURL, domain.WiFiLockIntent{
+		Closed: req.Reserved, HouseholdAPs: req.HouseholdAPs, VisitorAPs: req.VisitorAPs,
+		VisitorsClosed: req.VisitorsClosed, Since: since,
+	})
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"adopted": changed})
+}
+
+func (s *Server) wifiLockReserveAgain(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.relayLock(w, r, false); !ok {
+		return
+	}
+	done, err := s.svc.WiFiLock.ReserveAgain(r.Context(), s.filterInput())
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	if done {
+		s.changed()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"reserved": done})
 }

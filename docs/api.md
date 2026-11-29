@@ -29,6 +29,7 @@ Base path: `/api`. Bodies and responses are JSON.
 | `POST /api/wifi/lock/open` | — | `{open:true,restoring:[mac]}` | « Rouvrir avec le mot de passe », free even with a lapsed pass (`wifi_unlock`); the refusals of the devices « déconnectés du Wi-Fi » are written back in the background (`restoring`) |
 | `POST /api/wifi/lock/window` | `{action:"open"\|"extend"\|"close"}` | `{action,window}` | The add window: open (5 min) and extend (« Encore 5 min », 15 min in all) need Max; close (« Refermer maintenant ») is free |
 | `POST /api/wifi/lock/admit` · `withdraw` · `reclose` | `{mac}` · `{mac}` · `{aps}` | `{mac,admitted}` · `{mac,withdrawn}` · `{reclosed}` | The relay's own calls (#109): one address added to or taken off the allow list, every other rule kept; the signed window's networks closed again at its deadline. Never on the relay's allow-list |
+| `POST /api/wifi/lock/adopt` · `reserve-again` | `{reserved,household_aps,visitor_aps,visitors_closed,since}` · — | `{adopted}` · `{reserved}` | The relay's own calls (#132): the household's wish the owner signed, kept beside the core's own intent for the « found open » watch, the later one deciding (the box is not written); « REFERMER » from WhatsApp, a reserved Wi-Fi found open back to Allow with the box's rules (`reserved:false`: not found open). Never on the relay's allow-list |
 
 The reserved Wi-Fi routes are served by the phone's core and by a phone relay. `kergui serve` does
 not wire the use case yet: on it they answer `501`.
@@ -86,7 +87,9 @@ Verified flags), AuthOK, DeviceCount, AccessRuleCount, Warnings[]`.
 `WiFiLockStatus`: `state` (`open`, `closed`, `window`, `busy`: what the button shows),
 `aps[] {id,band,name,mode,visitors}`, `household_aps`, `visitor_aps`, `visitors_closed`,
 `window {until,minutes_left,can_extend}`, `allowed`, `places`, `places_known`, `found_open`
-(reserved by the household, open on the box without a window: kergui never closes it by itself),
+(reserved by the household, open on the box without a window nor a Kergui action: kergui never
+closes it by itself, the app asks « Le refermer ? », auto-reject runs meanwhile; #132),
+`found_open_since` (when the core first saw it so, `""` otherwise),
 `intended` (the household reserved it), `since`, `cut` (the devices « déconnectés du Wi-Fi »).
 
 `WiFiLockPreview`: `household_aps`, `visitor_aps`, `closed_aps`, `visitors_closed`, `devices`

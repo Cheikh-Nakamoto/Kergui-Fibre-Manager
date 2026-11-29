@@ -115,6 +115,12 @@ func (m *Module) SetWiFiLeftOpen(f func(ctx context.Context, tenantID string, un
 	m.Handler.Heartbeat.LeftOpen = f
 }
 
+// SetWiFiFoundOpen wires what tells a household its reserved Wi-Fi was
+// opened outside Kergui (#132): the alerts module's, built after this one.
+func (m *Module) SetWiFiFoundOpen(f func(ctx context.Context, tenantID string, since time.Time) error) {
+	m.Handler.Heartbeat.FoundOpen = f
+}
+
 // WiFiLock is the household's reserved Wi-Fi as its relay last said it.
 func (m *Module) WiFiLock(ctx context.Context, tenantID string) (domain.WiFiLock, error) {
 	return m.Repo.WiFiLock(ctx, tenantID)

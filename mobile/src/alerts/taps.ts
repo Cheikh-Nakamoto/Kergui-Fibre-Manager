@@ -18,6 +18,8 @@ type Response = Notifications.NotificationResponse;
 
 /** What a pending tap opens when it is an announcement or an answer, not a device. */
 const ANNOUNCEMENTS = 'announcements';
+/** What a pending tap opens when it is the Wi-Fi opened outside Kergui (#132). */
+const WIFI = 'wifi';
 
 export function useAlertTaps(ready: boolean) {
   const seen = useRef(new Set<string>());
@@ -45,6 +47,13 @@ export function useAlertTaps(ready: boolean) {
       else pending.current = ANNOUNCEMENTS;
       return;
     }
+    // The hub's « Le Wi-Fi a été ouvert en dehors de Kergui » (#132) opens
+    // the Wi-Fi tab, whose card asks « Le refermer ? ».
+    if (kind === 'wifi_found_open') {
+      if (readyRef.current) router.push('/wifi');
+      else pending.current = WIFI;
+      return;
+    }
     void handleAlertResponse(r.actionIdentifier, r.notification.request.content.data?.mac).then((mac) => {
       if (mac) open(mac);
       // « Autoriser »: the household's backup on the hub follows (#89).
@@ -64,6 +73,7 @@ export function useAlertTaps(ready: boolean) {
     const mac = pending.current;
     pending.current = null;
     if (mac === ANNOUNCEMENTS) router.push('/notifications');
+    else if (mac === WIFI) router.push('/wifi');
     else router.push({ pathname: '/device/[mac]', params: { mac } });
   }, [ready]);
 }

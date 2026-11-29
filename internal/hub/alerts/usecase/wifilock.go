@@ -32,6 +32,55 @@ func ComposePushWiFiLeftOpen() string {
 	return "L'ajout d'appareil est terminé : réservez à nouveau votre Wi-Fi à la maison."
 }
 
+// ReplyReserveAgain is the short reply that answers ComposeWiFiFoundOpen.
+const ReplyReserveAgain = "REFERMER"
+
+// ComposeWiFiFoundOpen is the WhatsApp message when the Wi-Fi the household
+// reserved to the house is found open outside Kergui (#132, the owner's
+// decision on #106): the box's page, or a phone at home. Kergui never closes
+// it on its own; it asks.
+func ComposeWiFiFoundOpen() string {
+	return "Kergui : le Wi-Fi a été ouvert en dehors de Kergui. Le refermer ?\n\n" +
+		"Il était réservé à la maison : toute personne qui a le mot de passe peut maintenant entrer. " +
+		"Kergui ne le referme pas tout seul. En attendant, le rejet automatique reprend s'il est activé.\n\n" +
+		"Répondez " + ReplyReserveAgain + " pour le réserver à nouveau à la maison, ou ouvrez Kergui et touchez « Le refermer »."
+}
+
+// PushTitleWiFiFoundOpen and ComposePushWiFiFoundOpen are the same news in
+// a notification.
+const PushTitleWiFiFoundOpen = "Le Wi-Fi a été ouvert en dehors de Kergui"
+
+// ComposePushWiFiFoundOpen is the notification's line.
+func ComposePushWiFiFoundOpen() string {
+	return "Le refermer ? Ouvrez Kergui et touchez « Le refermer »."
+}
+
+// The answers to « REFERMER » (#132).
+const (
+	// ComposeReservedAgain: the relay reserved the Wi-Fi again.
+	ComposeReservedAgain = "✅ Votre Wi-Fi est de nouveau réservé à la maison."
+	// ComposeNothingToReserve: no reserved Wi-Fi of the household is found
+	// open now (reserved again already, or opened by the household itself).
+	ComposeNothingToReserve = "Votre Wi-Fi n'est pas ouvert en dehors de Kergui en ce moment : rien à refermer."
+	// ComposeReservePending: the relay has not answered yet.
+	ComposeReservePending = "⏳ Demande envoyée, en attente de la box. Vous verrez le résultat dans l'application Kergui."
+)
+
+// ComposeReserveRefused says why « REFERMER » did not reserve the Wi-Fi
+// again. code is the relay's refusal code.
+func ComposeReserveRefused(code string) string {
+	head := "❌ Le Wi-Fi n'a pas été réservé à nouveau : "
+	switch code {
+	case "unverified":
+		return head + "Kergui ne peut pas encore le faire par message sur cette box. Ouvrez Kergui et touchez « Le refermer »."
+	case "owner_at_home":
+		return head + "quelqu'un de la maison utilise Kergui en ce moment. Ouvrez Kergui et touchez « Le refermer »."
+	case "not_found_open":
+		return ComposeNothingToReserve
+	}
+	return head + "la box a refusé la demande. Ouvrez Kergui et touchez « Le refermer »."
+}
+
 // ComposeReservedWiFi answers « OK » while the Wi-Fi is reserved to the
 // house and no add window runs (audit R11): an approval must reach the box,
 // and only the app, or « OK » during the window, can do it.
@@ -71,12 +120,39 @@ func (uc Alerts) WiFiLeftOpen(ctx context.Context, tenantID string, until time.T
 	if err != nil || !claimed {
 		return err
 	}
+	err = uc.tellHousehold(ctx, tenantID, ComposeWiFiLeftOpen(), domain.PushMessage{Title: PushTitleWiFiLeftOpen,
+		Body: ComposePushWiFiLeftOpen(), Data: map[string]string{"kind": "wifi_left_open", "tenantId": tenantID}})
+	if uc.Log != nil {
+		uc.Log.Info("alerts: the household's Wi-Fi stayed open after an add window", "tenant_id", tenantID, "deadline", until)
+	}
+	return err
+}
+
+// WiFiFoundOpen tells a household, once per opening, that the Wi-Fi it
+// reserved to the house was opened outside Kergui (#132): on WhatsApp, with
+// the short reply « REFERMER », and to every installation of the app. The
+// claim on (household, since) makes it once, whatever the heartbeats repeat.
+func (uc Alerts) WiFiFoundOpen(ctx context.Context, tenantID string, since time.Time) error {
+	claimed, err := uc.Repo.ClaimWiFiFoundOpen(ctx, tenantID, since, uc.Now().UTC())
+	if err != nil || !claimed {
+		return err
+	}
+	err = uc.tellHousehold(ctx, tenantID, ComposeWiFiFoundOpen(), domain.PushMessage{Title: PushTitleWiFiFoundOpen,
+		Body: ComposePushWiFiFoundOpen(), Data: map[string]string{"kind": "wifi_found_open", "tenantId": tenantID}})
+	if uc.Log != nil {
+		uc.Log.Info("alerts: the household's reserved Wi-Fi was opened outside Kergui", "tenant_id", tenantID, "since", since)
+	}
+	return err
+}
+
+// tellHousehold sends one piece of news on WhatsApp to every number of the
+// household that wants alerts, and to every installation of the app.
+func (uc Alerts) tellHousehold(ctx context.Context, tenantID, text string, msg domain.PushMessage) error {
 	optIns, err := uc.Repo.ActiveOptIns(ctx, tenantID)
 	if err != nil {
 		return err
 	}
 	var failed error
-	text := ComposeWiFiLeftOpen()
 	for _, o := range optIns {
 		if _, err := uc.Notifier.Send(ctx, o.Phone, domain.OutboundMessage{Text: text}); err != nil {
 			failed = errors.Join(failed, fmt.Errorf("whatsapp %s: %w", o.Phone.Masked(), err))
@@ -87,8 +163,6 @@ func (uc Alerts) WiFiLeftOpen(ctx context.Context, tenantID string, until time.T
 		if err != nil {
 			return errors.Join(failed, err)
 		}
-		msg := domain.PushMessage{Title: PushTitleWiFiLeftOpen, Body: ComposePushWiFiLeftOpen(),
-			Data: map[string]string{"kind": "wifi_left_open", "tenantId": tenantID}}
 		for _, t := range targets {
 			err := uc.Pusher.Push(ctx, t, msg)
 			switch {
@@ -98,9 +172,6 @@ func (uc Alerts) WiFiLeftOpen(ctx context.Context, tenantID string, until time.T
 				failed = errors.Join(failed, fmt.Errorf("push: %w", err))
 			}
 		}
-	}
-	if uc.Log != nil {
-		uc.Log.Info("alerts: the household's Wi-Fi stayed open after an add window", "tenant_id", tenantID, "deadline", until)
 	}
 	return failed
 }

@@ -771,12 +771,37 @@ a list of its own.
   relay says the box took it.
 - **« 1 »** is « Couper internet »; on a reserved Wi-Fi the relay also takes the device off the
   allow list (never a relay nor a protected device, #106), and the hub withdraws its approval.
+- **The household's wish** (#132): the owner's phone also signs, in the relay policy
+  (`wifi_intent`: box, reserved or not, the household's and the visitors' networks, « Réserver
+  aussi le Wi-Fi des visiteurs », since when), what it last asked of the Wi-Fi, again after each
+  « Réserver » and « Rouvrir ». The relay hands it to its core (`POST /api/wifi/lock/adopt`, its
+  own call), which keeps it beside its own intent and never writes the box: only the « found
+  open » watch reads it, the later of the two deciding. The relay's own intent, which a block
+  through the relay reads, stays the relay's, so « 1 » never rebuilds the allow list from the
+  relay's approvals.
+- **« Le Wi-Fi a été ouvert en dehors de Kergui. Le refermer ? »** (#132): the relay's core finds
+  the Wi-Fi the household reserved open with no add window (the box's page, a phone at home) and
+  never closes it on its own; the heartbeat carries `wifiLockFoundOpen` (since when, RFC 3339,
+  omitted otherwise) and the hub tells the household once per opening (`hub_wifi_found_open`), on
+  WhatsApp and in a notification (`kind: wifi_found_open`, which opens the Wi-Fi tab). The relay's
+  auto-reject runs meanwhile (RFC-007 D5).
+- **WhatsApp « REFERMER »** (also « LE REFERMER », « FERMER »; #132) answers no alert: for each
+  household of the number whose lease holder says the Wi-Fi is found open, and for an admin, the
+  hub's narrow key signs `POST /api/wifi/lock/close` with no body (same rate limit). The relay runs
+  it only while its core, read fresh, finds the reserved Wi-Fi open (409 `not_found_open`
+  otherwise), after `wifi_lock_write` is validated (501 `unverified`, a preview body included), and
+  then reserves it again itself (`POST /api/wifi/lock/reserve-again`, its own call): the networks
+  back to `Allow`, the box's rules kept, itself first in them; never the close the hub's body would
+  ask. The relay on a PC (`kergui serve`) has no reserved Wi-Fi yet (#142): it answers 501 to the
+  wish and reports nothing.
 
 | # | Departure | Why |
 |---|---|---|
 | 55 | The window rides in the relay policy, not a new signed object | It is already owner-signed, versioned forward and carried by the hub; a new version per « Encore 5 min » is what « signed again » means. Only the owner's phone can sign it, so a co-owner's window is not relayed. |
 | 56 | The relay's first device list is a baseline: nothing in it « arrived » | A relay that restarts during a window cannot tell who joined before it looked; refusing is the safe side, the app still authorises. |
 | 57 | The relay re-closes the signed window's networks even if the owner reopened them and the policy did not reach it | It cannot tell a window left open from an « Rouvrir » it did not hear of; the result is the household's last reservation, with its own phone in it. |
+| 58 | The household's wish rides in the relay policy too, the later one winning on the relay's core (#132) | The relay is another core: without it, a Wi-Fi reserved on the phone at home was never « found open » by the relay, and nobody was told on WhatsApp. « Later wins » is the backup's rule (RFC-007 D10). A reopening the policy has not brought yet can be told once as an opening; the relay is paused while the owner's phone holds the box at home, which is when that happens. |
+| 59 | « REFERMER » flips the networks back to `Allow` instead of the phone's full close | The relay knows no approvals and never rebuilds the list (#109); a box opened on its page keeps its rules. A box whose rules are gone refuses `Allow` (W2): the household is sent to the app's « Le refermer », which rebuilds the list from its approvals. |
 
 ### A new device in under a minute (#140)
 

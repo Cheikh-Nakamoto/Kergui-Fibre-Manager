@@ -401,7 +401,7 @@ func (a *Agent) heartbeat(ctx context.Context, seen Seen, released bool) (heartb
 	req := heartbeatRequest{LANIP: a.cfg.LANIP, Version: a.cfg.Version, Released: released,
 		Paused: !released && paused, AutoReject: !released && !paused && a.claimsAutoReject()}
 	if !released {
-		req.WiFiLock, req.WiFiLockUntil = a.lockReport()
+		req.WiFiLock, req.WiFiLockUntil, req.WiFiLockFoundOpen = a.lockReport()
 	}
 	req.RouterIdentity.Pin = seen.RouterPin
 	req.WiFi.SSID, req.WiFi.BSSID = seen.SSID, seen.BSSID

@@ -31,7 +31,12 @@ type Heartbeat struct {
 	// that says so, with the window's deadline; it tells once per deadline.
 	// Optional. Its failure never fails the heartbeat.
 	LeftOpen func(ctx context.Context, tenantID string, until time.Time) error
-	Log      Logger
+	// FoundOpen tells the household its reserved Wi-Fi was opened outside
+	// Kergui (#132): called on each heartbeat of the lease holder that says
+	// so, with since when; it tells once per opening. Optional. Its failure
+	// never fails the heartbeat.
+	FoundOpen func(ctx context.Context, tenantID string, since time.Time) error
+	Log       Logger
 }
 
 // TrustReader is the slice of the agents module the relay needs: the
@@ -96,6 +101,11 @@ func (uc Heartbeat) Execute(ctx context.Context, agent *agentsdomain.Agent, rep 
 	if until, left := domain.WiFiLeftOpen(rep, now); left && out.State == domain.StateActive && uc.LeftOpen != nil {
 		if err := uc.LeftOpen(ctx, agent.TenantID, until); err != nil && uc.Log != nil {
 			uc.Log.Warn("relay: could not tell the household its Wi-Fi stayed open", "tenant_id", agent.TenantID, "error", err)
+		}
+	}
+	if since, open := domain.WiFiFoundOpen(rep); open && out.State == domain.StateActive && uc.FoundOpen != nil {
+		if err := uc.FoundOpen(ctx, agent.TenantID, since); err != nil && uc.Log != nil {
+			uc.Log.Warn("relay: could not tell the household its Wi-Fi was opened outside Kergui", "tenant_id", agent.TenantID, "error", err)
 		}
 	}
 	if out.State == domain.StateActive {

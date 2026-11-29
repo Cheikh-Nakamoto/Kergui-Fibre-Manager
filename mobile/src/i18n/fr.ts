@@ -876,6 +876,10 @@ export const fr = {
   'lock.state.window': 'Ajout d’appareil : encore {n} min',
   'lock.state.windowLine': 'Le nouvel appareil se connecte avec le mot de passe. Ensuite, autorisez-le.',
   'lock.ended': 'L’ajout est terminé : réservez à nouveau votre Wi-Fi à la maison.',
+  // #132: reserved, then opened on the box's page or by a phone at home.
+  'lock.foundOpen': 'Le Wi-Fi a été ouvert en dehors de Kergui. Le refermer ?',
+  'lock.foundOpenLine': 'Kergui ne le referme pas tout seul. En attendant, le rejet automatique reprend s’il est activé.',
+  'lock.reclose': 'Le refermer',
   'lock.manage': 'Gérer',
   // When the feature arrives (#111, R5): who is of the house, at once.
   'lock.review': 'Voir les appareils de la maison',

@@ -136,4 +136,8 @@ type Repository interface {
 	// open after the add window that ended at until (RFC-007 D9). It reports
 	// whether this call is the one that recorded it: told once per window.
 	ClaimWiFiLeftOpen(ctx context.Context, tenantID string, until, now time.Time) (bool, error)
+	// ClaimWiFiFoundOpen records that the household is told its reserved
+	// Wi-Fi was opened outside Kergui at since (#132). It reports whether
+	// this call is the one that recorded it: told once per opening.
+	ClaimWiFiFoundOpen(ctx context.Context, tenantID string, since, now time.Time) (bool, error)
 }

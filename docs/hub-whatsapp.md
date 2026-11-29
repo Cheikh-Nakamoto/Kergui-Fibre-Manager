@@ -9,7 +9,10 @@ as a "connected device", the way WhatsApp Web is.
 What goes through it: sign-in codes, invitations, new-device alerts, and the
 replies to them: a number blocks that device of the alert (« 1 », « 1 2 »),
 « OK » authorises every device of it, `KERGUI <code>` links a number, and
-STOP ends the alerts. Each answer has one meaning whatever the alert (UX
+STOP ends the alerts. « REFERMER » answers « Le Wi-Fi a été ouvert en
+dehors de Kergui. Le refermer ? » (#132): the household's relay reserves
+the Wi-Fi to the house again, if it still finds it open outside Kergui.
+Each answer has one meaning whatever the alert (UX
 audit C2): a bare « 2 » on an alert about one device still authorises it,
 for the households that learned it, but no message teaches it any more.
 

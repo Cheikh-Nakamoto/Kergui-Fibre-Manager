@@ -151,3 +151,70 @@ func TestReply_OKOnAnOpenWiFiIsAsBefore(t *testing.T) {
 		}
 	}
 }
+
+// « REFERMER » on WhatsApp (#132): the household's reserved Wi-Fi, opened
+// outside Kergui, is reserved again by the relay. The hub asks it with its
+// narrow key only while the relay says the Wi-Fi is found open, for an admin
+// of the household; the relay checks again and decides.
+func TestReply_ReserveAgainAsksTheRelay(t *testing.T) {
+	opened := relaydomain.WiFiLock{State: relaydomain.WiFiLockOpen, FoundOpen: t0}
+	s, runner, _ := lockService(t, opened, relay.Outcome{Answered: true, Status: http.StatusOK, Body: json.RawMessage(`{"reserved":true}`)})
+	if answer := reply(t, s, "REFERMER"); answer != alertsusecase.ComposeReservedAgain {
+		t.Fatalf("answer %q", answer)
+	}
+	if len(runner.got) != 1 {
+		t.Fatalf("sent %d commands, want 1", len(runner.got))
+	}
+	p := runner.got[0]
+	cmd, err := p.Signed.Unverified()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.WantMethod != http.MethodPost || p.WantPath != trust.PathWiFiLockClose || cmd.Method != http.MethodPost ||
+		cmd.Path != trust.PathWiFiLockClose || cmd.TenantID != tenant || p.IssuerUserID != owner {
+		t.Fatalf("command = %+v, %+v", p, cmd)
+	}
+
+	// The relay refuses: the household is told why, in its words.
+	for code, want := range map[string]string{
+		"unverified":     "pas encore le faire par message",
+		"not_found_open": alertsusecase.ComposeNothingToReserve,
+		"owner_at_home":  "quelqu'un de la maison",
+	} {
+		s, _, _ := lockService(t, opened, relay.Outcome{Answered: true, Status: http.StatusConflict, Body: refusalBody(code)})
+		if answer := reply(t, s, "REFERMER"); !strings.Contains(answer, want) {
+			t.Errorf("%s: answer %q", code, answer)
+		}
+	}
+	// No relay answered in time.
+	s, _, _ = lockService(t, opened, relay.Outcome{})
+	if answer := reply(t, s, "REFERMER"); answer != alertsusecase.ComposeReservePending {
+		t.Errorf("pending: answer %q", answer)
+	}
+}
+
+func TestReply_ReserveAgainWithNothingOpen(t *testing.T) {
+	for _, lock := range []relaydomain.WiFiLock{
+		{State: relaydomain.WiFiLockClosed}, {State: relaydomain.WiFiLockOpen}, {},
+		{State: relaydomain.WiFiLockWindow, Until: t0.Add(time.Hour)},
+	} {
+		s, runner, _ := lockService(t, lock, relay.Outcome{})
+		if answer := reply(t, s, "le refermer"); answer != alertsusecase.ComposeNothingToReserve || len(runner.got) != 0 {
+			t.Errorf("%+v: answer %q, %d commands", lock, answer, len(runner.got))
+		}
+	}
+}
+
+func TestReply_ReserveAgainNeedsAnAdminAndTheHubKey(t *testing.T) {
+	opened := relaydomain.WiFiLock{State: relaydomain.WiFiLockOpen, FoundOpen: t0}
+	s, runner, _ := lockService(t, opened, relay.Outcome{Answered: true, Status: http.StatusOK})
+	s.cfg.IsAdmin = func(context.Context, string, string) (bool, error) { return false, nil }
+	if answer := reply(t, s, "REFERMER"); len(runner.got) != 0 || !strings.Contains(answer, "ne peut") {
+		t.Errorf("a viewer: answer %q, %d commands", answer, len(runner.got))
+	}
+	s, runner, _ = lockService(t, opened, relay.Outcome{Answered: true, Status: http.StatusOK})
+	s.enabled = false
+	if answer := reply(t, s, "REFERMER"); len(runner.got) != 0 || !strings.Contains(answer, "pas encore le faire par message") {
+		t.Errorf("no hub key: answer %q, %d commands", answer, len(runner.got))
+	}
+}

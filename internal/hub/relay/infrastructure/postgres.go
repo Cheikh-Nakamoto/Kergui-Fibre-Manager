@@ -97,17 +97,18 @@ func (r *Repo) Heartbeat(ctx context.Context, tenantID string, me domain.Presenc
 
 func (r *Repo) savePresence(ctx context.Context, tenantID string, p domain.Presence, rep domain.Report, now time.Time) error {
 	_, err := r.db(ctx).Exec(ctx,
-		`INSERT INTO hub_relay_presence (agent_id, tenant_id, kind, is_owner, eligible, reason, ssid, bssid, router_pin, lan_ip, version, seen_at, auto_reject, paused, wifi_lock, wifi_lock_until)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		`INSERT INTO hub_relay_presence (agent_id, tenant_id, kind, is_owner, eligible, reason, ssid, bssid, router_pin, lan_ip, version, seen_at, auto_reject, paused, wifi_lock, wifi_lock_until, wifi_found_open)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 		 ON CONFLICT (agent_id) DO UPDATE SET
 		   kind = EXCLUDED.kind, is_owner = EXCLUDED.is_owner,
 		   eligible = EXCLUDED.eligible, reason = EXCLUDED.reason, ssid = EXCLUDED.ssid,
 		   bssid = EXCLUDED.bssid, router_pin = EXCLUDED.router_pin, lan_ip = EXCLUDED.lan_ip,
 		   version = EXCLUDED.version, seen_at = EXCLUDED.seen_at, auto_reject = EXCLUDED.auto_reject,
-		   paused = EXCLUDED.paused, wifi_lock = EXCLUDED.wifi_lock, wifi_lock_until = EXCLUDED.wifi_lock_until`,
+		   paused = EXCLUDED.paused, wifi_lock = EXCLUDED.wifi_lock, wifi_lock_until = EXCLUDED.wifi_lock_until,
+		   wifi_found_open = EXCLUDED.wifi_found_open`,
 		p.AgentID, tenantID, string(p.Kind), p.IsOwner, p.Eligible, p.Reason,
 		rep.SSID, rep.BSSID, rep.RouterPin, rep.LANIP, rep.Version, now, rep.AutoReject, p.Paused,
-		rep.WiFiLock, nullTime(rep.WiFiLockUntil))
+		rep.WiFiLock, nullTime(rep.WiFiLockUntil), nullTime(rep.WiFiFoundOpen))
 	if err != nil {
 		return fmt.Errorf("relay: presence: %w", err)
 	}
@@ -197,17 +198,18 @@ func (r *Repo) Current(ctx context.Context, tenantID string) (domain.Lease, erro
 // a relay that shut down cleanly — or the holder has been revoked.
 func (r *Repo) HolderPresence(ctx context.Context, tenantID string) (domain.Presence, bool, error) {
 	var (
-		p     domain.Presence
-		kind  string
-		until *time.Time
+		p         domain.Presence
+		kind      string
+		until     *time.Time
+		foundOpen *time.Time
 	)
 	err := r.db(ctx).QueryRow(ctx,
-		`SELECT p.agent_id, p.kind, p.is_owner, p.eligible, p.reason, p.seen_at, p.auto_reject, p.wifi_lock, p.wifi_lock_until
+		`SELECT p.agent_id, p.kind, p.is_owner, p.eligible, p.reason, p.seen_at, p.auto_reject, p.wifi_lock, p.wifi_lock_until, p.wifi_found_open
 		 FROM hub_relay_leases l
 		 JOIN hub_relay_presence p ON p.agent_id = l.agent_id
 		 JOIN hub_agents a ON a.id = p.agent_id AND a.revoked_at IS NULL
 		 WHERE l.tenant_id = $1`,
-		tenantID).Scan(&p.AgentID, &kind, &p.IsOwner, &p.Eligible, &p.Reason, &p.SeenAt, &p.AutoReject, &p.WiFiLock.State, &until)
+		tenantID).Scan(&p.AgentID, &kind, &p.IsOwner, &p.Eligible, &p.Reason, &p.SeenAt, &p.AutoReject, &p.WiFiLock.State, &until, &foundOpen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Presence{}, false, nil
 	}
@@ -217,6 +219,9 @@ func (r *Repo) HolderPresence(ctx context.Context, tenantID string) (domain.Pres
 	p.Kind = agents.Kind(kind)
 	if until != nil {
 		p.WiFiLock.Until = until.UTC()
+	}
+	if foundOpen != nil {
+		p.WiFiLock.FoundOpen = foundOpen.UTC()
 	}
 	return p, true, nil
 }

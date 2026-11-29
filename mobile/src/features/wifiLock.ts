@@ -128,10 +128,12 @@ export function useLockAction() {
     // The owner's phone signs the add window for the household's relay, and
     // again for « Encore 5 min » (#109, RFC-007 D9): the relay closes it at
     // its deadline and lets WhatsApp « OK » in only during it. « Refermer
-    // maintenant » and « Rouvrir » withdraw it. The core signs nothing on
-    // another phone than the owner's, or when the hub already has it.
-    onSuccess: (_out, a) => {
-      if (a.kind !== 'reserve') void syncRelayPolicy({ force: true, demo: useSession.getState().session?.mode === 'demo' });
+    // maintenant » and « Rouvrir » withdraw it. It signs the household's
+    // wish too, « Réserver » and « Rouvrir » (#132): the relay then tells a
+    // Wi-Fi opened outside Kergui. The core signs nothing on another phone
+    // than the owner's, or when the hub already has it.
+    onSuccess: () => {
+      void syncRelayPolicy({ force: true, demo: useSession.getState().session?.mode === 'demo' });
     },
     onSettled: () => rereadAll(qc),
   });

@@ -107,6 +107,9 @@ type Report struct {
 	// and WiFiLockUntil the add window's deadline when it says window.
 	WiFiLock      string
 	WiFiLockUntil time.Time
+	// WiFiFoundOpen is since when the relay's core finds the household's
+	// reserved Wi-Fi opened outside Kergui (#132), zero when not.
+	WiFiFoundOpen time.Time
 }
 
 // Presence is one relay's last heartbeat, as the hub stored it.
