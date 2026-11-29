@@ -653,9 +653,9 @@ The owner decided: the owner's direct session comes first.
   `paused: true`), its lease and its long poll — the hub answers `GET router/relay` with
   `state: paused`, never offline, and no other relay takes the box from the owner — but it reads
   nothing from the box, does not claim auto-reject (the owner's phone runs the rule), and answers
-  a member's command with 503 `{code: "owner_at_home"}`. A command the **owner** signed means the
-  owner is away (the app goes through the relay only then): it takes the box back at once,
-  whatever holds it. Without one, the relay looks again after `YieldBackoff` (2 min): one login,
+  a member's command with 503 `{code: "owner_at_home"}`. A **write** the owner signed takes the box
+  back at once, whatever holds it; a **read** the owner signed does not (#144, below). Without
+  one, the relay looks again after `YieldBackoff` (2 min): one login,
   and it pauses again if the owner is still on the box, or carries on if the session has gone. A
   relay that does not know its LAN IP never yields (it could not tell its own session from the
   owner's). Both relays find it themselves: the address the machine routes the box through
@@ -666,14 +666,14 @@ The owner decided: the owner's direct session comes first.
   relay's lease runs: a relay stuck behind the app's or the watch service's call no longer runs its
   round past the lease and misses its heartbeat.
 - **The app away**, finding the relay paused, signs a read of the device list (at most once a
-  minute): that is the owner's command that takes the box back, so the list catches up within a
-  round instead of waiting for the box to time the owner's old session out.
+  minute): since #144 that read no longer evicts anything, it makes the relay look at the box
+  (one login), so the list catches up as soon as the box has let the owner's old session go.
 
 | # | Departure | Why |
 |---|---|---|
 | 47 | The owner's phone at home talks to the box directly; "at home" is the pinned certificate answering at the signed-in address, not the Wi-Fi name | Going through the hub from the box's own Wi-Fi is slower, depends on the relay, and did not stop the phone reaching the box anyway. The Wi-Fi name would need the location permission on the owner's phone. |
 | 48 | The paused relay keeps the lease and is reported `paused` | Releasing it would hand the box to another relay, which would fight the owner the same way; and the household must never read "offline" for a relay that is fine. |
-| 49 | The signal that the owner has left is a command the owner signed, not a new hub route | It is authenticated by the owner key, which the relay already trusts; the hub can delay it but not forge it. The backoff covers an owner who leaves without sending anything. |
+| 49 | The signal that the owner has left is a command the owner signed, not a new hub route (since #144: a write; a read only makes the relay look) | It is authenticated by the owner key, which the relay already trusts; the hub can delay it but not forge it. The backoff covers an owner who leaves without sending anything. |
 | 50 | The heartbeat's `paused` is omitted when false | The hub refuses unknown fields: a relay that is not paused stays understood by a hub that predates it. **Deploy the hub (migration `0004_paused`) before the app.** |
 
 Tests: `internal/agent/yield_test.go` (the F6600P mock in its parking mode: the relay pauses
@@ -683,6 +683,52 @@ owner command takes the box back, the backoff takes it back once the owner's ses
 (the PC relay without `--relay-ip`), `internal/hub/relay/domain/status_test.go`, and
 jest `ownerAtHome.test.tsx` (at home → local, away → relay, the switch both ways without an error
 on screen, a member stays on the relay, a paused relay).
+
+### The owner on the box keeps it: a read from the last read, a write takes the box back (#144)
+
+Seen on 2026-11-29 (#143): the app's « at home » probe waited behind the box reads and missed, so the
+phone switched to the relay while it was at home. Its next read through the hub was an owner command,
+which by #94 meant « the owner is away »: the relay evicted the phone, the phone took the box back on
+its next local read, and so on — « taking the box back » every few seconds in the PC relay's log.
+The probe is fixed in the app (30946dc); the relay no longer trusts the path a command took either.
+
+**Kergui decides for the owner who is on the box**, not by the path a command took
+(`internal/agent/yield.go`, `exec.go` `ownerRead`, `lastread.go`):
+
+- **The relay keeps its last read** of each read on its allow-list (`/api/devices`,
+  `/api/wifi/ssids`, `/api/wifi/lock`, `/api/wifi/blocked`, `/api/filter`, `/api/usage`), with
+  when it read it: every read the box answered 200 fills it, its own rounds (the device-list and
+  SSID snapshots, the reserved Wi-Fi's state) as well as the household's commands. Memory only.
+- **An owner read while the relay has yielded** (`GET`) does not take the box back: the relay
+  answers it from that last read, the body exactly as the box gave it, and its signed result says
+  so — `served_from: "snapshot"` and `as_of` (when it was read) beside `executed_at`
+  (`trust.NewSnapshotResult`; both omitted on a result from the box, so an older app or hub reads
+  it as before). The core hands them to the app (`servedFrom`, `asOf`), which dates the screen by
+  `asOf` (`readAt` in `mobile/src/features/remote.ts`). An owner read that finds the owner's
+  session on the box before the relay had noticed yields, pauses and is answered the same way.
+- **An owner write** (`POST`, `PATCH`, `PUT`, `DELETE`) takes the box back at once, as #94 did: a
+  write must apply. Its log line is the one left that says « taking the box back ».
+- **The owner who really left**: a read the relay has no copy of, or one that arrives once
+  `DefaultOwnerLook` (30 s, the backoff if shorter) has run since the relay last yielded, makes it
+  look at the box — one login, which evicts nobody. A box that answers means the owner's session
+  has gone: the pause ends and the read is answered fresh from the box. One still held renews the
+  pause; the read is answered from the last read, or 503 `owner_at_home` when there is none. So an
+  owner read waiting on the relay brings the next look forward from 2 min to 30 s at most, and the
+  owner at home costs the box one parked login per half minute at most, and only while the app
+  reads through the relay.
+
+| # | Departure | Why |
+|---|---|---|
+| 76 | The owner's read through the hub no longer means « the owner is away »; only a write takes the box back | The app can reach the relay from home by mistake (#143); evicting the owner who asked starts the ping-pong. The owner on the box is the fact Kergui trusts, the path a command took is not. |
+| 77 | The snapshot a paused relay serves is its last read, kept in memory per route, not the hub's stored snapshot | It covers every read on the allow-list (the hub keeps devices, observations and SSIDs only, #151 adds the others), it needs no new hub route, and it is the same bytes the box gave, signed in the result like any answer. A relay that restarts has none until it reads: the owner then gets `owner_at_home`. |
+| 78 | The owner who left with a session still open on the box waits for the box to time it out (reads answered from the last read meanwhile), unless they write | Evicting on a read cannot tell the owner away from the owner at home on a missed probe; a write still applies at once, and `as_of` shows how old the data is. |
+
+Tests: `internal/agent/yield_test.go` (the F6600P mock in its parking mode: an owner read while
+paused is served from the last read, dated, without touching the box; one that finds the owner on
+the box yields; one with no copy answers `owner_at_home`; an owner write takes the box back and
+applies; once the owner's session is gone, a read after 30 s is fresh from the box; reads look at
+most every 30 s), `internal/trust/command_test.go`, `mobilecore/remote_test.go`, and jest
+`remote.test.ts`.
 
 ### The household's names through the relay (#95)
 

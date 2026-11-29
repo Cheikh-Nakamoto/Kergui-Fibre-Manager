@@ -171,6 +171,9 @@ type Agent struct {
 	backup backupState
 	// yield is « proprio prioritaire » (yield.go).
 	yield *Yield
+	// reads is what the relay last read of the box, by route: a paused
+	// relay answers the owner's reads from it (#144, lastread.go).
+	reads readCache
 	// lock is the reserved Wi-Fi (wifilock.go).
 	lock lockState
 	// removed is set once the household removed this relay (#138,

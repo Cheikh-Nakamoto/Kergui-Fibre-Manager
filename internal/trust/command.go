@@ -44,7 +44,17 @@ type Result struct {
 	Body       json.RawMessage `json:"body,omitempty"`
 	ExecutedAt time.Time       `json:"executed_at"`
 	KeyID      string          `json:"key_id"`
+	// ServedFrom is ServedFromSnapshot when the relay answered a read from
+	// the last state it read instead of the box (#144: it had yielded the
+	// box to the owner at home). AsOf is then when it read it. Both are
+	// absent on an answer that came from the box, so a result stays
+	// readable by a verifier that predates them.
+	ServedFrom string    `json:"served_from,omitempty"`
+	AsOf       time.Time `json:"as_of,omitzero"`
 }
+
+// ServedFromSnapshot marks a result answered from the relay's last read.
+const ServedFromSnapshot = "snapshot"
 
 // SignedResult travels back through the hub untouched.
 type SignedResult = Signed[Result]
@@ -98,6 +108,22 @@ func NewResult(id *Identity, tenantID, cmdID string, epoch int64, status int, bo
 		Body:       rawOrNull(body),
 		ExecutedAt: now.UTC(),
 		KeyID:      id.KeyID(),
+	})
+}
+
+// NewSnapshotResult signs the answer to a read the relay served from what
+// it last read of the box, at asOf (#144).
+func NewSnapshotResult(id *Identity, tenantID, cmdID string, epoch int64, status int, body []byte, asOf, now time.Time) (SignedResult, error) {
+	return Sign(id, DomainResult, Result{
+		TenantID:   tenantID,
+		CmdID:      cmdID,
+		Epoch:      epoch,
+		Status:     status,
+		Body:       rawOrNull(body),
+		ExecutedAt: now.UTC(),
+		KeyID:      id.KeyID(),
+		ServedFrom: ServedFromSnapshot,
+		AsOf:       asOf.UTC(),
 	})
 }
 

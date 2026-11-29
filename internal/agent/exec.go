@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/domain"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/trust"
@@ -194,8 +195,9 @@ func (a *Agent) serveOne(ctx context.Context) pollOutcome {
 		return pollIdle
 	}
 
-	status, body := a.run(ctx, cmd)
-	res, err := trust.NewResult(a.state.identity, a.state.TenantID, cmd.ID, cmd.Epoch, status, body, a.now())
+	out := a.execute(ctx, cmd)
+	status := out.status
+	res, err := a.signResult(cmd, out)
 	if err != nil {
 		a.log.Errorf("agent: signing the result: %v", err)
 		return pollServed
@@ -211,38 +213,111 @@ func (a *Agent) serveOne(ctx context.Context) pollOutcome {
 	return pollServed
 }
 
-// run verifies a command and, if it passes, executes it on the in-memory
+// outcome is what one command produced. asOf is set when the relay answered
+// a read from what it last read of the box rather than from the box (#144).
+type outcome struct {
+	status int
+	body   []byte
+	asOf   time.Time
+}
+
+func answered(status int, body []byte) outcome { return outcome{status: status, body: body} }
+
+// signResult signs an outcome for the hub: a read answered from the last
+// read says so, with when it was read.
+func (a *Agent) signResult(q *queuedCommand, out outcome) (trust.SignedResult, error) {
+	if !out.asOf.IsZero() {
+		return trust.NewSnapshotResult(a.state.identity, a.state.TenantID, q.ID, q.Epoch, out.status, out.body, out.asOf, a.now())
+	}
+	return trust.NewResult(a.state.identity, a.state.TenantID, q.ID, q.Epoch, out.status, out.body, a.now())
+}
+
+// run is execute without where the answer came from.
+func (a *Agent) run(ctx context.Context, q *queuedCommand) (int, []byte) {
+	out := a.execute(ctx, q)
+	return out.status, out.body
+}
+
+// execute verifies a command and, if it passes, executes it on the in-memory
 // API. Every refusal is answered — signed — so the app sees why rather than
 // waiting for a timeout.
-func (a *Agent) run(ctx context.Context, q *queuedCommand) (int, []byte) {
+func (a *Agent) execute(ctx context.Context, q *queuedCommand) outcome {
 	if a.removed {
 		// Removed by the household (#138): whoever signed it.
-		return http.StatusForbidden, refusalCode(errRelayRemoved, "relay_removed")
+		return answered(http.StatusForbidden, refusalCode(errRelayRemoved, "relay_removed"))
 	}
 	cmd, err := a.verifier.VerifyCommand(q.Envelope, q.Body, a.now())
 	if err != nil {
 		a.log.Warnf("agent: refusing a command from the hub: %v", err)
-		return http.StatusForbidden, refusal(err)
+		return answered(http.StatusForbidden, refusal(err))
 	}
 	rt, seg, err := matchRoute(cmd.Method, cmd.Path)
 	if err != nil {
 		a.log.Warnf("agent: %v", err)
-		return http.StatusForbidden, refusal(err)
+		return answered(http.StatusForbidden, refusal(err))
 	}
-	// « Proprio prioritaire » (#94): the owner's command comes through the
-	// hub only when the owner is away, so it takes the box back from what
-	// the owner left open. Anyone else's waits while the owner is at home.
-	// The labels are the exception (#95): they never reach the box, and the
-	// owner's phone at home sends its renames through here too.
+	// « Proprio prioritaire » (#94, #144): Kergui decides for the owner who
+	// is on the box, not by the path a command took. The owner's write takes
+	// the box back from whatever holds it: it must apply. The owner's read
+	// does not: the app can reach the relay from home by mistake, and the
+	// relay answers it from its last read while it has yielded (ownerRead).
+	// Anyone else's command waits while the owner is at home. The labels are
+	// the exception (#95): they never reach the box, and the owner's phone
+	// at home sends its renames through here too.
 	switch {
 	case rt.kind == kindLabels:
+	case cmd.KeyID == a.verifier.OwnerKeyID() && cmd.Method == http.MethodGet:
+		return a.ownerRead(ctx, q, cmd, rt, seg)
 	case cmd.KeyID == a.verifier.OwnerKeyID():
 		defer a.yield.takeBack()()
 	default:
 		if paused, _ := a.yield.Paused(); paused {
-			return http.StatusServiceUnavailable, refusalCode(ErrOwnerAtHome, "owner_at_home")
+			return answered(http.StatusServiceUnavailable, refusalCode(ErrOwnerAtHome, "owner_at_home"))
 		}
 	}
+	return answered(a.onBox(ctx, q, cmd, rt, seg))
+}
+
+// ownerRead answers a read the owner signed (#144). While the relay has
+// yielded the box to the owner's session it answers from its last read of
+// that route, dated, and leaves the box alone, unless it has no such read or
+// DefaultOwnerLook has run since it yielded: then it looks, with one login
+// that evicts nobody. A box that answers means the owner's session has gone:
+// the pause ends and the read is fresh. One that names the owner's session
+// pauses the relay (again), and the read is answered from the last read, or
+// refused owner_at_home when there is none.
+func (a *Agent) ownerRead(ctx context.Context, q *queuedCommand, cmd trust.Command, rt route, seg string) outcome {
+	if paused, _ := a.yield.Paused(); paused && !a.yield.lookDue() {
+		if last, ok := a.reads.recall(rt.pattern); ok {
+			return fromLastRead(last)
+		}
+	}
+	mark := a.yield.mark()
+	status, body := a.onBox(ctx, q, cmd, rt, seg)
+	ownerOnBox := a.yield.mark() != mark
+	if status < 300 {
+		if !ownerOnBox {
+			a.yield.carryOn()
+		}
+		return answered(status, body)
+	}
+	if paused, _ := a.yield.Paused(); paused {
+		if last, ok := a.reads.recall(rt.pattern); ok {
+			return fromLastRead(last)
+		}
+		if ownerOnBox {
+			return answered(http.StatusServiceUnavailable, refusalCode(ErrOwnerAtHome, "owner_at_home"))
+		}
+	}
+	return answered(status, body)
+}
+
+func fromLastRead(last lastRead) outcome {
+	return outcome{status: http.StatusOK, body: last.body, asOf: last.at}
+}
+
+// onBox runs a verified, allowed command against the box, with its guards.
+func (a *Agent) onBox(ctx context.Context, q *queuedCommand, cmd trust.Command, rt route, seg string) (int, []byte) {
 	// Checking the signature is not box work; from here on,
 	// the whole command, its guards' reads included, runs inside the lease.
 	ctx, cancel, err := a.boxContext(ctx)
@@ -443,7 +518,11 @@ func (a *Agent) call(ctx context.Context, method, target string, body []byte) (i
 		req.Header.Set("Content-Type", "application/json")
 	}
 	rec := &recorder{header: http.Header{}, status: http.StatusOK}
+	readAt := a.now()
 	a.cfg.Handler.ServeHTTP(rec, req)
+	if method == http.MethodGet && rec.status == http.StatusOK {
+		a.reads.remember(target, rec.body.Bytes(), readAt)
+	}
 	return rec.status, rec.body.Bytes()
 }
 

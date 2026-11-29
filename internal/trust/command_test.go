@@ -62,6 +62,40 @@ func TestResult_CarriesANonJSONBody(t *testing.T) {
 	}
 }
 
+// TestSnapshotResult_SaysWhereAndWhen (#144): a read the relay answered from
+// its last state says so, signed, with when it read it; one from the box
+// carries neither field.
+func TestSnapshotResult_SaysWhereAndWhen(t *testing.T) {
+	relay := mustID(t)
+	asOf := now.Add(-40 * time.Second)
+	sr, err := NewSnapshotResult(relay, tenant, "cmd-1", 1, 200, []byte(`[]`), asOf, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := sr.Open(DomainResult, relay.Public().signPub())
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if res.ServedFrom != ServedFromSnapshot || !res.AsOf.Equal(asOf) || !res.ExecutedAt.Equal(now) {
+		t.Fatalf("result = %+v, want served from the snapshot as of %s", res, asOf)
+	}
+
+	fresh, err := NewResult(relay, tenant, "cmd-2", 1, 200, []byte(`[]`), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(fresh.Payload, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw["served_from"]; ok {
+		t.Error("a result from the box says served_from")
+	}
+	if _, ok := raw["as_of"]; ok {
+		t.Error("a result from the box says as_of")
+	}
+}
+
 func TestSign_DomainsDoNotCross(t *testing.T) {
 	owner := mustID(t)
 	sc, err := NewCommand(owner, tenant, "GET", "/api/devices", nil, now, time.Minute)

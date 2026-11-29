@@ -269,16 +269,19 @@ export async function remoteLabels(h: RemoteHousehold, labels: DeviceLabel[], op
 /** What a remote screen shows: the relay's answer, and when the relay read the box (as_of). */
 export type RemoteRead<T> = { data: T; asOf: string };
 
+/** When the relay read what it answered: its last read when it served one (#144), else just now. */
+export const readAt = (r: VerifiedResult): string => r.asOf ?? r.executedAt;
+
 /** This month's consumption per device, as the relay measured it just now. */
 export async function remoteUsage(h: RemoteHousehold, opts: CommandOptions): Promise<RemoteRead<Usage[]>> {
   const r = await remoteRequest(h, 'GET', '/api/usage', undefined, opts);
-  return { data: Array.isArray(r.body) ? (r.body as Usage[]) : [], asOf: r.executedAt };
+  return { data: Array.isArray(r.body) ? (r.body as Usage[]) : [], asOf: readAt(r) };
 }
 
 /** The household's Wi-Fi networks, read by the relay. */
 export async function remoteSSIDs(h: RemoteHousehold, opts: CommandOptions): Promise<RemoteRead<WiFiSSID[]>> {
   const r = await remoteRequest(h, 'GET', '/api/wifi/ssids', undefined, opts);
-  return { data: Array.isArray(r.body) ? (r.body as WiFiSSID[]) : [], asOf: r.executedAt };
+  return { data: Array.isArray(r.body) ? (r.body as WiFiSSID[]) : [], asOf: readAt(r) };
 }
 
 /** Turns a network on / off or renames it; a password never goes through the relay. */

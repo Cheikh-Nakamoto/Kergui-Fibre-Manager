@@ -19,6 +19,7 @@ const mockHub = {
   relayStatus: jest.fn(),
   deviceCommand: jest.fn(),
   command: jest.fn(),
+  routerCommand: jest.fn(),
 };
 jest.mock('../licensing/hub', () => ({
   get hub() {
@@ -35,12 +36,25 @@ jest.mock('../licensing/config', () => ({
 import KerguiCore from '../../modules/kergui-core';
 import { ApiError } from '../core/client';
 import { RemoteCommandError, RemoteTrustError } from '../core/remote';
-import { ageWords, detectRemote, freshness, remoteDevices, remoteSetBlocked, STALE_AFTER_S, type RemoteHousehold } from '../features/remote';
+import {
+  ageWords,
+  detectRemote,
+  freshness,
+  remoteDevices,
+  remoteSetBlocked,
+  remoteSSIDs,
+  remoteUsage,
+  STALE_AFTER_S,
+  type RemoteHousehold,
+} from '../features/remote';
 import { errorMessage } from '../i18n';
 import { useAccount } from '../licensing/account';
 import { HubError } from '../licensing/api';
 
-const core = KerguiCore as unknown as Record<'note' | 'remoteRelays' | 'openDeviceSnapshot' | 'signDeviceCommand' | 'verifyCommandResult' | 'request', jest.Mock>;
+const core = KerguiCore as unknown as Record<
+  'note' | 'remoteRelays' | 'openDeviceSnapshot' | 'signDeviceCommand' | 'signRemoteRequest' | 'verifyCommandResult' | 'request',
+  jest.Mock
+>;
 const BUNDLE = { payload: 'UA==', sig: 'Uw==', version: 3 };
 const HOUSEHOLD: RemoteHousehold = { tenantId: 'T1', bundle: BUNDLE, relays: [{ agentId: 'A1', kind: 'pc' }] };
 const MAC = 'ac:bb:cc:00:00:22';
@@ -56,7 +70,7 @@ const opts = (extra: Partial<Parameters<typeof remoteSetBlocked>[3]> = {}) => ({
 beforeEach(() => {
   mockStore.clear();
   for (const m of Object.values(mockHub)) m.mockReset();
-  for (const k of ['remoteRelays', 'openDeviceSnapshot', 'signDeviceCommand', 'verifyCommandResult', 'request'] as const) core[k].mockReset();
+  for (const k of ['remoteRelays', 'openDeviceSnapshot', 'signDeviceCommand', 'signRemoteRequest', 'verifyCommandResult', 'request'] as const) core[k].mockReset();
   mockConfig.hubUrl = 'https://hub.test';
   useAccount.setState({ account: { accountId: 'acc', phone: '+221770000001', sessionToken: 'kgs_x', expiresAt: '' } });
   mockHub.trustBundle.mockResolvedValue(BUNDLE);
@@ -107,6 +121,29 @@ describe('which mode', () => {
   test('a phone that never was remote stays local when the hub cannot be reached', async () => {
     mockHub.trustBundle.mockRejectedValue(new HubError(0, 'NETWORK', 'offline'));
     await expect(detectRemote()).resolves.toBeNull();
+  });
+});
+
+describe('a read the relay answered from its last read (#144)', () => {
+  beforeEach(() => {
+    core.signRemoteRequest.mockImplementation(async (_t: string, _b: string, method: string, path: string) =>
+      JSON.stringify({ payload: 'UA==', sig: 'Uw==', body: '', cmdId: 'c1', method, path, expiresAt: '2026-11-22T10:01:00Z' }),
+    );
+    mockHub.routerCommand.mockResolvedValue({ commandId: 'c1', status: 'done', result: { payload: 'cg==', sig: 'cw==' } });
+  });
+
+  test('is dated when the relay read the box, not when it answered', async () => {
+    const ssid = { ID: 'DEV.WIFI.AP1', Name: 'MonWiFi-2G' };
+    core.verifyCommandResult.mockResolvedValue(
+      JSON.stringify({ agentId: 'A1', status: 200, body: [ssid], executedAt: '2026-11-22T10:00:01Z', servedFrom: 'snapshot', asOf: '2026-11-22T09:57:00Z' }),
+    );
+    await expect(remoteSSIDs(HOUSEHOLD, opts())).resolves.toEqual({ data: [ssid], asOf: '2026-11-22T09:57:00Z' });
+    await expect(remoteUsage(HOUSEHOLD, opts())).resolves.toMatchObject({ asOf: '2026-11-22T09:57:00Z' });
+  });
+
+  test('a read from the box keeps the time it ran', async () => {
+    core.verifyCommandResult.mockResolvedValue(JSON.stringify({ agentId: 'A1', status: 200, body: [], executedAt: '2026-11-22T10:00:01Z' }));
+    await expect(remoteSSIDs(HOUSEHOLD, opts())).resolves.toEqual({ data: [], asOf: '2026-11-22T10:00:01Z' });
   });
 });
 

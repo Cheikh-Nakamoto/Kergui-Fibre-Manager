@@ -58,8 +58,12 @@ export type SignedDeviceCommand = { payload: string; sig: string; cmdId: string;
 /** A request the core signed for the relay (issue #50): payload, sig and body go to POST router/commands. */
 export type SignedRemoteRequest = { payload: string; sig: string; body?: string; cmdId: string; method: string; path: string; expiresAt: string };
 
-/** A command outcome a relay of the owner signed. */
-export type VerifiedResult = { agentId: string; status: number; body?: unknown; executedAt: string };
+/**
+ * A command outcome a relay of the owner signed. servedFrom is 'snapshot' when
+ * the relay answered a read from what it last read of the box, having yielded
+ * it to the owner at home; asOf is then when it read it (#144).
+ */
+export type VerifiedResult = { agentId: string; status: number; body?: unknown; executedAt: string; servedFrom?: string; asOf?: string };
 
 /** The core refused to believe what the hub served (bad signature, unknown relay…). */
 export class RemoteTrustError extends Error {
@@ -210,7 +214,10 @@ export const remoteCore = {
   verify: async (tenantId: string, cmdId: string, bundle: unknown, result: unknown): Promise<VerifiedResult> => {
     const o = await ask(() => KerguiCore.verifyCommandResult(tenantId, cmdId, JSON.stringify(bundle), JSON.stringify(result)));
     if (typeof o.status !== 'number') throw new RemoteTrustError("the core's result has no status");
-    return { agentId: str(o, 'agentId'), status: o.status, body: o.body, executedAt: str(o, 'executedAt') };
+    const res: VerifiedResult = { agentId: str(o, 'agentId'), status: o.status, body: o.body, executedAt: str(o, 'executedAt') };
+    if (typeof o.servedFrom === 'string' && o.servedFrom) res.servedFrom = o.servedFrom;
+    if (typeof o.asOf === 'string' && o.asOf) res.asOf = o.asOf;
+    return res;
   },
 };
 

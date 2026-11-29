@@ -235,6 +235,39 @@ func signedResult(t *testing.T, relay *trust.Identity, tenant, cmdID string, sta
 	return string(raw)
 }
 
+// A read the relay answered from its last read of the box (#144) reaches
+// the app with where it came from and when it was read; one from the box
+// carries neither.
+func TestVerifyCommandResult_SaysAReadCameFromTheSnapshot(t *testing.T) {
+	c := newCore(t, nil)
+	relay := newRelay(t)
+	bundle := bundleWith(t, c, credTenant, relay)
+	cmd := signCommand(t, c, "unblock", "")
+	asOf := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	r, err := trust.NewSnapshotResult(relay, credTenant, cmd.CmdID, 1, http.StatusOK, []byte(`[]`), asOf, asOf.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, _ := json.Marshal(r)
+	raw, err := c.VerifyCommandResult(credTenant, cmd.CmdID, bundle, string(signed))
+	if err != nil {
+		t.Fatalf("VerifyCommandResult: %v", err)
+	}
+	var got struct {
+		ServedFrom string    `json:"servedFrom"`
+		AsOf       time.Time `json:"asOf"`
+	}
+	_ = json.Unmarshal([]byte(raw), &got)
+	if got.ServedFrom != "snapshot" || !got.AsOf.Equal(asOf) {
+		t.Fatalf("result = %s, want servedFrom snapshot as of %s", raw, asOf)
+	}
+
+	raw, err = c.VerifyCommandResult(credTenant, cmd.CmdID, bundle, signedResult(t, relay, credTenant, cmd.CmdID, http.StatusOK))
+	if err != nil || strings.Contains(raw, "servedFrom") || strings.Contains(raw, "asOf") {
+		t.Fatalf("a result from the box = %s %v, want no servedFrom nor asOf", raw, err)
+	}
+}
+
 func TestVerifyCommandResult_OnlyTheRelaysSignatureCounts(t *testing.T) {
 	c := newCore(t, nil)
 	relay := newRelay(t)

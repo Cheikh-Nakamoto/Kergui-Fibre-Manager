@@ -300,13 +300,19 @@ type remoteResultJSON struct {
 	Status     int             `json:"status"`
 	Body       json.RawMessage `json:"body,omitempty"`
 	ExecutedAt time.Time       `json:"executedAt"`
+	// ServedFrom is "snapshot" when the relay answered a read from what it
+	// last read of the box, having yielded it to the owner at home; AsOf is
+	// then when it read it (#144). Both absent on an answer from the box.
+	ServedFrom string    `json:"servedFrom,omitempty"`
+	AsOf       time.Time `json:"asOf,omitzero"`
 }
 
 // VerifyCommandResult checks the relay's signed answer to command cmdID
 // (the "result" field of the hub's answer) against the relays of the owner's
 // bundle, and returns {"agentId", "status", "body", "executedAt"}: status is
-// what the box answered, or the relay's own refusal (403). Only a result
-// that verifies may be shown as done.
+// what the box answered, or the relay's own refusal (403); "servedFrom" and
+// "asOf" come with a read the relay answered from its last read of the box
+// (#144). Only a result that verifies may be shown as done.
 func (c *Core) VerifyCommandResult(tenantID, cmdID, bundle, result string) (string, error) {
 	cmdID = strings.TrimSpace(cmdID)
 	if cmdID == "" {
@@ -339,7 +345,11 @@ func (c *Core) VerifyCommandResult(tenantID, cmdID, bundle, result string) (stri
 		return "", fmt.Errorf("%w: the result is for another command", trust.ErrMalformed)
 	}
 	c.log.Infof("remote: command %s answered %d by relay %s", cmdID, res.Status, relay.AgentID)
-	raw, err := json.Marshal(remoteResultJSON{AgentID: relay.AgentID, Status: res.Status, Body: res.Body, ExecutedAt: res.ExecutedAt.UTC()})
+	out := remoteResultJSON{AgentID: relay.AgentID, Status: res.Status, Body: res.Body, ExecutedAt: res.ExecutedAt.UTC()}
+	if res.ServedFrom != "" {
+		out.ServedFrom, out.AsOf = res.ServedFrom, res.AsOf.UTC()
+	}
+	raw, err := json.Marshal(out)
 	return string(raw), err
 }
 
