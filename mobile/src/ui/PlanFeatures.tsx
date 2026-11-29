@@ -30,6 +30,11 @@ const SHOWN: { feature: Feature; label: MessageKey }[] = [
   { feature: 'wifi_lock', label: 'plan.wifiLock' },
 ];
 
+/** How many of the features shown the box has now, out of how many (#148). */
+export function planCount(can: (f: Feature) => boolean): { active: number; total: number } {
+  return { active: SHOWN.filter((s) => can(s.feature)).length, total: SHOWN.length };
+}
+
 const TIER_LABEL: Record<Tier, MessageKey> = { free: 'pro.freeTier', basic: 'pro.basic', max: 'pro.max' };
 
 export function PlanFeatures() {
@@ -37,7 +42,7 @@ export function PlanFeatures() {
   const included = useSemantic().connected.color;
   const { tier, demo, can } = useGate();
   const [open, setOpen] = useState(false);
-  const active = SHOWN.filter((s) => can(s.feature)).length;
+  const { active } = planCount(can);
 
   return (
     <List.Accordion

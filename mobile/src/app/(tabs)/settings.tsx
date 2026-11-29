@@ -11,7 +11,9 @@ import {
   batteryRestricted,
   disableAlerts,
   forgetKnown,
+  nativeWatchAvailable,
 } from '../../alerts/alerts';
+import { alertsHint } from '../../alerts/hint';
 import { pushToken } from '../../alerts/push';
 import { switchAlertsOn } from '../../alerts/switchOn';
 
@@ -71,6 +73,10 @@ export default function Settings() {
       setRestricted(batteryRestricted());
     }, []),
   );
+
+  // The real interval of the check (#148): 15 minutes only when Android
+  // may stop the watch, or the phone has none.
+  const alertsWhen = alertsHint({ nativeWatch: nativeWatchAvailable(), restricted });
 
   const toggleAlerts = async (on: boolean) => {
     setDenied(false);
@@ -150,7 +156,7 @@ export default function Settings() {
       />
       <List.Item
         title={t('settings.alerts')}
-        description={t('settings.alertsHint')}
+        description={alertsWhen}
         descriptionNumberOfLines={4}
         left={(p) => <List.Icon {...p} icon="bell-ring-outline" />}
         right={() => (

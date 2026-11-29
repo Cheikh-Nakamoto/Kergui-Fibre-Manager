@@ -2,10 +2,11 @@ import { useQuery } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { FlatList, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { Button, Divider, List, Searchbar, SegmentedButtons, Text, useTheme } from 'react-native-paper';
+import { Button, Divider, List, Searchbar, Text, useTheme } from 'react-native-paper';
 
 import type { BlockedDevice, Device } from '../../core/types';
 import { useDemoRemote } from '../../features/demoRemote';
+import { filterCounts, groupDevices, summaryCounts } from '../../features/deviceGroups';
 import { lastList } from '../../features/lastList';
 import {
   boxNotThere,
@@ -25,12 +26,13 @@ import { api } from '../../core/client';
 import { t } from '../../i18n';
 import { deviceIcon, deviceSubline, listLine, seenLine } from '../../lib/deviceName';
 import { lockView, placesLine } from '../../lib/trust';
-import { displayName, isHidden, matchesDevice, sortDevices } from '../../lib/format';
+import { displayName, isHidden } from '../../lib/format';
 import { useGate } from '../../licensing/useGate';
 import { ActionError } from '../../ui/ActionError';
 import { confirm } from '../../ui/confirm';
 import { useSession } from '../../session/store';
 import { ErrorBanner } from '../../ui/ErrorBanner';
+import { FilterTabs } from '../../ui/FilterTabs';
 import { GoTo } from '../../ui/GoTo';
 import { KCard } from '../../ui/KCard';
 import { FAB_ROOM, HouseInternetFab } from '../../ui/HouseInternet';
@@ -42,24 +44,6 @@ import { StateBadge, StateChip } from '../../ui/StateMarks';
 import { fontStyles, useSemantic } from '../../ui/theme';
 import { TrustPill } from '../../ui/TrustPill';
 import { TrustUndo } from '../../ui/TrustUndo';
-
-/** A device the Wi-Fi refuses that the box no longer lists: its MAC alone. */
-function cutOnly(mac: string): Device {
-  return {
-    ID: mac,
-    MAC: mac,
-    IP: '',
-    Hostname: '',
-    CustomName: '',
-    Vendor: '',
-    SSID: '',
-    FirstSeen: '',
-    LastSeen: '',
-    Connected: false,
-    Blocked: false,
-    NewlySeen: false,
-  };
-}
 
 function DeviceRow({ d, cut = false }: { d: Device; cut?: boolean }) {
   const theme = useTheme();
@@ -316,43 +300,22 @@ export default function Devices() {
   });
   const shownFilter = filter === 'allowed' && !capable ? 'connected' : filter;
 
-  const { list, cut, blocked, allowed, absent } = useMemo(() => {
-    const matches = (d: Device) => matchesDevice(d, query);
-    const all = data ?? [];
-    const deny = denied.data ?? [];
-    const isCut = (d: Device) => deny.some((m) => sameMac(m, d.MAC));
-    // A cut device leaves the main list for the "Accès coupé" section, known
-    // ones by name, the others (the box stopped listing them) by MAC, so it
-    // can always be given back.
-    const hidden = (m: string) => !!listed?.some((d) => isHidden(d) && sameMac(d.MAC, m));
-    // Blocked, and not on the network nor in the list: the box holds their
-    // rules all the same, internet cut or refused at the Wi-Fi. Freed from
-    // here, both lists at once (« liste pleine », RFC-007 D6).
-    const known = (m: string) => all.some((d) => sameMac(d.MAC, m));
-    const absent = (held.data ?? [])
-      .filter((b) => (b.firewall || b.wifi) && !b.present && !known(b.mac) && !hidden(b.mac))
-      .filter((b) => !query || matchesDevice({ CustomName: b.name, Hostname: '', MAC: b.mac, IP: '', Vendor: '' }, query));
-    const isAbsent = (m: string) => absent.some((b) => sameMac(b.mac, m));
-    const cutDevices = deny
-      .filter((m) => !hidden(m) && !isAbsent(m))
-      .map((m) => all.find((d) => sameMac(d.MAC, m)) ?? cutOnly(m));
-    // Three groups, so it is clear at a glance who is on the network: the
-    // devices whose Wi-Fi access is cut, those the box's MAC filter blocks,
-    // and those with access.
-    const rest = all.filter((d) => !isCut(d) && matches(d));
-    // « Autorisés » (#108): switched off or away included.
-    const away = (approvedMacs.data ?? [])
-      .filter((m) => !listed?.some((d) => sameMac(d.MAC, m)))
-      .map((m) => ({ ...cutOnly(m), Approved: true }));
-    const allowed = [...rest.filter((d) => d.Approved && !d.Blocked), ...away.filter(matches)];
-    return {
-      list: sortDevices(rest.filter((d) => !d.Blocked)),
-      blocked: sortDevices(rest.filter((d) => d.Blocked)),
-      cut: sortDevices(cutDevices.filter(matches)),
-      allowed: sortDevices(allowed),
-      absent,
-    };
-  }, [data, listed, denied.data, held.data, query, approvedMacs.data]);
+  // The groups (#148, features/deviceGroups): the line above the tabs and
+  // the tabs count from them, so they never disagree.
+  const groupInput = useMemo(
+    () => ({
+      devices: data ?? [],
+      listed,
+      deny: denied.data ?? [],
+      held: held.data ?? [],
+      approvedMacs: approvedMacs.data ?? [],
+      query,
+    }),
+    [data, listed, denied.data, held.data, query, approvedMacs.data],
+  );
+  const groups = useMemo(() => groupDevices(groupInput), [groupInput]);
+  const { list, cut, blocked, allowed, absent } = groups;
+  const tabCounts = filterCounts(groups);
 
   // « 18 / 32 places » (D3): what the list will hold, this phone, the
   // owner's phones and the relays included; the box's count once reserved.
@@ -411,14 +374,9 @@ export default function Devices() {
           : { where: 'home', readAt: heldAt ?? (dataUpdatedAt || null), held: !!heldAt, relay: null, error, retry: refresh },
   );
 
-  const counts = useMemo(() => {
-    const all = data ?? [];
-    return {
-      connected: all.filter((d) => d.Connected).length,
-      blocked: all.filter((d) => d.Blocked).length,
-      new: all.filter((d) => d.NewlySeen).length,
-    };
-  }, [data]);
+  // The whole box, whatever the search; its blocked ones are the « Bloqués »
+  // tab's (#148).
+  const counts = useMemo(() => summaryCounts(groupInput), [groupInput]);
 
   // Everything above the list scrolls with it: in remote mode the banners
   // alone filled a phone's screen, and the fixed header left no room for the
@@ -440,22 +398,19 @@ export default function Devices() {
       <Muted variant="labelMedium" style={styles.summary}>
         {t('devices.summary', counts)}
       </Muted>
-      <SegmentedButtons
+      {/* Each label whole, on two lines when it needs them (#148): Paper's
+          segmented buttons cut them to one at 1080 px. */}
+      <FilterTabs
         value={shownFilter}
-        onValueChange={(v) => setFilter(v as 'connected' | 'allowed' | 'blocked')}
+        onValueChange={setFilter}
         style={styles.filter}
-        buttons={[
-          { value: 'connected', label: t('devices.filterConnected', { count: list.length }), icon: 'lan-connect', testID: 'devices-filter-connected' },
+        tabs={[
+          { value: 'connected', label: t('devices.filterConnected', { count: tabCounts.connected }), icon: 'lan-connect', testID: 'devices-filter-connected' },
           // Between the two (#108): only on a box that can reserve its Wi-Fi.
           ...(capable
-            ? [{ value: 'allowed', label: t('devices.filterAllowed', { count: allowed.length }), icon: 'check-decagram', testID: 'devices-filter-allowed' }]
+            ? [{ value: 'allowed' as const, label: t('devices.filterAllowed', { count: tabCounts.allowed }), icon: 'check-decagram', testID: 'devices-filter-allowed' }]
             : []),
-          {
-            value: 'blocked',
-            label: t('devices.filterBlocked', { count: blocked.length + cut.length + absent.length }),
-            icon: 'cancel',
-            testID: 'devices-filter-blocked',
-          },
+          { value: 'blocked', label: t('devices.filterBlocked', { count: tabCounts.blocked }), icon: 'cancel', testID: 'devices-filter-blocked' },
         ]}
       />
     </>

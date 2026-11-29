@@ -16,7 +16,7 @@
 #   shot-4-conso         Conso tab, this month
 #   shot-5-device-usage  the device's 6-month curve
 #   shot-6-wifi          Wi-Fi: the Wi-Fi's card (« Gérer », #134) and the networks
-#   shot-7-settings      Réglages (« Plus de fonctionnalités », alerts, journal)
+#   shot-7-settings      Réglages (the features tile, alerts, journal)
 #   shot-7b-features     Plus de fonctionnalités (#76: level, feature tiles)
 #   shot-8-account       Compte (demo: everything open)
 # Then design-steps.yaml (#128): the main screens again under their

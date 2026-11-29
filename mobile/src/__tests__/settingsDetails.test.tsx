@@ -27,6 +27,7 @@ jest.mock('../alerts/alerts', () => ({
   alertsEnabled: async () => false,
   askBatteryUnrestricted: async () => undefined,
   batteryRestricted: () => false,
+  nativeWatchAvailable: () => true,
   disableAlerts: async () => undefined,
   forgetKnown: async () => undefined,
 }));

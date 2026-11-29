@@ -56,6 +56,9 @@
 # floating button above the tab bar (cut and restored in it); « Paramètres
 # de sauvegarde », a row like « Compte », on its own screen; and last,
 # « Retirer ce relais »: cancelled, then confirmed.
+# #148: the Appareils filter tabs whole, the line above them counting the
+# blocked devices as « Bloqués (N) » does, and in Réglages the tile of a
+# box that has every feature: « Relais, WhatsApp, rejet automatique ».
 appId: org.kergui.app
 ---
 - launchApp:
@@ -117,3 +120,4 @@ appId: org.kergui.app
 - runFlow: wifi-password-steps.yaml
 - runFlow: notifications-a11y-steps.yaml
 - runFlow: relay-remove-steps.yaml
+- runFlow: filter-tabs-steps.yaml

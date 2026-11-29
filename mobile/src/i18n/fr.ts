@@ -441,7 +441,13 @@ export const fr = {
     'Pour vous alerter et rejeter les nouveaux appareils même quand l’app est fermée, Kergui doit pouvoir tourner en arrière-plan. Android va vous demander de ne plus optimiser la batterie pour Kergui.',
   'watch.batteryAllow': 'Continuer',
   'settings.alerts': 'Alerter à chaque nouvel appareil',
+  // How often the box is checked (#148): the Android watch every {sec}
+  // seconds; 15 minutes only where it is true (alerts/hint.ts).
   'settings.alertsHint':
+    'Une notification quand un appareil à vérifier se connecte. Même quand l’app est fermée, Kergui vérifie la box toutes les {sec} {sec|seconde|secondes}, sur le Wi-Fi de la box.',
+  'settings.alertsHintRestricted':
+    'Une notification quand un appareil à vérifier se connecte. Android peut arrêter la surveillance pour économiser la batterie : la vérification peut alors attendre environ 15 minutes.',
+  'settings.alertsHintPeriodic':
     'Une notification quand un appareil à vérifier se connecte. En arrière-plan, la vérification se fait environ toutes les 15 minutes, sur le Wi-Fi de la box.',
   'settings.alertsDenied': 'Notifications refusées : activez-les dans les réglages du téléphone.',
   'settings.autoReject': 'Rejet automatique',
@@ -783,6 +789,9 @@ export const fr = {
   'backup.exportFailed': 'La sauvegarde n’a pas marché. Réessayez. Si ça continue, signalez-le.',
   'features.title': 'Plus de fonctionnalités',
   'features.tileHint': 'Gérer la box à distance, recevoir les alertes sur WhatsApp, refuser les appareils non autorisés.',
+  // The tile for a box that has every feature (#148): what the screen
+  // holds, not a promise. Never a price nor a way to buy (V1 rule).
+  'features.tileAll': 'Relais, WhatsApp, rejet automatique',
   'features.remote': 'Contrôle à distance',
   'features.household': 'Foyer et membres',
   'features.householdHint': 'Invitez les membres du foyer et choisissez qui peut voir ou contrôler la box.',

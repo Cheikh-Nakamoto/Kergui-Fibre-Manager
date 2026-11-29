@@ -6,6 +6,7 @@ import { t } from '../i18n';
 import type { MessageKey } from '../i18n/fr';
 import { requiredTier, type Feature, type Tier } from '../licensing/gate';
 import { useGate } from '../licensing/useGate';
+import { planCount } from './PlanFeatures';
 import { StateBadge } from './StateMarks';
 import { useSemantic, type SemanticRole } from './theme';
 import { KCard } from './KCard';
@@ -80,16 +81,27 @@ export function FeatureTile({
   );
 }
 
-/** The coloured tile at the top of Réglages that opens « Plus de fonctionnalités ». */
+/**
+ * The coloured tile at the top of Réglages that opens « Plus de
+ * fonctionnalités ». A box that has every feature (Max, or the demo) reads
+ * what the screen holds, « Relais, WhatsApp, rejet automatique », in the
+ * colour of what is on (#148): « Plus de fonctionnalités » under a star read
+ * as an offer there. Information only, for every level: no price, no way to
+ * buy (RFC-006, V1 rule).
+ */
 export function MoreFeaturesTile({ onPress }: { onPress: () => void }) {
-  const tone = useSemantic().attention;
+  const { can } = useGate();
+  const plan = planCount(can);
+  const all = plan.active === plan.total;
+  const semantic = useSemantic();
+  const tone = all ? semantic.connected : semantic.attention;
   return (
     <KCard style={[styles.more, { backgroundColor: tone.container }]} onPress={onPress} testID="settings-more-features">
       <View style={styles.moreBody}>
-        <StateBadge role="attention" icon="star-four-points" size={44} />
+        <StateBadge role={all ? 'connected' : 'attention'} icon={all ? 'view-grid-outline' : 'star-four-points'} size={44} />
         <View style={styles.moreText}>
           <Text variant="titleMedium" style={{ color: tone.onContainer }}>
-            {t('features.title')}
+            {t(all ? 'features.tileAll' : 'features.title')}
           </Text>
           <Text variant="bodyMedium" style={{ color: tone.onContainer }}>
             {t('features.tileHint')}

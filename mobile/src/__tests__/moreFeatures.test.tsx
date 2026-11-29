@@ -21,10 +21,12 @@ jest.mock('expo-secure-store', () => ({
   setItemAsync: async () => undefined,
   deleteItemAsync: async () => undefined,
 }));
+let mockWatch = { native: true, restricted: false };
 jest.mock('../alerts/alerts', () => ({
   alertsEnabled: async () => false,
   askBatteryUnrestricted: async () => undefined,
-  batteryRestricted: () => false,
+  batteryRestricted: () => mockWatch.native && mockWatch.restricted,
+  nativeWatchAvailable: () => mockWatch.native,
   disableAlerts: async () => undefined,
   forgetKnown: async () => undefined,
 }));
@@ -96,6 +98,7 @@ const MOVED = ['settings-household', 'settings-whatsapp', 'settings-relay', 'set
 
 beforeEach(() => {
   mockGate = { tier: 'basic', demo: false };
+  mockWatch = { native: true, restricted: false };
   mockAutoReject.mockReset().mockResolvedValue({ enabled: false, devices: [] });
   (router.push as jest.Mock).mockReset();
   useSession.setState({ session: { mode: 'demo' } });
@@ -204,4 +207,59 @@ test('Réglages: « Politique de confidentialité » opens the hub’s policy; t
   await press('settings-privacy');
   expect(open).toHaveBeenLastCalledWith('https://hub.test/licensing/v1/privacy');
   open.mockRestore();
+});
+
+// Issue #148: for a box that has every feature (Max, or the demo), the tile
+// says what the screen holds, not « Plus de fonctionnalités », which read as
+// an offer. Never a price nor a way to buy, for any account (V1 rule).
+const tile = () => texts(all('settings-more-features')[0]).join('\n');
+const NO_OFFER = /prix|€|FCFA|acheter|achat|payer|paiement|abonn|offre|passer à|débloquer/i;
+
+test('Max: the tile names what it holds (relay, WhatsApp, auto-reject), no promise', async () => {
+  mockGate = { tier: 'max', demo: false };
+  await render(Settings);
+  expect(tile()).toContain('Relais, WhatsApp, rejet automatique');
+  expect(tile()).not.toContain('Plus de fonctionnalités');
+  expect(tile()).not.toMatch(NO_OFFER);
+  await press('settings-more-features');
+  expect(router.push).toHaveBeenCalledWith('/features');
+});
+
+test('the demo opens everything: the same tile as Max', async () => {
+  mockGate = { tier: 'free', demo: true };
+  await render(Settings);
+  expect(tile()).toContain('Relais, WhatsApp, rejet automatique');
+});
+
+test('not Max: « Plus de fonctionnalités » and what is inside, never an offer', async () => {
+  for (const tier of ['free', 'basic'] as const) {
+    mockGate = { tier, demo: false };
+    await render(Settings);
+    expect(tile()).toContain('Plus de fonctionnalités');
+    expect(tile()).toContain('Gérer la box à distance, recevoir les alertes sur WhatsApp, refuser les appareils non autorisés.');
+    expect(tile()).not.toContain('Relais, WhatsApp, rejet automatique');
+    expect(tile()).not.toMatch(NO_OFFER);
+    await act(async () => root?.unmount());
+    root = null;
+  }
+});
+
+// Issue #148: the alerts row says how often the box is really checked.
+test('Réglages: with the Android watch, the alerts row says every 30 seconds, not 15 minutes', async () => {
+  await render(Settings);
+  expect(text()).toContain('Kergui vérifie la box toutes les 30 secondes');
+  expect(text()).not.toContain('15 minutes');
+});
+
+test('Réglages: the battery restricted, the alerts row warns of about 15 minutes', async () => {
+  mockWatch = { native: true, restricted: true };
+  await render(Settings);
+  expect(text()).toContain('15 minutes');
+  expect(text()).not.toContain('30 secondes');
+});
+
+test('Réglages: no watch on this phone, the background check every 15 minutes', async () => {
+  mockWatch = { native: false, restricted: false };
+  await render(Settings);
+  expect(text()).toContain('environ toutes les 15 minutes');
 });

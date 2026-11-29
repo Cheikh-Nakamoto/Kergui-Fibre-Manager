@@ -15,6 +15,7 @@ import { displayName, notificationName } from '../lib/format';
 import { useArrivals } from './arrivals';
 import { useInbox } from './inbox';
 import { arrivals } from './diff';
+import { WATCH_INTERVAL_SEC } from './hint';
 
 const TASK = 'kergui.new-device-check';
 const ENABLED_KEY = 'kergui.alerts.enabled';
@@ -58,14 +59,15 @@ export async function forgetKnown(): Promise<void> {
 // Android watches from a native foreground service (WatchService), which
 // keeps polling the box with the app closed. The JS check below then stays
 // silent, or every new device would ring twice.
-/**
- * How often the Android watch reads the box (#140): a device that joins
- * just after a reading rings at the next one, and the household must hear of
- * it in under a minute. The device list takes about 1.5 s on the F6600P.
- * The service never goes below 10 s (WatchConfig.kt).
- */
-export const WATCH_INTERVAL_SEC = 30;
+// How often it reads the box: WATCH_INTERVAL_SEC (./hint, with the words
+// Réglages say about it, #148).
+export { WATCH_INTERVAL_SEC };
 const nativeWatch = Platform.OS === 'android' && typeof KerguiCore.startWatch === 'function';
+
+/** Whether this phone has the Android watch, which reads the box app closed. */
+export function nativeWatchAvailable(): boolean {
+  return nativeWatch;
+}
 
 /** What the Android watch is started with for one box, in the app's words. */
 export function watchSettings(box: { vaultKey: string; routerUrl: string; pin: string }): WatchSettings {
