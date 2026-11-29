@@ -66,7 +66,19 @@ export type SignedRemoteRequest = { payload: string; sig: string; body?: string;
  * the relay answered a read from what it last read of the box, having yielded
  * it to the owner at home; asOf is then when it read it (#144).
  */
-export type VerifiedResult = { agentId: string; status: number; body?: unknown; executedAt: string; servedFrom?: string; asOf?: string };
+export type VerifiedResult = {
+  agentId: string;
+  status: number;
+  body?: unknown;
+  executedAt: string;
+  servedFrom?: string;
+  asOf?: string;
+  /** A lot of reads' answers (#152), each covered by the relay's one signature. */
+  reads?: VerifiedRead[];
+};
+
+/** One read's answer in a lot (#152). */
+export type VerifiedRead = { path: string; status: number; body?: unknown; servedFrom?: string; asOf?: string };
 
 /** The core refused to believe what the hub served (bad signature, unknown relay…). */
 export class RemoteTrustError extends Error {
@@ -227,6 +239,16 @@ export const remoteCore = {
     const res: VerifiedResult = { agentId: str(o, 'agentId'), status: o.status, body: o.body, executedAt: str(o, 'executedAt') };
     if (typeof o.servedFrom === 'string' && o.servedFrom) res.servedFrom = o.servedFrom;
     if (typeof o.asOf === 'string' && o.asOf) res.asOf = o.asOf;
+    if (Array.isArray(o.reads)) {
+      res.reads = o.reads
+        .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object' && typeof r.path === 'string' && typeof r.status === 'number')
+        .map((r) => {
+          const one: VerifiedRead = { path: String(r.path), status: Number(r.status), body: r.body };
+          if (typeof r.servedFrom === 'string' && r.servedFrom) one.servedFrom = r.servedFrom;
+          if (typeof r.asOf === 'string' && r.asOf) one.asOf = r.asOf;
+          return one;
+        });
+    }
     return res;
   },
 };

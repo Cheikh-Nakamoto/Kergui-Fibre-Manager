@@ -229,6 +229,19 @@ async function follow(
   first: HubCommand,
   opts: CommandOptions,
 ): Promise<VerifiedResult> {
+  return judge(await answered(tok, tenantId, bundle, cmdId, expiresAt, first, opts));
+}
+
+/** Waits for the relay's answer to a queued command, believed once its signature checks. */
+async function answered(
+  tok: string,
+  tenantId: string,
+  bundle: HubBundle,
+  cmdId: string,
+  expiresAt: string,
+  first: HubCommand,
+  opts: CommandOptions,
+): Promise<VerifiedResult> {
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? defaultSleep;
   const pollMs = opts.pollMs ?? 1500;
@@ -241,7 +254,11 @@ async function follow(
     await sleep(pollMs);
     cmd = await hub.command(tok, tenantId, cmdId);
   }
-  const res = await remoteCore.verify(tenantId, cmdId, bundle, cmd.result);
+  return remoteCore.verify(tenantId, cmdId, bundle, cmd.result);
+}
+
+/** What the relay's verified answer means: the answer, or why the command did not happen. */
+function judge(res: VerifiedResult): VerifiedResult {
   if (res.status === 501) throw new RemoteCommandError('unverified');
   if (res.status === 403) throw new RemoteCommandError('refused');
   // The relay paused for the owner at home in the meantime (#94).
@@ -270,6 +287,18 @@ export async function remoteRequest(
   body: unknown,
   opts: CommandOptions,
 ): Promise<VerifiedResult> {
+  if (method === 'GET' && body === undefined && LOT_READS.has(path)) return readInLot(h, path, opts);
+  return sendOne(h, method, path, body, opts);
+}
+
+/** One signed command for one request. */
+async function sendOne(
+  h: RemoteHousehold,
+  method: 'GET' | 'POST' | 'PATCH',
+  path: string,
+  body: unknown,
+  opts: CommandOptions,
+): Promise<VerifiedResult> {
   const bundle = needBundle(h);
   if (method !== 'GET' && h.member && !h.member.control) throw new RemoteCommandError(h.member.ownerOnly ? 'owner_only' : 'not_delegated');
   return withHousehold(async (tok, tenantId) => {
@@ -277,6 +306,132 @@ export async function remoteRequest(
     const signed = await remoteCore.request(tenantId, bundle, method, path, body, opts.boxId);
     const cmd = await hub.routerCommand(tok, tenantId, { payload: signed.payload, sig: signed.sig, body: signed.body });
     return follow(tok, tenantId, bundle, signed.cmdId, signed.expiresAt, cmd, opts);
+  });
+}
+
+// A lot of reads (#152). Through the relay each read was one signed
+// command: it woke the relay's long poll, took the box, and was followed on
+// its own (the hub polled every 1.5 s). The reads of one refresh that start
+// within READ_LOT_WINDOW_MS of each other now leave as one command, GET
+// /api/batch, which the relay runs on its single box session and answers
+// in one signed result; the core checks that signature once and hands each
+// read its own answer (status, body, servedFrom / asOf), judged as if it had
+// been sent alone. Writes are never in a lot. A read alone goes alone. A hub
+// or a relay that does not know the lot (older than #152): the lot's reads
+// are sent one by one, and the household's next reads too for a while.
+
+/** How long a read waits for the others of its refresh. */
+export const READ_LOT_WINDOW_MS = 100;
+
+/** The reads a lot may hold: those the core signs for the relay (mobilecore remoteReads). */
+const LOT_READS = new Set(['/api/devices', '/api/wifi/ssids', '/api/wifi/blocked', '/api/usage']);
+
+/** After a hub or a relay that did not know the lot, how long reads go alone before trying again. */
+const NO_LOT_FOR_MS = 10 * 60_000;
+
+type LotRead = { path: string; done: Promise<VerifiedResult>; resolve: (r: VerifiedResult) => void; reject: (e: unknown) => void };
+type OpenLot = { h: RemoteHousehold; opts: CommandOptions; reads: LotRead[]; timer?: ReturnType<typeof setTimeout> };
+
+// The lot open for each household as remote mode found it: the screens of
+// one session share that object, a household found again gets a new one.
+const openLots = new Map<RemoteHousehold, OpenLot>();
+const noLotUntil = new Map<string, number>();
+
+/** Forgets the lots on their way, unsent, and what was learnt of the hub and the relay (tests). */
+export function forgetReadLots() {
+  for (const lot of openLots.values()) clearTimeout(lot.timer);
+  openLots.clear();
+  noLotUntil.clear();
+}
+
+/** The hub or the relay does not know the lot: send its reads alone. */
+class NoLot extends Error {}
+
+function readInLot(h: RemoteHousehold, path: string, opts: CommandOptions): Promise<VerifiedResult> {
+  if ((noLotUntil.get(h.tenantId) ?? 0) > Date.now()) return sendOne(h, 'GET', path, undefined, opts);
+  let lot = openLots.get(h);
+  if (!lot) {
+    const opened: OpenLot = { h, opts, reads: [] };
+    lot = opened;
+    openLots.set(h, opened);
+    opened.timer = setTimeout(() => {
+      if (openLots.get(h) === opened) openLots.delete(h);
+      void sendLot(opened);
+    }, READ_LOT_WINDOW_MS);
+  }
+  // The same read twice in a window is asked once.
+  const same = lot.reads.find((r) => r.path === path);
+  if (same) return same.done;
+  let resolve!: (r: VerifiedResult) => void;
+  let reject!: (e: unknown) => void;
+  const done = new Promise<VerifiedResult>((ok, ko) => {
+    resolve = ok;
+    reject = ko;
+  });
+  lot.reads.push({ path, done, resolve, reject });
+  return done;
+}
+
+async function sendLot(lot: OpenLot) {
+  const { h, opts, reads } = lot;
+  const alone = () => {
+    for (const r of reads) sendOne(h, 'GET', r.path, undefined, opts).then(r.resolve, r.reject);
+  };
+  if (reads.length === 1) return alone();
+  let res: VerifiedResult;
+  try {
+    res = await askLot(h, reads.map((r) => r.path), opts);
+  } catch (e) {
+    if (e instanceof NoLot) {
+      noLotUntil.set(h.tenantId, Date.now() + NO_LOT_FOR_MS);
+      return alone();
+    }
+    for (const r of reads) r.reject(e);
+    return;
+  }
+  for (const r of reads) {
+    const one = res.reads?.find((x) => x.path === r.path);
+    if (!one) {
+      r.reject(new RemoteTrustError(`the relay's lot has no answer for ${r.path}`));
+      continue;
+    }
+    const v: VerifiedResult = { agentId: res.agentId, status: one.status, body: one.body, executedAt: res.executedAt };
+    if (one.servedFrom) v.servedFrom = one.servedFrom;
+    if (one.asOf) v.asOf = one.asOf;
+    try {
+      r.resolve(judge(v));
+    } catch (e) {
+      r.reject(e);
+    }
+  }
+}
+
+/** Sends one lot and returns the relay's verified answer, its reads in it; NoLot when the hub or the relay does not know it. */
+async function askLot(h: RemoteHousehold, paths: string[], opts: CommandOptions): Promise<VerifiedResult> {
+  const bundle = needBundle(h);
+  return withHousehold(async (tok, tenantId) => {
+    await requireRelay(tok, tenantId, !!h.member);
+    const body = { reads: paths.map((path) => ({ method: 'GET', path })) };
+    const signed = await remoteCore.request(tenantId, bundle, 'GET', '/api/batch', body, opts.boxId);
+    let cmd: HubCommand;
+    try {
+      cmd = await hub.routerCommand(tok, tenantId, { payload: signed.payload, sig: signed.sig, body: signed.body });
+    } catch (e) {
+      // A hub older than #152 refuses to carry it.
+      if (e instanceof HubError && e.status === 403) throw new NoLot();
+      throw e;
+    }
+    const res = await answered(tok, tenantId, bundle, signed.cmdId, signed.expiresAt, cmd, opts);
+    if (res.reads) return res;
+    // A relay older than #152: the lot is not on its allow-list.
+    const refusal = res.body as { error?: unknown; code?: unknown } | undefined;
+    if (res.status === 403 && refusal?.code === undefined && typeof refusal?.error === 'string' && refusal.error.includes('/api/batch')) {
+      throw new NoLot();
+    }
+    // A refusal of the whole lot (the owner at home for a member's phone, a
+    // revoked key…) is each read's.
+    judge(res);
+    throw new NoLot();
   });
 }
 

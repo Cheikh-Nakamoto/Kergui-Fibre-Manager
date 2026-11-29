@@ -66,6 +66,9 @@ var allowed = []route{
 	// relay runs them itself, on the box side only (wifilock.go).
 	{method: http.MethodPut, pattern: "/api/approvals/+", kind: kindApproval, op: opWiFiLockWrite},
 	{method: http.MethodDelete, pattern: "/api/approvals/+", kind: kindApproval, op: opWiFiLockWrite},
+	// A lot of reads (#152): the reads of this list, GET only, run one
+	// after the other and answered in one signed result (batch.go).
+	{method: http.MethodGet, pattern: trust.PathBatch, kind: kindBatch},
 }
 
 // The whole-house routes, run by the relay itself (house.go).
@@ -85,6 +88,7 @@ const (
 	kindLabels
 	kindLockClose
 	kindApproval
+	kindBatch
 )
 
 // route is one allowed call. "+" matches exactly one path segment, and
@@ -221,6 +225,8 @@ type outcome struct {
 	status int
 	body   []byte
 	asOf   time.Time
+	// reads are a lot's answers (#152): the result then carries them.
+	reads []trust.ReadResult
 }
 
 func answered(status int, body []byte) outcome { return outcome{status: status, body: body} }
@@ -228,6 +234,9 @@ func answered(status int, body []byte) outcome { return outcome{status: status, 
 // signResult signs an outcome for the hub: a read answered from the last
 // read says so, with when it was read.
 func (a *Agent) signResult(q *queuedCommand, out outcome) (trust.SignedResult, error) {
+	if out.reads != nil {
+		return trust.NewBatchResult(a.state.identity, a.state.TenantID, q.ID, q.Epoch, out.reads, a.now())
+	}
 	if !out.asOf.IsZero() {
 		return trust.NewSnapshotResult(a.state.identity, a.state.TenantID, q.ID, q.Epoch, out.status, out.body, out.asOf, a.now())
 	}
@@ -257,6 +266,9 @@ func (a *Agent) execute(ctx context.Context, q *queuedCommand) outcome {
 	if err != nil {
 		a.log.Warnf("agent: %v", err)
 		return answered(http.StatusForbidden, refusal(err))
+	}
+	if rt.kind == kindBatch {
+		return a.batch(ctx, q, cmd)
 	}
 	// « Proprio prioritaire » (#94, #144): Kergui decides for the owner who
 	// is on the box, not by the path a command took. The owner's write takes

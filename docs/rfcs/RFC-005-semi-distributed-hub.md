@@ -1144,6 +1144,60 @@ again after a block), `mobilecore/snapshot_kinds_test.go` (`OpenSnapshot`); jest
 `relaySnapshots.test.tsx` (each tab from its snapshot with a relay that never answers, an old one
 refreshed in the background, a pull-to-refresh, a snapshot not believed).
 
+### One signed command for a refresh's reads (#152)
+
+Through the relay a screen's refresh sent one signed command per read (`/api/wifi/ssids`,
+`/api/wifi/blocked` and `/api/usage` at the same second in the log of 2026-11-29): each woke the
+relay's long poll, took the box, and was followed on its own by the phone (`router/commands/{id}`
+every 1.5 s).
+
+- **A lot of reads** (`internal/trust/batch.go`): `GET /api/batch`, whose signed body is
+  `{reads: [{method: "GET", path}]}`, 1 to `MaxBatchReads` (8) distinct reads, no query string, no
+  lot inside a lot. Its method is GET, so the scope rules are a read's (#47): a view delegation may
+  send one, owner-only, an expired or revoked delegation and the hub's narrow key may not, as for
+  any read.
+- **The relay** (`internal/agent/batch.go`) runs it only when every read is a GET of its
+  allow-list (one that is not refuses the whole lot, 403 `batch_refused`, before anything is read),
+  one after the other, without the lot's body, on its single box session (the in-memory API's
+  `router.SharedGateway`): each read is answered exactly as it would be alone, the consumption
+  sampled first. The owner's lot follows #144 read by read: from the last read while the relay has
+  yielded, one look at the box per lot at most (once a read finds the owner on the box, the others
+  are answered from their last read or `owner_at_home`), never taking the box back. A member's lot
+  waits while the owner is home (503 `owner_at_home`, the whole lot).
+- **One signed result** (`trust.NewBatchResult`): status 200, `reads: [{path, status, body,
+  served_from, as_of}]` inside the signed payload, so the hub cannot change one answer without
+  breaking the signature. The core's `VerifyCommandResult` checks it once and returns `reads`
+  (`servedFrom`, `asOf`); `SignRemoteRequest` signs a lot only of the reads it signs alone
+  (`devices`, `wifi/ssids`, `wifi/blocked`, `usage`). The hub carries it (`carried`), only when it
+  would carry each read alone (`mayCarryBatch`).
+- **The app** (`mobile/src/features/remote.ts`): a GET of those four routes waits
+  `READ_LOT_WINDOW_MS` (100 ms) for the others of its refresh; two or more leave as one lot, a read
+  alone goes alone, the same read twice is asked once. Each read gets its own `VerifiedResult` (the
+  lot's `agentId` and `executedAt`, its own status, body, `servedFrom` / `asOf`) and is judged as
+  if alone (501, 403, `owner_at_home`…), so the screens' code does not change, nor Conso's `POST
+  /api/usage/others` with the relay's month. Writes stay one command each.
+- **Older pieces keep working.** An older hub refuses to carry the lot (403), an older relay
+  refuses it as off its allow-list: the app sends the lot's reads one by one, and the household's
+  reads go alone for 10 minutes before it tries a lot again. A single command's result has no
+  `reads`, so an older app is unchanged.
+
+| # | Departure | Why |
+|---|---|---|
+| 85 | A lot is GET with a body, not POST | The scope rules (relay, hub) are a read's: a view member may refresh in one command, and a lot can never pass for a write. The body is signed (`body_sha256`) like any command's. |
+| 86 | One bad read refuses the whole lot | A lot is never half-run because of what it asked; the core never signs one the relay would refuse. |
+| 87 | The answers are typed fields of the result (`reads`), not a body to decode | Each answer is signed with the path it answers, and the core hands them over read by read. |
+
+Deploy the hub first, then the relays (`kergui serve`, the phone relay in the app), then the app;
+any order works, the app falling back on one command per read.
+
+Tests: `internal/trust/batch_test.go` (reads only, the signature covers each answer),
+`internal/agent/batch_test.go` (one command on one session on the F6600P mock, a write or a route
+off the list refused before the box, the owner's lot while the relay has yielded, a member's lot
+while the owner is home, the delegation rules), `internal/hub/relay/handler/carry_test.go`
+(`TestMayCarryBatch`), `mobilecore/batch_test.go` (signing, `VerifyCommandResult` read by read, a
+relay core on the mock); jest `readLot.test.ts` (three reads in one window leave as one command, an
+old hub or relay, each read judged on its own answer).
+
 ## Milestones
 
 | | Content |

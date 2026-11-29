@@ -33,6 +33,12 @@ type signedRequestJSON struct {
 	ExpiresAt string `json:"expiresAt"`
 }
 
+// remoteReads are the reads the core signs for the relay, alone or in a lot
+// (#152).
+var remoteReads = map[string]bool{
+	"/api/devices": true, "/api/wifi/ssids": true, "/api/wifi/blocked": true, "/api/usage": true,
+}
+
 // remoteRequestFeatures is the gate for one remote request (RFC-006): reads
 // are free (the current month only: the relay's allow-list has no period),
 // cutting Wi-Fi access or Internet is Basic, restoring is free, turning a
@@ -46,8 +52,21 @@ func remoteRequestFeatures(method, path string, body []byte) ([]entitlement.Feat
 	}
 	switch method {
 	case http.MethodGet:
-		switch path {
-		case "/api/devices", "/api/wifi/ssids", "/api/wifi/blocked", "/api/usage":
+		if remoteReads[path] {
+			return nil, nil
+		}
+		if path == trust.PathBatch {
+			// A lot of reads (#152): only reads this core would sign
+			// alone, all free.
+			paths, err := trust.ParseBatch(body)
+			if err != nil {
+				return nil, fmt.Errorf("mobilecore: batch: %w", err)
+			}
+			for _, p := range paths {
+				if !remoteReads[p] {
+					return nil, fmt.Errorf("mobilecore: GET %s is not a remote read", p)
+				}
+			}
 			return nil, nil
 		}
 	case http.MethodPost:

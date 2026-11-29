@@ -349,6 +349,18 @@ type remoteResultJSON struct {
 	// then when it read it (#144). Both absent on an answer from the box.
 	ServedFrom string    `json:"servedFrom,omitempty"`
 	AsOf       time.Time `json:"asOf,omitzero"`
+	// Reads are the answers to a lot of reads (#152), in the order asked.
+	Reads []remoteReadJSON `json:"reads,omitempty"`
+}
+
+// remoteReadJSON is one read's answer in a lot, as a single command's
+// result would say it.
+type remoteReadJSON struct {
+	Path       string          `json:"path"`
+	Status     int             `json:"status"`
+	Body       json.RawMessage `json:"body,omitempty"`
+	ServedFrom string          `json:"servedFrom,omitempty"`
+	AsOf       time.Time       `json:"asOf,omitzero"`
 }
 
 // VerifyCommandResult checks the relay's signed answer to command cmdID
@@ -356,7 +368,10 @@ type remoteResultJSON struct {
 // bundle, and returns {"agentId", "status", "body", "executedAt"}: status is
 // what the box answered, or the relay's own refusal (403); "servedFrom" and
 // "asOf" come with a read the relay answered from its last read of the box
-// (#144). Only a result that verifies may be shown as done.
+// (#144). The answer to a lot of reads (GET /api/batch, #152) adds
+// "reads": [{"path", "status", "body", "servedFrom", "asOf"}], each read's
+// answer, all covered by the one signature checked here. Only a result that
+// verifies may be shown as done.
 func (c *Core) VerifyCommandResult(tenantID, cmdID, bundle, result string) (string, error) {
 	cmdID = strings.TrimSpace(cmdID)
 	if cmdID == "" {
@@ -392,6 +407,13 @@ func (c *Core) VerifyCommandResult(tenantID, cmdID, bundle, result string) (stri
 	out := remoteResultJSON{AgentID: relay.AgentID, Status: res.Status, Body: res.Body, ExecutedAt: res.ExecutedAt.UTC()}
 	if res.ServedFrom != "" {
 		out.ServedFrom, out.AsOf = res.ServedFrom, res.AsOf.UTC()
+	}
+	for _, r := range res.Reads {
+		rr := remoteReadJSON{Path: r.Path, Status: r.Status, Body: r.Body}
+		if r.ServedFrom != "" {
+			rr.ServedFrom, rr.AsOf = r.ServedFrom, r.AsOf.UTC()
+		}
+		out.Reads = append(out.Reads, rr)
 	}
 	raw, err := json.Marshal(out)
 	return string(raw), err

@@ -47,6 +47,7 @@ import Devices from '../app/(tabs)/devices';
 import UsageTab from '../app/(tabs)/usage';
 import WiFi from '../app/(tabs)/wifi';
 import DeviceScreen from '../app/device/[mac]';
+import { forgetReadLots } from '../features/remote';
 import { useAccount } from '../licensing/account';
 import { useEntitlement } from '../licensing/entitlement';
 import { useSession } from '../session/store';
@@ -134,6 +135,8 @@ const boxCalls = () =>
 let alert: jest.SpyInstance;
 
 beforeEach(() => {
+  // A read still waiting for its lot (#152) belongs to the test before.
+  forgetReadLots();
   readAt = minutesAgo(3);
   answers = {
     'GET /api/usage': [200, [{ mac: PC, period: '2026-11', bytes: 3_000_000_000, sent: 1_000_000_000, received: 2_000_000_000 }]],

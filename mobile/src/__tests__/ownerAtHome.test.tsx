@@ -47,7 +47,7 @@ import KerguiCore from '../../modules/kergui-core';
 import Devices from '../app/(tabs)/devices';
 import { RemoteCommandError } from '../core/remote';
 import { AT_HOME_TIMEOUT_MS, probeAtHome } from '../features/atHome';
-import { remoteRequest, type RemoteHousehold } from '../features/remote';
+import { forgetReadLots, remoteRequest, type RemoteHousehold } from '../features/remote';
 import { errorMessage, t } from '../i18n';
 import { useAccount } from '../licensing/account';
 import { useEntitlement } from '../licensing/entitlement';
@@ -74,8 +74,8 @@ const iconAsText = ({ name }: { name: string }) => <Text>{`icon:${name}`}</Text>
 let root: Root | null = null;
 let qc: QueryClient | null = null;
 
-async function settle(until: () => boolean = () => false) {
-  for (let i = 0; i < 100 && !until(); i++) await act(async () => void (await new Promise((ok) => setTimeout(ok, 10))));
+async function settle(until: () => boolean = () => false, tries = 100) {
+  for (let i = 0; i < tries && !until(); i++) await act(async () => void (await new Promise((ok) => setTimeout(ok, 10))));
 }
 
 async function render(ui: React.ReactElement) {
@@ -116,6 +116,8 @@ function device(name: string) {
 }
 
 beforeEach(() => {
+  // A read still waiting for its lot (#152) belongs to the test before.
+  forgetReadLots();
   home = true;
   boxReads = 0;
   for (const m of Object.values(mockHub)) m.mockReset();
@@ -239,7 +241,9 @@ describe('the owner chooses the box at home and the relay away', () => {
     mockHub.routerCommand.mockResolvedValue({ commandId: 'c9', status: 'queued' });
     mockHub.command.mockResolvedValue({ commandId: 'c9', status: 'expired' });
     const r = await render(<Devices />);
-    await settle(() => mockHub.routerCommand.mock.calls.length > 0);
+    // The read waits READ_LOT_WINDOW_MS for the others of its refresh (#152)
+    // after the list, which can take a second on a loaded runner.
+    await settle(() => mockHub.routerCommand.mock.calls.length > 0, 300);
     expect(mockHub.routerCommand).toHaveBeenCalled();
     // The pill says it once the relay status query settles, which can be
     // a tick after the command on a slow runner: wait for it, then assert.

@@ -266,6 +266,17 @@ func newMockRelayWorld(t *testing.T) *mockRelayWorld {
 // signed answer.
 func (w *mockRelayWorld) do(method, path, body string) (int, map[string]any) {
 	w.t.Helper()
+	var v struct {
+		Status int            `json:"status"`
+		Body   map[string]any `json:"body"`
+	}
+	_ = json.Unmarshal([]byte(w.doRaw(method, path, body)), &v)
+	return v.Status, v.Body
+}
+
+// doRaw is do, returning VerifyCommandResult's answer as it is.
+func (w *mockRelayWorld) doRaw(method, path, body string) string {
+	w.t.Helper()
 	w.owner.gate.mu.Lock()
 	w.owner.gate.demo = true
 	w.owner.gate.mu.Unlock()
@@ -285,17 +296,12 @@ func (w *mockRelayWorld) do(method, path, body string) (int, map[string]any) {
 			if err != nil {
 				w.t.Fatalf("VerifyCommandResult: %v", err)
 			}
-			var v struct {
-				Status int            `json:"status"`
-				Body   map[string]any `json:"body"`
-			}
-			_ = json.Unmarshal([]byte(out), &v)
-			return v.Status, v.Body
+			return out
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	w.t.Fatalf("%s %s: no answer from the relay", method, path)
-	return 0, nil
+	return ""
 }
 
 func TestRemote_OnTheMockTheRelayNeverCutsItselfNorItsSSID(t *testing.T) {

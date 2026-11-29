@@ -382,6 +382,9 @@ var carried = []struct{ method, prefix, suffix string }{
 	// write wins. The hub carries them like any command: it cannot read
 	// past the owner's signature, nor change a byte of the body.
 	{http.MethodPost, "/api/labels", ""},
+	// A lot of reads (#152): one command for a refresh's reads, each of
+	// which the hub would carry alone (mayCarryBatch).
+	{http.MethodGet, trust.PathBatch, ""},
 }
 
 // mayCarry matches a signed command's method and path against carried.
@@ -411,6 +414,21 @@ func mayCarry(method, path string) bool {
 	return false
 }
 
+// mayCarryBatch checks a lot's body (#152): reads only, each one the hub
+// would carry alone. The relay decides again, read by read.
+func mayCarryBatch(body []byte) bool {
+	paths, err := trust.ParseBatch(body)
+	if err != nil {
+		return false
+	}
+	for _, p := range paths {
+		if p == trust.PathBatch || !mayCarry(http.MethodGet, p) {
+			return false
+		}
+	}
+	return true
+}
+
 // genericCommand queues a signed command for a route of the relay's
 // allow-list other than block / unblock: consumption, SSIDs, Wi-Fi access,
 // cut / restore Internet (#50). Same checks and same answer as deviceAction.
@@ -431,7 +449,7 @@ func (h *Handler) genericCommand(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, mapErr(err))
 		return
 	}
-	if !mayCarry(cmd.Method, cmd.Path) {
+	if !mayCarry(cmd.Method, cmd.Path) || cmd.Path == trust.PathBatch && !mayCarryBatch(req.Body) {
 		response.Error(w, kernelerrors.Forbidden("the relay does not run this route"))
 		return
 	}

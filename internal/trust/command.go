@@ -51,6 +51,10 @@ type Result struct {
 	// readable by a verifier that predates them.
 	ServedFrom string    `json:"served_from,omitempty"`
 	AsOf       time.Time `json:"as_of,omitzero"`
+	// Reads are the answers to a lot of reads (GET PathBatch, #152), one per
+	// read in the order asked, each with its path; Status is then 200, the
+	// lot ran. Absent on any other command's result.
+	Reads []ReadResult `json:"reads,omitempty"`
 }
 
 // ServedFromSnapshot marks a result answered from the relay's last read.

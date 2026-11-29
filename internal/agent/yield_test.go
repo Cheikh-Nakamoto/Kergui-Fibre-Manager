@@ -39,6 +39,8 @@ type yieldWorld struct {
 	clock  *arClock
 	hub    *fakeHub
 	agent  *Agent
+	// calls is every request that reached the box's API (batch_test.go).
+	calls []string
 }
 
 // boxAPI stands in for the in-memory API: like it, each call builds the
@@ -95,6 +97,12 @@ func boxAPI(boxURL string, y *Yield) http.Handler {
 
 func newYieldWorld(t *testing.T) *yieldWorld {
 	t.Helper()
+	return newYieldWorldOn(t, boxAPI)
+}
+
+// newYieldWorldOn is newYieldWorld on another stand-in for the in-memory API.
+func newYieldWorldOn(t *testing.T, api func(boxURL string, y *Yield) http.Handler) *yieldWorld {
+	t.Helper()
 	gen := func() *trust.Identity {
 		id, err := trust.Generate(rand.Reader)
 		if err != nil {
@@ -126,7 +134,7 @@ func newYieldWorld(t *testing.T) *yieldWorld {
 
 	y := NewYield()
 	ag, err := New(Config{
-		HubURL: hubSrv.URL, Handler: boxAPI(boxSrv.URL, y), Yield: y,
+		HubURL: hubSrv.URL, Handler: w.recording(api(boxSrv.URL, y)), Yield: y,
 		State: &MemoryState{Data: StateData{
 			HubURL: hubSrv.URL, AgentID: arAgent, TenantID: arTenant, Token: "kga_test",
 			Identity: relay.Marshal(), OwnerKey: w.owner.Public().SigningKey(),
@@ -145,6 +153,17 @@ func newYieldWorld(t *testing.T) *yieldWorld {
 		t.Fatalf("after the first round the box is held by %q, want the relay", got)
 	}
 	return w
+}
+
+// recording notes each request reaching the box's API, the relay's own
+// rounds included.
+func (w *yieldWorld) recording(api http.Handler) http.Handler {
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		w.hub.mu.Lock()
+		w.calls = append(w.calls, r.Method+" "+r.URL.Path)
+		w.hub.mu.Unlock()
+		api.ServeHTTP(rw, r)
+	})
 }
 
 // round lets a snapshot come due and runs one turn of the relay's loop.

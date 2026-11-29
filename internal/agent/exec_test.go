@@ -119,6 +119,8 @@ func TestAllowList_IsExactlyIssue50(t *testing.T) {
 		"GET /api/wifi/lock",
 		"POST /api/wifi/lock/close", "POST /api/wifi/lock/open", "POST /api/wifi/lock/window",
 		"PUT /api/approvals/+", "DELETE /api/approvals/+",
+		// A lot of reads of this list (#152).
+		"GET /api/batch",
 	}
 	if len(allowed) != len(want) {
 		t.Fatalf("%d routes allowed, want %d", len(allowed), len(want))
