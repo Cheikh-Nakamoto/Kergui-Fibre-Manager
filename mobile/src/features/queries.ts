@@ -20,6 +20,7 @@ import { useHeld } from "./held";
 import { useDemoRemote } from "./demoRemote";
 import { lastList } from "./lastList";
 import { syncRelayPolicy } from "./relayPolicy";
+import { openOnSnapshot, refreshFromBox } from "./relaySnapshot";
 import {
   detectRemote,
   remoteCutInternet,
@@ -35,6 +36,7 @@ import {
   type HouseResult,
   type RemoteDevices,
   type RemoteHousehold,
+  type SnapshotKind,
 } from "./remote";
 
 /** The gate's box for a command the core signs for the relay. */
@@ -342,22 +344,35 @@ export function useUsage() {
   const qc = useQueryClient();
   const mode = useRemoteMode();
   const h = mode.data ?? null;
+  const usageKey = [...keys.usage, h ? `remote:${h.tenantId}` : "local"];
   const q = useQuery({
-    queryKey: [...keys.usage, h ? `remote:${h.tenantId}` : "local"],
+    queryKey: usageKey,
     // In remote mode (#50) the relay samples and reads the box: asOf is when.
     // Its answer goes to this phone's core, which merges it with what this
     // phone measured, day by day (#149): the same month as at home, never
     // only what the relay counted since it started. A core that cannot
     // merge it leaves the relay's figures alone on screen (relayOnly).
+    // It opens on the relay's signed snapshot of the month (#151), merged
+    // the same way; the command only refreshes it.
     queryFn: async (): Promise<UsageView> => {
       if (h) {
-        const r = await remoteUsage(h, remoteOpts());
-        try {
-          await api.usageOthers({ usage: r.data });
-          return { usage: await api.usage(), measurable: true, asOf: r.asOf };
-        } catch {
-          return { usage: r.data, measurable: true, asOf: r.asOf, relayOnly: true };
-        }
+        const merged = async (usage: Usage[], asOf: string): Promise<UsageView> => {
+          try {
+            await api.usageOthers({ usage });
+            return { usage: await api.usage(), measurable: true, asOf };
+          } catch {
+            return { usage, measurable: true, asOf, relayOnly: true };
+          }
+        };
+        return openOnSnapshot(qc, usageKey, h, "usage", {
+          // An empty body (no counters on this box): the command says why.
+          open: (body, asOf) => (Array.isArray(body) ? merged(body as Usage[], asOf) : undefined),
+          command: async () => {
+            const r = await remoteUsage(h, remoteOpts());
+            return merged(r.data, r.asOf);
+          },
+          dateOf: (v) => v.asOf,
+        });
       }
       // The sampler may skip the box (once every 10 s): no proof of home.
       return local(
@@ -375,7 +390,25 @@ export function useUsage() {
   });
   // The month's figures stay on screen through a switch (#136).
   const held = useHeld("usage", q);
-  return { ...q, ...shownState(q, held), data: held.data, error: shownError(q, held.data !== undefined) };
+  return {
+    ...q,
+    ...shownState(q, held),
+    data: held.data,
+    error: shownError(q, held.data !== undefined),
+    refetch: fromBox(qc, h, "usage", q.refetch),
+  };
+}
+
+/**
+ * A screen's refetch that asks the relay itself, not the hub's snapshot
+ * (#151): a pull-to-refresh, a « Réessayer ». The periodic reads open the
+ * snapshot.
+ */
+function fromBox<R>(qc: QueryClient, h: RemoteHousehold | null, kind: SnapshotKind, refetch: () => Promise<R>) {
+  return () => {
+    if (h) refreshFromBox(qc, kind);
+    return refetch();
+  };
 }
 
 /**
@@ -540,13 +573,22 @@ export function useWiFiDenied() {
   const qc = useQueryClient();
   const mode = useRemoteMode();
   const h = mode.data ?? null;
-  return useQuery({
+  const deniedKey = [...keys.wifiDenied, h ? "remote" : "local"];
+  const q = useQuery({
     // Through the relay (#50): null when this box model keeps Wi-Fi access
     // disabled from afar (not validated on hardware).
-    queryKey: [...keys.wifiDenied, h ? "remote" : "local"],
+    queryKey: deniedKey,
     enabled: mode.decided,
     queryFn: async (): Promise<string[] | null> => {
-      if (h) return remoteWiFiDenied(h, remoteOpts());
+      // It opens on the relay's signed snapshot (#151): an empty one is a
+      // box that cannot cut Wi-Fi access.
+      if (h) {
+        return openOnSnapshot(qc, deniedKey, h, "wifi_blocked", {
+          open: (body) =>
+            body === null ? null : Array.isArray(body) ? body.filter((m): m is string => typeof m === "string").map((m) => m.toLowerCase()) : undefined,
+          command: () => remoteWiFiDenied(h, remoteOpts()),
+        });
+      }
       try {
         return (await local(qc, () => api.wifiBlocked())).map((m) => m.toLowerCase());
       } catch (e) {
@@ -556,6 +598,7 @@ export function useWiFiDenied() {
     },
     refetchInterval: 30_000,
   });
+  return { ...q, refetch: fromBox(qc, h, "wifi_blocked", q.refetch) };
 }
 
 /** Cuts (Basic) or gives back (free) a device's access to the Wi-Fi. */
@@ -568,13 +611,17 @@ export function useSetWiFiCut() {
       if (h) return remoteSetWiFiCut(h, mac, cut, remoteOpts());
       return cut ? api.wifiBlock(mac) : api.wifiUnblock(mac);
     },
-    onSettled: () =>
-      Promise.all([
+    onSettled: () => {
+      // Read again from the box, not from a snapshot the relay may not
+      // have pushed again yet (#151).
+      if (mode.data) refreshFromBox(qc, "wifi_blocked");
+      return Promise.all([
         qc.invalidateQueries({ queryKey: keys.wifiDenied }),
         qc.invalidateQueries({ queryKey: keys.devices }),
         // Given back: accepted under auto-reject.
         qc.invalidateQueries({ queryKey: keys.autoReject }),
-      ]),
+      ]);
+    },
   });
 }
 
@@ -728,12 +775,23 @@ export function useSSIDsView() {
   const qc = useQueryClient();
   const mode = useRemoteMode();
   const h = mode.data ?? null;
+  const ssidsKey = [...keys.ssids, h ? `remote:${h.tenantId}` : "local"];
   const q = useQuery({
-    queryKey: [...keys.ssids, h ? `remote:${h.tenantId}` : "local"],
+    queryKey: ssidsKey,
     queryFn: async (): Promise<{ ssids: WiFiSSID[]; asOf: string | null }> => {
+      // Through the relay it opens on the relay's signed snapshot (#151).
       if (h) {
-        const r = await remoteSSIDs(h, remoteOpts());
-        return { ssids: r.data, asOf: r.asOf };
+        return openOnSnapshot(qc, ssidsKey, h, "ssids", {
+          open: (body, asOf) => {
+            const list = body && typeof body === "object" ? (body as { ssids?: unknown }).ssids : undefined;
+            return Array.isArray(list) ? { ssids: list as WiFiSSID[], asOf } : undefined;
+          },
+          command: async () => {
+            const r = await remoteSSIDs(h, remoteOpts());
+            return { ssids: r.data, asOf: r.asOf };
+          },
+          dateOf: (v) => v.asOf,
+        });
       }
       return { ssids: await local(qc, () => api.ssids()), asOf: null };
     },
@@ -746,7 +804,13 @@ export function useSSIDsView() {
   });
   // The networks stay on screen through a switch (#136).
   const held = useHeld("ssids", q);
-  return { ...q, ...shownState(q, held), data: held.data, error: shownError(q, held.data !== undefined) };
+  return {
+    ...q,
+    ...shownState(q, held),
+    data: held.data,
+    error: shownError(q, held.data !== undefined),
+    refetch: fromBox(qc, h, "ssids", q.refetch),
+  };
 }
 
 export function useSSIDs() {
@@ -763,7 +827,12 @@ export function useUpdateSSID() {
       if (h) return remoteUpdateSSID(h, id, change, remoteOpts());
       return api.updateSSID(id, change);
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: keys.ssids }),
+    onSettled: () => {
+      // Read again from the box, not from a snapshot the relay may not
+      // have pushed again yet (#151).
+      if (mode.data) refreshFromBox(qc, "ssids");
+      return qc.invalidateQueries({ queryKey: keys.ssids });
+    },
   });
 }
 

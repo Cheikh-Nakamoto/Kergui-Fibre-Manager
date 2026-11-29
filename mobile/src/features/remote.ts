@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 
-import { RemoteCommandError, remoteCore, type RemoteRelay, type VerifiedResult } from '../core/remote';
+import { RemoteCommandError, RemoteTrustError, remoteCore, type RemoteRelay, type VerifiedResult } from '../core/remote';
 import type { Device, DeviceLabel, Usage, WiFiLockStatus, WiFiSSID, WiFiSSIDChange } from '../core/types';
 import { t } from '../i18n';
 import { useAccount } from '../licensing/account';
@@ -138,6 +138,31 @@ export async function remoteDevices(h: RemoteHousehold): Promise<RemoteDevices> 
     if (!served) return { devices: [], asOf: null, relay, agentId: null };
     const v = await remoteCore.devices(tenantId, bundle, served.snapshot);
     return { devices: v.devices, asOf: v.asOf, relay, agentId: v.agentId };
+  });
+}
+
+/** The screens that open on the relay's snapshot through the hub (#151), besides the device list. */
+export type SnapshotKind = 'ssids' | 'wifi_lock' | 'wifi_blocked' | 'usage';
+
+/**
+ * The relay's last snapshot of one screen, through the hub, once the core
+ * has checked the relay's signature over it (#151): body is the box's
+ * answer as the relay read it, null when the box cannot serve it. null when
+ * there is none to open: none pushed yet, a hub older than #151, or one the
+ * core would not believe (the command, verified too, then answers).
+ */
+export async function remoteSnapshot(h: RemoteHousehold, kind: SnapshotKind): Promise<{ body: unknown; asOf: string } | null> {
+  const bundle = needBundle(h);
+  return withHousehold(async (tok, tenantId) => {
+    const served = await hub.routerSnapshot(tok, tenantId, kind);
+    if (!served) return null;
+    try {
+      const v = await remoteCore.snapshot(tenantId, bundle, kind, served.snapshot);
+      return { body: v.body, asOf: v.asOf };
+    } catch (e) {
+      if (e instanceof RemoteTrustError) return null;
+      throw e;
+    }
   });
 }
 

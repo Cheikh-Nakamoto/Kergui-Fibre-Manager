@@ -184,33 +184,9 @@ type remoteDevicesJSON struct {
 // relay read from the box. A list no relay of the owner signed, for another
 // household or of another kind, is refused.
 func (c *Core) OpenDeviceSnapshot(tenantID, bundle, snapshot string) (string, error) {
-	b, err := c.readableBundle(tenantID, bundle)
+	snap, relay, err := c.openSnapshot(tenantID, bundle, snapshot, "devices")
 	if err != nil {
 		return "", err
-	}
-	var signed trust.SignedSnapshot
-	if err := json.Unmarshal([]byte(snapshot), &signed); err != nil {
-		return "", fmt.Errorf("%w: snapshot: %v", trust.ErrMalformed, err)
-	}
-	claimed, err := signed.Unverified()
-	if err != nil {
-		return "", err
-	}
-	relay, err := relayByKey(b, claimed.KeyID)
-	if err != nil {
-		return "", err
-	}
-	snap, err := signed.Open(trust.DomainSnapshot, relay.Keys.SigningKey())
-	if err != nil {
-		return "", err
-	}
-	switch {
-	case snap.TenantID != b.TenantID:
-		return "", fmt.Errorf("%w: the device list is for another household", trust.ErrTenant)
-	case snap.Kind != "devices":
-		return "", fmt.Errorf("%w: a %q snapshot is not a device list", trust.ErrMalformed, snap.Kind)
-	case snap.AgentID != relay.AgentID:
-		return "", fmt.Errorf("%w: the device list names another relay", trust.ErrMalformed)
 	}
 	devices := snap.Body
 	if len(devices) == 0 || string(devices) == "null" {
@@ -220,8 +196,76 @@ func (c *Core) OpenDeviceSnapshot(tenantID, bundle, snapshot string) (string, er
 	// lets it in (RFC-007 D9, #109).
 	c.learnRelay(devices)
 	// The owner's phones (#87), as the app handed them for this household.
-	devices = c.markRemote(b.TenantID, devices)
+	devices = c.markRemote(snap.TenantID, devices)
 	raw, err := json.Marshal(remoteDevicesJSON{AgentID: relay.AgentID, AsOf: snap.AsOf.UTC(), Devices: devices})
+	return string(raw), err
+}
+
+// openSnapshot checks a snapshot the hub serves against the relays of the
+// bundle this phone believes (the owner's, or the one that delegates it): a
+// relay of it signed it, for this household, of this kind.
+func (c *Core) openSnapshot(tenantID, bundle, raw, kind string) (trust.Snapshot, trust.Relay, error) {
+	b, err := c.readableBundle(tenantID, bundle)
+	if err != nil {
+		return trust.Snapshot{}, trust.Relay{}, err
+	}
+	var signed trust.SignedSnapshot
+	if err := json.Unmarshal([]byte(raw), &signed); err != nil {
+		return trust.Snapshot{}, trust.Relay{}, fmt.Errorf("%w: snapshot: %v", trust.ErrMalformed, err)
+	}
+	claimed, err := signed.Unverified()
+	if err != nil {
+		return trust.Snapshot{}, trust.Relay{}, err
+	}
+	relay, err := relayByKey(b, claimed.KeyID)
+	if err != nil {
+		return trust.Snapshot{}, trust.Relay{}, err
+	}
+	snap, err := signed.Open(trust.DomainSnapshot, relay.Keys.SigningKey())
+	if err != nil {
+		return trust.Snapshot{}, trust.Relay{}, err
+	}
+	switch {
+	case snap.TenantID != b.TenantID:
+		return trust.Snapshot{}, trust.Relay{}, fmt.Errorf("%w: the %s snapshot is for another household", trust.ErrTenant, kind)
+	case snap.Kind != kind:
+		return trust.Snapshot{}, trust.Relay{}, fmt.Errorf("%w: a %q snapshot is not a %q one", trust.ErrMalformed, snap.Kind, kind)
+	case snap.AgentID != relay.AgentID:
+		return trust.Snapshot{}, trust.Relay{}, fmt.Errorf("%w: the %s snapshot names another relay", trust.ErrMalformed, kind)
+	}
+	return snap, relay, nil
+}
+
+// remoteSnapshotJSON is a snapshot a relay of the owner signed, opened.
+type remoteSnapshotJSON struct {
+	AgentID string          `json:"agentId"`
+	Kind    string          `json:"kind"`
+	AsOf    time.Time       `json:"asOf"`
+	Body    json.RawMessage `json:"body"`
+}
+
+// OpenSnapshot verifies one snapshot the hub serves
+// (GET router/snapshots/{kind}: its "snapshot" field) as OpenDeviceSnapshot
+// does the device list, for the other screens the app opens on (#151):
+// "ssids", "wifi_lock", "wifi_blocked", "usage". It returns {"agentId",
+// "kind", "asOf", "body"}: body is what the relay read from the box, the
+// route's JSON as it is (for "ssids", {"relay_mac", "ssids"}), null when the
+// box cannot serve it. A snapshot no relay of the bundle signed, for another
+// household or of another kind, is refused.
+func (c *Core) OpenSnapshot(tenantID, bundle, kind, snapshot string) (string, error) {
+	kind = strings.TrimSpace(kind)
+	if kind == "" {
+		return "", fmt.Errorf("%w: no snapshot kind", trust.ErrMalformed)
+	}
+	snap, relay, err := c.openSnapshot(tenantID, bundle, snapshot, kind)
+	if err != nil {
+		return "", err
+	}
+	body := snap.Body
+	if len(body) == 0 {
+		body = json.RawMessage("null")
+	}
+	raw, err := json.Marshal(remoteSnapshotJSON{AgentID: relay.AgentID, Kind: snap.Kind, AsOf: snap.AsOf.UTC(), Body: body})
 	return string(raw), err
 }
 

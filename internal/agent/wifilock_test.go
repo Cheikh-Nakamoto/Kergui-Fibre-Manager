@@ -61,6 +61,9 @@ func (b *lockBox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case k == "GET /api/wifi/lock":
 		_ = json.NewEncoder(w).Encode(map[string]any{"state": b.state, "window": map[string]any{"until": ""},
 			"found_open": b.foundOpen != "", "found_open_since": b.foundOpen})
+	case strings.HasPrefix(r.URL.Path, "/api/usage"):
+		// No counters: the consumption snapshot's sample is not a write (#151).
+		w.WriteHeader(http.StatusNotImplemented)
 	case r.Method == http.MethodGet:
 		_, _ = w.Write([]byte(`{}`))
 	default:

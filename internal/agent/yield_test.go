@@ -59,6 +59,9 @@ func boxAPI(boxURL string, y *Yield) http.Handler {
 				}
 				return list, err
 			}
+		case r.Method == http.MethodGet && p == "/api/filter":
+			// A read no snapshot makes (#151): only the login touches the box.
+			op = func(context.Context, *ztef6600p.Gateway) (any, error) { return map[string]bool{"enabled": true}, nil }
 		case r.Method == http.MethodPost && strings.HasPrefix(p, "/api/devices/") && strings.HasSuffix(p, "/block"):
 			op = func(ctx context.Context, gw *ztef6600p.Gateway) (any, error) {
 				mac, err := domain.ParseMAC(strings.TrimSuffix(strings.TrimPrefix(p, "/api/devices/"), "/block"))
@@ -300,7 +303,8 @@ func TestYield_OwnerReadWithoutASnapshotSaysTheOwnerIsHome(t *testing.T) {
 	w.round()
 
 	preempts := w.box.Preempts()
-	status, body := w.send(w.owner, "GET", "/api/wifi/blocked")
+	// The filter: no snapshot of the relay's own reads it (#151).
+	status, body := w.send(w.owner, "GET", "/api/filter")
 	if status != http.StatusServiceUnavailable || !strings.Contains(body, "owner_at_home") {
 		t.Fatalf("owner read with no snapshot = %d %s, want 503 owner_at_home", status, body)
 	}

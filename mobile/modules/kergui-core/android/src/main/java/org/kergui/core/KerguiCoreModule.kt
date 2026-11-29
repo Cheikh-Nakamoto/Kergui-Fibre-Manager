@@ -123,6 +123,12 @@ class KerguiCoreModule : Module() {
       wrap { core().openDeviceSnapshot(tenantId, bundle, snapshot) }
     }.runOnQueue(coreIo)
 
+    // The other screens' snapshots (#151): the networks, the reserved
+    // Wi-Fi, the Wi-Fi deny list, the consumption.
+    AsyncFunction("openSnapshot") { tenantId: String, bundle: String, kind: String, snapshot: String ->
+      wrap { core().openSnapshot(tenantId, bundle, kind, snapshot) }
+    }.runOnQueue(coreIo)
+
     AsyncFunction("signDeviceCommand") { tenantId: String, mac: String, action: String, boxId: String ->
       wrap { core().signDeviceCommand(tenantId, mac, action, boxId) }
     }.runOnQueue(coreIo)

@@ -7,6 +7,7 @@ import { RemoteCommandError } from '../../core/remote';
 import type { WiFiSSID } from '../../core/types';
 import { useDemoRemote } from '../../features/demoRemote';
 import { useBlockedDevices, useDevices, useRemoteMode, useSSIDsView, useUpdateSSID } from '../../features/queries';
+import { refreshFromBox } from '../../features/relaySnapshot';
 import { usePublishStatus } from '../../features/status';
 import { lockKeys, useWiFiLock } from '../../features/wifiLock';
 import { t } from '../../i18n';
@@ -314,6 +315,8 @@ export default function WiFi() {
       void held.refetch();
       void lock.refetch();
     } else {
+      // The relay reads the box for it, not the hub's snapshot (#151).
+      refreshFromBox(qc, 'wifi_lock');
       void qc.invalidateQueries({ queryKey: lockKeys.remote });
     }
   };

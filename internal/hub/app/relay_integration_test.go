@@ -253,6 +253,16 @@ func (r *testRelay) pushDevices(body string) (int, map[string]any) {
 	return r.do("POST", "/relay/v1/snapshots", map[string]any{"payload": snap.Payload, "sig": snap.Sig})
 }
 
+// pushSnapshot signs and pushes a snapshot of any kind.
+func (r *testRelay) pushSnapshot(kind, body string, at time.Time) (int, map[string]any) {
+	r.t.Helper()
+	snap, err := trust.NewSnapshot(r.keys, r.tenant, kind, r.id, r.epoch, []byte(body), at)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return r.do("POST", "/relay/v1/snapshots", map[string]any{"payload": snap.Payload, "sig": snap.Sig})
+}
+
 // blockCommand signs a block command the way the owner's app does.
 func (h *household) blockCommand(mac string) map[string]any {
 	h.t.Helper()
@@ -673,3 +683,78 @@ type testClock struct{ now time.Time }
 func (c *testClock) Now() time.Time { return c.now }
 
 func (c *testClock) advance(d time.Duration) { c.now = c.now.Add(d) }
+
+// TestRelay_EachScreensSnapshotIsServed (#151): the reserved Wi-Fi, the
+// Wi-Fi deny list, the consumption and the networks are kept, the newest of
+// each, and served as the relay signed them, so a screen opens without a
+// command. The observations stay the hub's; another household reads none.
+func TestRelay_EachScreensSnapshotIsServed(t *testing.T) {
+	srv := newTestHub(t)
+	h := signupHousehold(t, srv)
+	h.registerNetwork([]string{"MonWiFi-2G"})
+	r := h.enroll(h.pairingCode("pc"))
+	h.publishBundle(r.trustRelay("pc"))
+	if lease, body := r.heartbeat(routerPin, "MonWiFi-2G"); lease != "active" {
+		t.Fatalf("lease = %q (%v)", lease, body)
+	}
+
+	// Before any push: 404, the app falls back to a command.
+	if code, _ := h.owner.do("GET", h.path("router/snapshots/wifi_lock"), nil); code != http.StatusNotFound {
+		t.Fatalf("GET router/snapshots/wifi_lock before any push = %d, want 404", code)
+	}
+
+	t0 := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	bodies := map[string]string{
+		"wifi_lock":    `{"state":"closed","aps":[]}`,
+		"wifi_blocked": `["ac:bb:cc:00:00:22"]`,
+		"usage":        `[{"mac":"ac:bb:cc:00:00:22","period":"2026-11","bytes":42}]`,
+		"ssids":        `{"ssids":[]}`,
+	}
+	for kind, body := range bodies {
+		if code, out := r.pushSnapshot(kind, `{"older":true}`, t0); code != http.StatusNoContent {
+			t.Fatalf("push %s = %d %v", kind, code, out)
+		}
+		if code, out := r.pushSnapshot(kind, body, t0.Add(30*time.Second)); code != http.StatusNoContent {
+			t.Fatalf("push %s again = %d %v", kind, code, out)
+		}
+	}
+	for kind, body := range bodies {
+		code, got := h.owner.do("GET", h.path("router/snapshots/"+kind), nil)
+		if code != http.StatusOK {
+			t.Fatalf("GET router/snapshots/%s = %d %v", kind, code, got)
+		}
+		if str(got, "agentId") != r.id {
+			t.Errorf("%s: attributed to %v", kind, got["agentId"])
+		}
+		raw, _ := json.Marshal(got["snapshot"])
+		var signed trust.SignedSnapshot
+		if err := json.Unmarshal(raw, &signed); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := signed.Open(trust.DomainSnapshot, r.keys.Public().Ed25519)
+		if err != nil {
+			t.Fatalf("%s: the served snapshot is not the relay's: %v", kind, err)
+		}
+		if snap.Kind != kind || string(snap.Body) != body || !snap.AsOf.Equal(t0.Add(30*time.Second)) {
+			t.Errorf("%s: served %s %s as of %s, want the newer one", kind, snap.Kind, snap.Body, snap.AsOf)
+		}
+	}
+
+	// A kind the hub does not know is accepted and not kept; the
+	// observations are not the app's to read.
+	if code, out := r.pushSnapshot("something_new", `{}`, t0); code != http.StatusNoContent {
+		t.Fatalf("push of an unknown kind = %d %v", code, out)
+	}
+	for _, kind := range []string{"something_new", "observations"} {
+		if code, _ := h.owner.do("GET", h.path("router/snapshots/"+kind), nil); code != http.StatusNotFound {
+			t.Errorf("GET router/snapshots/%s = %d, want 404", kind, code)
+		}
+	}
+
+	// Another household reads none of it.
+	theirs := signupHousehold(t, srv)
+	stranger := client{t: t, base: srv.URL, token: theirs.owner.token}
+	if code, _ := stranger.do("GET", h.path("router/snapshots/usage"), nil); code != http.StatusForbidden {
+		t.Errorf("another household's GET router/snapshots/usage = %d, want 403", code)
+	}
+}

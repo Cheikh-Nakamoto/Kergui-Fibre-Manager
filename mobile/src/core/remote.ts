@@ -52,6 +52,9 @@ export type RemoteRelays = {
 /** A device list a relay of the owner signed. */
 export type VerifiedDevices = { agentId: string; asOf: string; devices: Device[] };
 
+/** Another screen's snapshot a relay of the owner signed (#151); body null: the box cannot serve it. */
+export type VerifiedSnapshot = { agentId: string; kind: string; asOf: string; body: unknown };
+
 /** A command the owner's core signed: payload and sig go to the hub. */
 export type SignedDeviceCommand = { payload: string; sig: string; cmdId: string; mac: string; expiresAt: string };
 
@@ -181,6 +184,13 @@ export const remoteCore = {
     const o = await ask(() => KerguiCore.openDeviceSnapshot(tenantId, JSON.stringify(bundle), JSON.stringify(snapshot)));
     if (!Array.isArray(o.devices)) throw new RemoteTrustError("the core's device list is not a list");
     return { agentId: str(o, 'agentId'), asOf: str(o, 'asOf'), devices: o.devices as Device[] };
+  },
+
+  /** Opens the hub's snapshot of one screen (#151) once a relay's signature over it checks. */
+  snapshot: async (tenantId: string, bundle: unknown, kind: string, snapshot: unknown): Promise<VerifiedSnapshot> => {
+    const o = await ask(() => KerguiCore.openSnapshot(tenantId, JSON.stringify(bundle), kind, JSON.stringify(snapshot)));
+    if (o.kind !== kind) throw new RemoteTrustError(`the core opened a ${String(o.kind)} snapshot, not ${kind}`);
+    return { agentId: str(o, 'agentId'), kind, asOf: str(o, 'asOf'), body: o.body ?? null };
   },
 
   sign: async (tenantId: string, mac: string, action: 'block' | 'unblock', boxId: string): Promise<SignedDeviceCommand> => {

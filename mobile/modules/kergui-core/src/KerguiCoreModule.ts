@@ -65,6 +65,12 @@ declare class KerguiCoreModule extends NativeModule<{}> {
    */
   openDeviceSnapshot(tenantId: string, bundle: string, snapshot: string): Promise<string>;
   /**
+   * Verifies another screen's snapshot (#151: GET router/snapshots/{kind}
+   * "snapshot"; kind ssids, wifi_lock, wifi_blocked or usage) the same way;
+   * JSON {agentId, kind, asOf, body}, body null when the box cannot serve it.
+   */
+  openSnapshot(tenantId: string, bundle: string, kind: string, snapshot: string): Promise<string>;
+  /**
    * Signs a block or unblock with the owner's key after the paid-action gate
    * (boxId: the serial the app kept); JSON {payload, sig, cmdId, mac,
    * expiresAt}. A refusal's message starts with "not_entitled".

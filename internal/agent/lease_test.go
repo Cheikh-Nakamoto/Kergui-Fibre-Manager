@@ -75,7 +75,7 @@ func TestLease_NoCommandStartsPastTheDeadline(t *testing.T) {
 func TestLease_NoSnapshotPastTheDeadline(t *testing.T) {
 	w, calls := leaseWorld(t)
 	w.clock.set(arT0.Add(61 * time.Second))
-	w.agent.maybeSnapshot(context.Background(), true)
+	w.agent.maybeSnapshot(context.Background(), "/api/devices/"+houseKid+"/block")
 	if n := calls.calls.Load(); n != 0 {
 		t.Fatalf("a snapshot read the box %d times past the lease", n)
 	}

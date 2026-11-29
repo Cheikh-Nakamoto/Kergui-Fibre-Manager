@@ -44,6 +44,8 @@ jest.mock('../licensing/household', () => ({
 const mockHub = {
   trustBundle: jest.fn(),
   routerDevices: jest.fn(),
+  // A hub older than #151 by default: no screen snapshot, the command answers.
+  routerSnapshot: jest.fn(),
   relayStatus: jest.fn(),
   routerCommand: jest.fn(),
   command: jest.fn(),

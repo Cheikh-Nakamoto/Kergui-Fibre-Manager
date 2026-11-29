@@ -462,6 +462,16 @@ export function createHubClient(opts: HubClientOptions) {
         if (e instanceof HubError && e.status === 404) return null;
         throw e;
       }),
+    /**
+     * The last snapshot of one screen a relay signed (#151): ssids,
+     * wifi_lock, wifi_blocked, usage. null when none was pushed yet, or the
+     * hub is older than #151 (its 404): the app then asks the relay.
+     */
+    routerSnapshot: (token: string, tenantId: string, kind: string) =>
+      call<HubDevices>('GET', tenantPath(tenantId, `router/snapshots/${encodeURIComponent(kind)}`), undefined, token).catch((e: unknown) => {
+        if (e instanceof HubError && e.status === 404) return null;
+        throw e;
+      }),
     relayStatus: (token: string, tenantId: string) =>
       call<HubRelayStatus>('GET', tenantPath(tenantId, 'router/relay'), undefined, token),
     /** Carries a command the owner's core signed; 202 = not answered yet. */

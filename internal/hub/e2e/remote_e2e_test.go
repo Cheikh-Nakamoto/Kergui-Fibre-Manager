@@ -80,6 +80,36 @@ func (p *phoneOwnerApp) remoteDevices() (asOf time.Time, devices []map[string]an
 	return out.AsOf, out.Devices
 }
 
+// remoteSnapshot is a screen's data in remote mode (#151): the hub's last
+// snapshot of that kind, opened by the core against the owner's bundle. It
+// waits for the relay's first one.
+func (p *phoneOwnerApp) remoteSnapshot(kind string) (asOf time.Time, body json.RawMessage) {
+	p.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		code, served := p.call("GET", p.tenantPath("router/snapshots/"+kind), nil)
+		if code == http.StatusOK {
+			snap, _ := json.Marshal(served["snapshot"])
+			raw, err := p.core.OpenSnapshot(p.tenantID, p.currentBundle(), kind, string(snap))
+			if err != nil {
+				p.t.Fatalf("OpenSnapshot(%s): %v", kind, err)
+			}
+			var out struct {
+				AsOf time.Time       `json:"asOf"`
+				Body json.RawMessage `json:"body"`
+			}
+			if err := json.Unmarshal([]byte(raw), &out); err != nil {
+				p.t.Fatal(err)
+			}
+			return out.AsOf, out.Body
+		}
+		if code != http.StatusNotFound || time.Now().After(deadline) {
+			p.t.Fatalf("GET router/snapshots/%s = %d %v", kind, code, served)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 // remoteCommand is the app's block / unblock in remote mode: signed in the
 // core, POSTed to the hub. It returns the hub's status, its answer and the
 // command the core signed.
@@ -217,6 +247,20 @@ func TestE2E_RemoteModeBlockFromTheOwnersCore(t *testing.T) {
 	if blocked, found := deviceBlocked(devices, targetMAC); !found || blocked {
 		t.Fatalf("%s in the remote list: found=%v blocked=%v", targetMAC, found, blocked)
 	}
+	// Every other screen opens on the relay's signed snapshot too (#151),
+	// without a command: the networks, the reserved Wi-Fi, the Wi-Fi deny
+	// list, the month's consumption.
+	lockAsOf, _ := owner.remoteSnapshot("wifi_lock")
+	for _, kind := range []string{"ssids", "wifi_blocked"} {
+		if at, body := owner.remoteSnapshot(kind); time.Since(at) > time.Minute || len(body) == 0 || string(body) == "null" {
+			t.Fatalf("%s snapshot as of %s: %s", kind, at, body)
+		}
+	}
+	// This relay's API keeps no consumption (no meter): the snapshot says
+	// so with an empty body, and the app falls back to its command.
+	if at, body := owner.remoteSnapshot("usage"); time.Since(at) > time.Minute || string(body) != "null" {
+		t.Fatalf("usage snapshot as of %s: %s, want null", at, body)
+	}
 
 	// Blocking is Basic: without a pass the owner's core signs nothing, and
 	// nothing reaches the hub.
@@ -263,6 +307,14 @@ func TestE2E_RemoteModeBlockFromTheOwnersCore(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("the remote list never showed the device blocked")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	// And the reserved Wi-Fi again: a block takes the device off its list.
+	for at, _ := owner.remoteSnapshot("wifi_lock"); !at.After(lockAsOf); at, _ = owner.remoteSnapshot("wifi_lock") {
+		if time.Now().After(deadline) {
+			t.Fatal("the reserved Wi-Fi's snapshot was not pushed again after the block")
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

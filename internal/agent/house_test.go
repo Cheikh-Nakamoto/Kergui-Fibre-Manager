@@ -161,6 +161,11 @@ func newHouseWorld(t *testing.T, endpoints Endpoints) *houseWorld {
 		t.Fatal(err)
 	}
 	ag.tick(context.Background())
+	// The first round's own consumption snapshot sampled the box (#151):
+	// what the tests look at starts after it.
+	w.box.mu.Lock()
+	w.box.writes = nil
+	w.box.mu.Unlock()
 	w.agent = ag
 	return w
 }

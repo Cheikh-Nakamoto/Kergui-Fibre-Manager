@@ -16,6 +16,7 @@ jest.mock('../licensing/household', () => ({
 const mockHub = {
   trustBundle: jest.fn(),
   routerDevices: jest.fn(),
+  routerSnapshot: jest.fn(),
   relayStatus: jest.fn(),
   deviceCommand: jest.fn(),
   command: jest.fn(),

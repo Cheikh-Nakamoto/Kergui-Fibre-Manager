@@ -152,6 +152,13 @@ public final class KerguiCoreModule: Module {
       return try self.wrap { try c.openDeviceSnapshot(tenantId, bundle: bundle, snapshot: snapshot) }
     }.runOnQueue(KerguiCoreModule.coreQueue)
 
+    // The other screens' snapshots (#151): the networks, the reserved
+    // Wi-Fi, the Wi-Fi deny list, the consumption.
+    AsyncFunction("openSnapshot") { (tenantId: String, bundle: String, kind: String, snapshot: String) -> String in
+      let c = try self.core()
+      return try self.wrap { try c.openSnapshot(tenantId, bundle: bundle, kind: kind, snapshot: snapshot) }
+    }.runOnQueue(KerguiCoreModule.coreQueue)
+
     AsyncFunction("signDeviceCommand") { (tenantId: String, mac: String, action: String, boxId: String) -> String in
       let c = try self.core()
       return try self.wrap { try c.signDeviceCommand(tenantId, mac: mac, action: action, boxID: boxId) }

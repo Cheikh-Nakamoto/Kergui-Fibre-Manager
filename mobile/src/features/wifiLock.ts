@@ -13,6 +13,7 @@ import { approvals } from './approvals';
 import { hubBackup } from './hubBackup';
 import { keys, readBox, sameMac, useRemoteMode, useWiFiDenied, type DevicesView } from './queries';
 import { syncRelayPolicy } from './relayPolicy';
+import { openOnSnapshot, refreshFromBox } from './relaySnapshot';
 import { remoteSetBlocked, remoteSetWiFiCut, remoteWiFiLock, type RemoteHousehold } from './remote';
 
 // The closed Wi-Fi in the app (#108, RFC-007 D12), « Réservé à la maison »
@@ -120,14 +121,25 @@ export function useLockCard(): LockCard & { refetch: () => void } {
   const box = useSession((s) => (s.session?.mode === 'router' ? s.session.routerUrl : (s.session?.mode ?? '')));
   const h = mode.data ?? null;
   const known = capableByBox(qc).get(box);
+  const relayKey = [...lockKeys.remote, h?.tenantId ?? ''];
   const relay = useQuery({
-    queryKey: [...lockKeys.remote, h?.tenantId ?? ''],
+    queryKey: relayKey,
     // A box known unable at home is not asked about through the relay.
     enabled: !!h && known !== false,
-    queryFn: () => remoteWiFiLock(h!, { boxId: useEntitlement.getState().boxId ?? '' }),
+    // It opens on the relay's signed snapshot (#151); the command only
+    // refreshes it. An empty snapshot: the box cannot reserve its Wi-Fi.
+    queryFn: () =>
+      openOnSnapshot(qc, relayKey, h!, 'wifi_lock', {
+        open: (body, asOf) => (body === null ? { data: null, asOf } : isLockStatus(body) ? { data: body, asOf } : undefined),
+        command: () => remoteWiFiLock(h!, { boxId: useEntitlement.getState().boxId ?? '' }),
+        dateOf: (v) => v.asOf,
+      }),
     refetchInterval: 60_000,
   });
-  const refetch = () => void (h ? relay.refetch() : lock.refetch());
+  const refetch = () => {
+    if (h) refreshFromBox(qc, 'wifi_lock');
+    void (h ? relay.refetch() : lock.refetch());
+  };
   if (!mode.decided) return { kind: 'pending', refetch };
   if (!h) {
     if (lock.data) return { kind: 'home', status: lock.data, refetch };
@@ -147,6 +159,12 @@ export function useLockCard(): LockCard & { refetch: () => void } {
   if (got && !got.data) return known ? { kind: 'relay', status: null, asOf: null, refetch } : { kind: 'unable', refetch };
   if (relay.isError) return { kind: 'relay', status: null, asOf: null, refetch };
   return { kind: 'pending', refetch };
+}
+
+/** A reserved Wi-Fi's state as the box answers it (GET /api/wifi/lock). */
+function isLockStatus(v: unknown): v is WiFiLockStatus {
+  const b = v as Partial<WiFiLockStatus> | null;
+  return !!b && typeof b === 'object' && typeof b.state === 'string' && Array.isArray(b.aps);
 }
 
 /** The household's relays the core knows on this box (always admitted). */

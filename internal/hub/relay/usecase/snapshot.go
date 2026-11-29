@@ -7,6 +7,7 @@ import (
 
 	agentsdomain "github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/agents/domain"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/relay/domain"
+	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/snapshot"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/trust"
 )
 
@@ -21,9 +22,10 @@ type SnapshotSink interface {
 	Observations(ctx context.Context, tenantID, agentID string, signed trust.SignedSnapshot) error
 }
 
-// Snapshots keeps the last state each relay pushed, so the app can open on
-// the household's devices without waking the box (RFC-005 H1 serves the last
-// known state, with its as_of).
+// Snapshots keeps the last state each relay pushed, one per kind and per
+// household, so the app can open each screen on it without waking the box
+// (RFC-005 H1 serves the last known state, with its as_of; #151 every
+// screen's).
 //
 // The payload stays as the relay signed it. The hub stores and forwards
 // bytes it cannot forge: an app that verifies the signature is not trusting
@@ -56,6 +58,14 @@ func (uc Snapshots) Push(ctx context.Context, agent *agentsdomain.Agent, signed 
 	}
 	if snap.Kind == "" {
 		return fmt.Errorf("%w: snapshot has no kind", trust.ErrMalformed)
+	}
+	if len(signed.Payload) > snapshot.MaxBytes {
+		return fmt.Errorf("%w: a %s snapshot of %d bytes is over %d", trust.ErrMalformed, snap.Kind, len(signed.Payload), snapshot.MaxBytes)
+	}
+	// One snapshot per kind and per household, of the kinds the hub knows:
+	// a newer relay's kind is not an error for it, and is not kept (#151).
+	if !snapshot.Stored(snap.Kind) {
+		return nil
 	}
 	payload, err := json.Marshal(signed)
 	if err != nil {

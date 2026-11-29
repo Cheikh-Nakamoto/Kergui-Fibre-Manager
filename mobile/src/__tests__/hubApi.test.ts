@@ -121,6 +121,7 @@ test('the client has no payment route (RFC-006, decision of 2026-11-21)', () => 
     'revokeAgent',
     'routerCommand',
     'routerDevices',
+    'routerSnapshot',
     'signOut',
     'signOutHub',
     'subscriptions',

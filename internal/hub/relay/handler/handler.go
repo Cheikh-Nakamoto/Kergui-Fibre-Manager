@@ -18,6 +18,7 @@ import (
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/relay/domain"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/relay/usecase"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/tenantaccess"
+	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/snapshot"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/trust"
 )
 
@@ -26,9 +27,6 @@ const (
 	ActionCommandQueued = auditdomain.AuditAction("ROUTER_COMMAND_QUEUED")
 	ActionCommandDone   = auditdomain.AuditAction("ROUTER_COMMAND_DONE")
 )
-
-// snapshotDevices is the snapshot kind the device list is stored under.
-const snapshotDevices = "devices"
 
 // Handler serves the relay endpoints.
 type Handler struct {
@@ -53,6 +51,7 @@ type Handler struct {
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	const p = "/api/v1/tenants/{tenantId}/router/"
 	mux.HandleFunc("GET "+p+"devices", h.devices)
+	mux.HandleFunc("GET "+p+"snapshots/{kind}", h.snapshot)
 	mux.HandleFunc("POST "+p+"devices/{mac}/block", h.block)
 	mux.HandleFunc("POST "+p+"devices/{mac}/unblock", h.unblock)
 	mux.HandleFunc("POST "+p+"commands", h.genericCommand)
@@ -257,7 +256,30 @@ func (h *Handler) devices(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, err)
 		return
 	}
-	snap, err := h.Snapshots.Latest(r.Context(), caller.TenantID, snapshotDevices)
+	h.serveSnapshot(w, r, caller.TenantID, snapshot.KindDevices)
+}
+
+// snapshot serves the last snapshot of one kind a screen opens on (#151):
+// the Wi-Fi networks, the reserved Wi-Fi, the Wi-Fi deny list, the
+// consumption, the device list. The same answer as router/devices: the
+// relay's signed bytes, which the app's core checks, and their age. 404 for
+// a kind the app may not read, or none pushed yet.
+func (h *Handler) snapshot(w http.ResponseWriter, r *http.Request) {
+	caller, err := h.Guard.Require(r)
+	if err != nil {
+		response.Error(w, err)
+		return
+	}
+	kind := r.PathValue("kind")
+	if !snapshot.Served(kind) {
+		response.Error(w, kernelerrors.NotFound("no such snapshot"))
+		return
+	}
+	h.serveSnapshot(w, r, caller.TenantID, kind)
+}
+
+func (h *Handler) serveSnapshot(w http.ResponseWriter, r *http.Request, tenantID, kind string) {
+	snap, err := h.Snapshots.Latest(r.Context(), tenantID, kind)
 	if err != nil {
 		response.Error(w, mapErr(err))
 		return

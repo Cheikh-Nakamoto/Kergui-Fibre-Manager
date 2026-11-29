@@ -22,6 +22,7 @@ jest.mock('./modules/kergui-core', () => ({
     demoRelayRedeem: jest.fn(),
     remoteRelays: jest.fn(),
     openDeviceSnapshot: jest.fn(),
+    openSnapshot: jest.fn(),
     signDeviceCommand: jest.fn(),
     signRemoteRequest: jest.fn(),
     verifyCommandResult: jest.fn(),

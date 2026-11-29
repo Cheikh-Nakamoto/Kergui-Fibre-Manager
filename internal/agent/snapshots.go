@@ -21,28 +21,55 @@ import (
 type snapshotJob struct {
 	kind  string
 	every time.Duration
-	// onWrite marks the kinds worth refreshing immediately after a write.
-	// Blocking a device changes the device list, not the household's SSIDs.
-	onWrite bool
+	// onWrite says whether a write to this path changes the kind, which is
+	// then read again at once: blocking a device changes the device list,
+	// not the household's SSIDs. Nil: no write changes it.
+	onWrite func(path string) bool
 	build   func(*Agent, context.Context) ([]byte, error)
 	// last is when the last snapshot that went through was read; tried is
 	// when the last attempt started, whether or not it went through.
 	last, tried time.Time
 }
 
-// newSnapshotJobs lists what the relay reports and how often.
+// newSnapshotJobs lists what the relay reports and how often. The new
+// device's alert comes from the observations: they come right after the
+// device list, before the kinds only the app opens on (#140, #151).
 func newSnapshotJobs(t Timings) []*snapshotJob {
 	return []*snapshotJob{
-		{kind: snapshot.KindDevices, every: t.SnapshotEvery, onWrite: true, build: buildDevices},
-		{kind: snapshot.KindObservations, every: t.ObservationsEvery, onWrite: true, build: buildObservations},
-		{kind: snapshot.KindSSIDs, every: t.SSIDEvery, build: buildSSIDs},
+		{kind: snapshot.KindDevices, every: t.SnapshotEvery, onWrite: anyWrite, build: buildDevices},
+		{kind: snapshot.KindObservations, every: t.ObservationsEvery, onWrite: anyWrite, build: buildObservations},
+		{kind: snapshot.KindSSIDs, every: t.SSIDEvery, onWrite: writesSSIDs, build: buildSSIDs},
+		{kind: snapshot.KindWiFiLock, every: t.SnapshotEvery, onWrite: writesWiFiLock, build: buildWiFiLock},
+		{kind: snapshot.KindWiFiBlocked, every: t.SnapshotEvery, onWrite: writesWiFiBlocked, build: buildWiFiBlocked},
+		// No write changes what was consumed.
+		{kind: snapshot.KindUsage, every: t.UsageEvery, build: buildUsage},
 	}
 }
 
-// maybeSnapshot pushes every kind that is due, or, right after a write, the
-// kinds that write changed. The hub stores them signed, so the app can open on
-// the household's state without waking the box.
-func (a *Agent) maybeSnapshot(ctx context.Context, afterWrite bool) {
+func anyWrite(string) bool { return true }
+
+// writesSSIDs: a network switched on or off, or renamed.
+func writesSSIDs(path string) bool { return strings.HasPrefix(path, "/api/wifi/ssids/") }
+
+// writesWiFiLock: the reserved Wi-Fi itself, an authorisation, and a device
+// written to (a block takes it off the allow list, a Wi-Fi cut is kept in
+// the « cut » list, RFC-007 D5).
+func writesWiFiLock(path string) bool {
+	return strings.HasPrefix(path, RouteWiFiLock) || strings.HasPrefix(path, "/api/approvals/") ||
+		strings.HasPrefix(path, "/api/devices/") || strings.HasPrefix(path, "/api/internet/")
+}
+
+// writesWiFiBlocked: a device's Wi-Fi cut or given back, and what writes
+// the box's Wi-Fi lists (the reserved Wi-Fi, an authorisation).
+func writesWiFiBlocked(path string) bool {
+	return strings.HasSuffix(path, "/wifi-block") || strings.HasSuffix(path, "/wifi-unblock") ||
+		strings.HasPrefix(path, RouteWiFiLock) || strings.HasPrefix(path, "/api/approvals/")
+}
+
+// maybeSnapshot pushes every kind that is due, or, right after a write to
+// written, the kinds that write changed. The hub stores them signed, so the
+// app can open on the household's state without waking the box.
+func (a *Agent) maybeSnapshot(ctx context.Context, written string) {
 	if !a.active {
 		return
 	}
@@ -50,8 +77,8 @@ func (a *Agent) maybeSnapshot(ctx context.Context, afterWrite bool) {
 		if paused, _ := a.yield.Paused(); paused {
 			return // yielded to the owner on the way: the rest waits too
 		}
-		if afterWrite {
-			if !job.onWrite {
+		if written != "" {
+			if job.onWrite == nil || !job.onWrite(written) {
 				continue
 			}
 		} else if a.now().Sub(job.last) < job.every {
@@ -226,6 +253,39 @@ func buildSSIDs(a *Agent, ctx context.Context) ([]byte, error) {
 		return nil, fmt.Errorf("decoding SSIDs: %w", err)
 	}
 	return json.Marshal(out)
+}
+
+// buildWiFiLock reports the reserved Wi-Fi as /api/wifi/lock answers it.
+// The read is the round's own (maybeWiFiLock): it feeds the heartbeat too,
+// so the box is read once a minute for both.
+func buildWiFiLock(a *Agent, ctx context.Context) ([]byte, error) {
+	a.lock.readAt = a.now()
+	body, err := a.read(ctx, RouteWiFiLock)
+	a.noteLock(body, err)
+	return optional(body, err)
+}
+
+// buildWiFiBlocked reports the box's Wi-Fi deny list.
+func buildWiFiBlocked(a *Agent, ctx context.Context) ([]byte, error) {
+	return optional(a.read(ctx, "/api/wifi/blocked"))
+}
+
+// buildUsage reports this month's consumption with its days, sampled first
+// like the household's read (exec.go): this month as of now.
+func buildUsage(a *Agent, ctx context.Context) ([]byte, error) {
+	if status, body := a.call(ctx, http.MethodPost, "/api/usage/sample", nil); status >= 300 && status != http.StatusNotImplemented {
+		a.log.Warnf("agent: usage sample returned %d %s", status, body)
+	}
+	return optional(a.read(ctx, "/api/usage"))
+}
+
+// optional is the body of a kind the box may not serve: a 501 is pushed as an
+// empty body, which tells the app the box cannot (snapshot.go).
+func optional(body []byte, err error) ([]byte, error) {
+	if errors.Is(err, errNotImplemented) {
+		return nil, nil
+	}
+	return body, err
 }
 
 // observationsFromDevices is the degraded path: one observation per device,

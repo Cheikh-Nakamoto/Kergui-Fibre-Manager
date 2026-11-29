@@ -371,6 +371,12 @@ func (a *Agent) recloseWindow(ctx context.Context, w trust.WiFiWindow) {
 func (a *Agent) readLock(ctx context.Context) string {
 	a.lock.readAt = a.now()
 	body, err := a.read(ctx, RouteWiFiLock)
+	return a.noteLock(body, err)
+}
+
+// noteLock keeps what a read of the reserved Wi-Fi said, for the heartbeat
+// and the watch, and returns its state.
+func (a *Agent) noteLock(body []byte, err error) string {
 	if err != nil {
 		if !errors.Is(err, errNotImplemented) {
 			a.log.Warnf("agent: reading the reserved Wi-Fi: %v", err)

@@ -38,6 +38,9 @@ type Timings struct {
 	// SSIDEvery paces the SSID snapshot, which changes far less often than
 	// the devices do (RFC-005: 60 s and 5 min). Zero keeps that ratio.
 	SSIDEvery time.Duration
+	// UsageEvery paces the consumption snapshot (#151): a sample and a read
+	// of the month. Zero keeps twice SnapshotEvery.
+	UsageEvery time.Duration
 	// HubTimeout bounds one call to the hub, long poll excluded.
 	HubTimeout time.Duration
 	// BackupEvery paces the household's Kergui backup sent to the hub
@@ -57,6 +60,7 @@ func DefaultTimings() Timings {
 		SnapshotEvery:     60 * time.Second,
 		ObservationsEvery: 15 * time.Second,
 		SSIDEvery:         5 * time.Minute,
+		UsageEvery:        2 * time.Minute,
 		HubTimeout:        15 * time.Second,
 		BackupEvery:       24 * time.Hour,
 		YieldBackoff:      DefaultYieldBackoff,
@@ -218,6 +222,9 @@ func New(cfg Config) (*Agent, error) {
 	if timings.ObservationsEvery == 0 {
 		timings.ObservationsEvery = timings.SnapshotEvery
 	}
+	if timings.UsageEvery == 0 {
+		timings.UsageEvery = 2 * timings.SnapshotEvery
+	}
 	if timings.BackupEvery == 0 {
 		timings.BackupEvery = 24 * time.Hour
 	}
@@ -362,7 +369,7 @@ func (a *Agent) tick(ctx context.Context) time.Duration {
 			reason = before.Reason
 		}
 		a.setStatus(StatusActive, reason, before.Check)
-		a.maybeSnapshot(ctx, false)
+		a.maybeSnapshot(ctx, "")
 		a.maybeAutoReject(ctx)
 		a.maybeWiFiLock(ctx)
 	}

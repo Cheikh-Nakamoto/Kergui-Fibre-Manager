@@ -208,7 +208,9 @@ func (a *Agent) serveOne(ctx context.Context) pollOutcome {
 	// A write changes what the household sees, so refresh the snapshot
 	// rather than leave the app showing the old state for a minute.
 	if status < 300 && !isRead(cmd) {
-		a.maybeSnapshot(ctx, true)
+		if c, err := cmd.Envelope.Unverified(); err == nil {
+			a.maybeSnapshot(ctx, c.Path)
+		}
 	}
 	return pollServed
 }

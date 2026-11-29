@@ -194,13 +194,13 @@ no new RPC surface.
 | `GET /relay/v1/trust` | the owner-signed trust bundle (H1) |
 | `GET /relay/v1/commands?wait=25s` | lease holder long-polls signed commands |
 | `POST /relay/v1/commands/{id}/result` | signed `{status, body}` |
-| `POST /relay/v1/snapshots` | signed snapshots: `devices` every 60 s, `observations` every 15 s (#140; 60 s before), `ssids` every 5 min (H2) |
+| `POST /relay/v1/snapshots` | signed snapshots: `devices` every 60 s, `observations` every 15 s (#140; 60 s before), `ssids` every 5 min (H2), `wifi_lock` and `wifi_blocked` every 60 s, `usage` every 2 min (#151) |
 | `GET /relay/v1/credentials` | the sealed box password |
 | `GET /relay/v1/policy` | the owner-signed relay policy: auto-reject and its entitlement token (RFC-006, #36) |
 
 The app's side, under `/api/v1/tenants/{tenantId}/` with a kernel JWT:
 `agents/pairing`, `agents`, `agents/{id}/credentials`, `network`, `trust-bundle`,
-`router/devices`, `router/devices/{mac}/block|unblock`, `router/commands/{id}`, `router/relay` (is the
+`router/devices`, `router/snapshots/{kind}` (#151), `router/devices/{mac}/block|unblock`, `router/commands/{id}`, `router/relay` (is the
 relay on the box, #46), `members/me/key` (a member phone's key, #47), `relay-policy` and
 `router/auto-reject` (who enforces auto-reject, RFC-006), and from H2
 `router/inventory`, `router/alerts/{id}`, `whatsapp`, `whatsapp/optin`, `hub-key`, and from H3
@@ -1089,6 +1089,60 @@ Tests: `internal/domain/usage_merge_test.go`, `internal/adapter/persistence/sqli
 hub's `backup.Merge`, the same month at home and through the relay, the hub's own); jest
 `usageSplit.test.ts`, `usageTab.test.tsx`, `remoteHouse.test.tsx`, `hubBackup.test.ts`. Maestro:
 `mobile/.maestro/conso-who-steps.yaml`.
+
+### Every screen opens on the relay's snapshot (#151)
+
+Measured on 2026-11-29: a read by command through the relay takes 3.5 to 24 s (about 11 s median).
+Only the device list opened on the snapshot the relay pushes to the hub; the Wi-Fi networks (in
+the `ssids` snapshot all along), `/api/wifi/blocked`, `/api/usage` and `/api/wifi/lock` were one
+signed command per screen and per read.
+
+- **Three more kinds** (`internal/snapshot`, `internal/agent/snapshots.go`): `wifi_lock` (the
+  `/api/wifi/lock` JSON as it is: state, window, lists), `wifi_blocked` (`/api/wifi/blocked`), `usage`
+  (`/api/usage`, the month with its days, sampled first like the household's read). Each body is the
+  route's answer byte for byte, so the app's screen code is the command's. A route the box cannot
+  serve (501) is pushed with an empty body: the app says « pas sur cette box » without asking.
+- **Its pace, and after a write that changes it.** `wifi_lock` and `wifi_blocked` every 60 s
+  (`SnapshotEvery`; the reserved Wi-Fi's read is the one the heartbeat already made, the box is not
+  read twice), `usage` every 2 min (`Timings.UsageEvery`). `onWrite` is now per path: a Wi-Fi cut
+  pushes the deny list, the reserved Wi-Fi and the device list again, a rename the networks, no write
+  the consumption. The new kinds come after the observations in a round, so the new-device alert's
+  budget (#140) is unchanged.
+- **The hub keeps one per kind and per household** (`hub_relay_snapshots`, unchanged), bounded:
+  `snapshot.MaxBytes` (512 KiB, a hundred devices' month with its days is about 250 KiB), a kind it
+  does not know is answered 204 and not kept. `GET router/snapshots/{kind}` serves `ssids`,
+  `wifi_lock`, `wifi_blocked`, `usage` (and `devices`) like `router/devices`: `{snapshot, agentId,
+  asOf}`, the relay's signed bytes; 404 for none yet, or for `observations`. Signed, not sealed, as
+  the device list: the hub carries what the relay read and cannot change it.
+- **The app opens on it** (`mobile/src/features/relaySnapshot.ts`, `openOnSnapshot`): the core
+  checks the relay's signature (`OpenSnapshot`, as `OpenDeviceSnapshot`), the screen shows it and
+  its `asOf`. A command goes only when the snapshot is older than its kind's freshness
+  (`FRESH_FOR_S`: the cadence and 30 s more), in the background while the snapshot stays on
+  screen, or at once on a pull-to-refresh, a « Réessayer », or after the app's own write. Conso
+  hands the snapshot's month to its core (`POST /api/usage/others`) exactly as the command's
+  answer (#149), and shows the merged month.
+- **Older pieces keep working.** An older hub answers 404 to `router/snapshots/…`, an older relay
+  pushes none of the new kinds, and a snapshot the core does not believe is dropped: the screen is
+  read by command, as before. An older hub stores the new kinds and serves none; an older app
+  never asks for them.
+
+| # | Departure | Why |
+|---|---|---|
+| 82 | One generic route, `GET router/snapshots/{kind}`, beside `router/devices` | The device list keeps its route for the apps already out; a route per kind would be four copies of one handler. |
+| 83 | A 501 is an empty snapshot, not a failed one | Otherwise a box without the reserved Wi-Fi would make the app ask by command at every opening, and the relay log a warning every minute. |
+| 84 | The app refreshes by command after its own write, not from the snapshot | The relay pushes after the write's result: the hub may still hold the old one when the app reads again. |
+
+Deploy the hub first, then the relays (`kergui serve`, the phone relay in the app), then the app;
+any order works, each newer piece falling back on the older one's behaviour.
+
+Tests: `internal/agent/snapshotkinds_test.go` (the kinds signed and pushed, each at its pace, after
+the write that changes it, empty for a box that cannot), `internal/hub/relay/usecase/snapshot_test.go`
+(one per kind, bounded, unknown kinds dropped), `internal/hub/app/relay_integration_test.go`
+(`TestRelay_EachScreensSnapshotIsServed`, Postgres), `internal/hub/e2e/remote_e2e_test.go` (the PC
+relay on the mock F6600P, the owner's real core opens each snapshot, the reserved Wi-Fi pushed
+again after a block), `mobilecore/snapshot_kinds_test.go` (`OpenSnapshot`); jest
+`relaySnapshots.test.tsx` (each tab from its snapshot with a relay that never answers, an old one
+refreshed in the background, a pull-to-refresh, a snapshot not believed).
 
 ## Milestones
 
