@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Keyboard, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
@@ -7,7 +8,7 @@ import { RemoteCommandError } from '../../core/remote';
 import type { WiFiSSID } from '../../core/types';
 import { useDemoRemote } from '../../features/demoRemote';
 import { useBlockedDevices, useDevices, useRemoteMode, useSSIDsView, useUpdateSSID } from '../../features/queries';
-import { useWiFiLock } from '../../features/wifiLock';
+import { lockKeys, useWiFiLock } from '../../features/wifiLock';
 import { t } from '../../i18n';
 import { wifiPasswordProblem } from '../../lib/boxPassword';
 import { onNetwork } from '../../lib/format';
@@ -304,14 +305,18 @@ export default function WiFi() {
   // The box's deny lists, for « Débloquer tous » (read at home only).
   const held = useBlockedDevices();
   // The closed Wi-Fi (#108, #134): its card and the visitors' networks live
-  // here; null on a box that cannot reserve its Wi-Fi (D11) and through the
-  // relay (#109), then neither shows.
+  // here. The card is always there (#145); the visitors' networks need the
+  // box's state read at home: null on a box that cannot reserve its Wi-Fi
+  // (D11) and through the relay (#109), then they do not show.
   const lock = useWiFiLock();
+  const qc = useQueryClient();
   const refresh = () => {
     void ssids.refetch();
     if (!remote) {
       void held.refetch();
       void lock.refetch();
+    } else {
+      void qc.invalidateQueries({ queryKey: lockKeys.remote });
     }
   };
 
@@ -330,9 +335,9 @@ export default function WiFi() {
         <WifiSkeleton />
       ) : (
         <>
-          {/* « Réservé à la maison » or « Ouvert avec mot de passe », « Gérer »
-              and its panel, « Voir les appareils de la maison » (#134: no more
-              at the top of Appareils). */}
+          {/* « Wi-Fi réservé à la maison »: its state, its action and panel,
+              « Voir les appareils de la maison » (#134: no more at the top of
+              Appareils); through the relay, read-only (#145). */}
           <WiFiLockCard />
           {/* No switch for the box's filter (#115): Kergui keeps it on itself.
               The way to undo every block reads the box's lists, at home only. */}

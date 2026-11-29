@@ -162,21 +162,37 @@ export function UsageSkeleton() {
   );
 }
 
+/** The reserved Wi-Fi's card: its badge, title and state, a line, its button. */
+function LockCardBones() {
+  return (
+    <CardFrame>
+      <View style={styles.cardHead}>
+        <Bone width={40} height={40} round />
+        <View style={styles.rowText}>
+          <Bone width="40%" height={10} />
+          <Bone width="62%" height={16} />
+        </View>
+      </View>
+      <Bone width="85%" height={12} />
+      <Bone width={120} height={40} round />
+    </CardFrame>
+  );
+}
+
+/** The reserved Wi-Fi's card before its first read (#145): its shape, never nothing. */
+export function LockCardSkeleton() {
+  return (
+    <Skeleton testID="lock-card-skeleton">
+      <LockCardBones />
+    </Skeleton>
+  );
+}
+
 /** Wi-Fi: the reserved Wi-Fi's card (#134), then a card per network. */
 export function WifiSkeleton() {
   return (
     <Skeleton testID="skeleton-wifi" style={styles.cards}>
-      <CardFrame>
-        <View style={styles.cardHead}>
-          <Bone width={40} height={40} round />
-          <View style={styles.rowText}>
-            <Bone width="40%" height={10} />
-            <Bone width="62%" height={16} />
-          </View>
-        </View>
-        <Bone width="85%" height={12} />
-        <Bone width={120} height={40} round />
-      </CardFrame>
+      <LockCardBones />
       {[0, 1].map((i) => (
         <CardFrame key={i}>
           <View style={styles.cardHead}>

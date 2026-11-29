@@ -1,7 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 
 import { RemoteCommandError, remoteCore, type RemoteRelay, type VerifiedResult } from '../core/remote';
-import type { Device, DeviceLabel, Usage, WiFiSSID, WiFiSSIDChange } from '../core/types';
+import type { Device, DeviceLabel, Usage, WiFiLockStatus, WiFiSSID, WiFiSSIDChange } from '../core/types';
 import { t } from '../i18n';
 import { useAccount } from '../licensing/account';
 import { HubError, type HubBundle, type HubCommand, type HubRelayStatus } from '../licensing/api';
@@ -282,6 +282,28 @@ export async function remoteUsage(h: RemoteHousehold, opts: CommandOptions): Pro
 export async function remoteSSIDs(h: RemoteHousehold, opts: CommandOptions): Promise<RemoteRead<WiFiSSID[]>> {
   const r = await remoteRequest(h, 'GET', '/api/wifi/ssids', undefined, opts);
   return { data: Array.isArray(r.body) ? (r.body as WiFiSSID[]) : [], asOf: readAt(r) };
+}
+
+/**
+ * The reserved Wi-Fi as the relay read it (#145), for the card to show it
+ * away from home: null when the box cannot reserve its Wi-Fi (501, or a core
+ * from before the route, 404). A read only: the relay refuses the writes
+ * until the box model's wifi_lock_write is verified (#96).
+ */
+export async function remoteWiFiLock(h: RemoteHousehold, opts: CommandOptions): Promise<RemoteRead<WiFiLockStatus | null>> {
+  let r: VerifiedResult;
+  try {
+    r = await remoteRequest(h, 'GET', '/api/wifi/lock', undefined, opts);
+  } catch (e) {
+    // A read is never refused as unverified: a 501 is the box that cannot.
+    if (e instanceof RemoteCommandError && (e.reason === 'unverified' || (e.reason === 'box' && e.status === 404))) {
+      return { data: null, asOf: new Date().toISOString() };
+    }
+    throw e;
+  }
+  const b = r.body as Partial<WiFiLockStatus> | undefined;
+  if (!b || typeof b !== 'object' || typeof b.state !== 'string' || !Array.isArray(b.aps)) throw new Error('remote: not a reserved Wi-Fi state');
+  return { data: b as WiFiLockStatus, asOf: readAt(r) };
 }
 
 /** Turns a network on / off or renames it; a password never goes through the relay. */

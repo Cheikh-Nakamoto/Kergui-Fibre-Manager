@@ -9,12 +9,13 @@ import { useDevices, useRemoteMode } from '../features/queries';
 import {
   useBoxKey,
   useLockAction,
+  useLockCard,
   useLockPanel,
   useLockPrefs,
   useReservePreview,
-  useWiFiLock,
   type VisitorAnswer,
 } from '../features/wifiLock';
+import { ageWords, freshness } from '../features/remote';
 import { t } from '../i18n';
 import { lockView, reserveCheck, visitorCandidates, type LockView, type VisitorCandidate } from '../lib/trust';
 import { useNow } from '../lib/useNow';
@@ -29,6 +30,7 @@ import { LockedButton } from './LockedButton';
 import { Muted } from './Muted';
 import { PasswordInput } from './PasswordInput';
 import { QrCode } from './QrCode';
+import { LockCardSkeleton } from './Skeleton';
 import { StateBadge } from './StateMarks';
 import { radius, useSemantic } from './theme';
 
@@ -41,62 +43,149 @@ function minutesLeft(s: WiFiLockStatus, now: number): number {
 
 /**
  * The box's Wi-Fi at the top of the Wi-Fi tab (#108; #134 moved it there
- * from the top of the device list, #111 R3): a full-width card that always
- * shows the box's state with an icon and a word, never the action, and
- * « Gérer », which opens the panel. Nothing changes without a second gesture. Hidden
- * on a box that cannot reserve its Wi-Fi (D11) and through the relay (#109).
+ * from the top of the device list, #111 R3): a full-width card titled
+ * « Wi-Fi réservé à la maison », the box's state under it with an icon and a
+ * word, and one button that says what can be done (« Réserver mon Wi-Fi »,
+ * « Gérer »), which opens the panel. Nothing changes without a second gesture.
+ *
+ * Always there (#145): through the relay, the state it read with its time
+ * and « Se règle à la maison », without a button (the relay refuses the
+ * writes until the box model's are verified); on a box that cannot reserve
+ * its Wi-Fi (D11), one short line; before the first read, a skeleton.
+ *
+ * Whether the panel is open is this card's own state: a switch between home
+ * and the relay never opens it by itself, and leaves it open read-only.
  */
 export function WiFiLockCard() {
-  const lock = useWiFiLock();
+  const card = useLockCard();
   const now = useNow(15_000);
   const box = useBoxKey();
   const prefs = useLockPrefs();
-  const panel = useLockPanel();
   const tones = useSemantic();
+  const { can } = useGate();
+  const [open, setOpen] = useState(false);
+  // Asked to open from another screen (« Voici les appareils »): the request
+  // is taken from the store at once, and served at the next render or never,
+  // so the panel cannot open later by itself. Asked to close (a way out of it
+  // to another tab): closed.
+  const [requested, setRequested] = useState(() => useLockPanel.getState().open);
+  useEffect(() => {
+    if (useLockPanel.getState().open) useLockPanel.setState({ open: false });
+    return useLockPanel.subscribe((p, before) => {
+      if (p.closes !== before.closes) setOpen(false);
+      if (p.open) {
+        useLockPanel.setState({ open: false });
+        setRequested(true);
+      }
+    });
+  }, []);
   useEffect(() => {
     void prefs.load();
   }, [prefs]);
-  const s = lock.data;
-  if (!s) return null;
-  const v = lockView(s.state === 'window' ? { ...s, window: { ...s.window, minutes_left: minutesLeft(s, now) } } : s)!;
+  const s = card.kind === 'home' || card.kind === 'relay' ? card.status : null;
+  const away = card.kind === 'relay';
+  if (requested) {
+    setRequested(false);
+    if (s && !away) setOpen(true);
+  }
+  // Nothing to show in it: it closes, and stays closed when the state comes back.
+  if (open && !s) setOpen(false);
+
+  if (card.kind === 'pending') {
+    return (
+      <View style={styles.cardWrap}>
+        <LockCardSkeleton />
+      </View>
+    );
+  }
+  if (card.kind === 'unable') {
+    return (
+      <View style={styles.cardWrap}>
+        <KCard testID="lock-card-unable">
+          <Card.Content style={styles.content}>
+            <Muted variant="bodyMedium">{t('lock.unable')}</Muted>
+          </Card.Content>
+        </KCard>
+      </View>
+    );
+  }
+  const asOf = card.kind === 'relay' ? card.asOf : null;
+  const v = s ? lockView(s.state === 'window' ? { ...s, window: { ...s.window, minutes_left: minutesLeft(s, now) } } : s) : null;
   const reviewed = !!prefs.byBox[box]?.reviewed;
+  // The one action the button names, when it is possible.
+  const offer = !away && !!v && v.state === 'open' && !v.foundOpen && can('wifi_lock');
+  const hide = () => setOpen(false);
   return (
     <View style={styles.cardWrap}>
       <KCard testID="lock-card">
         <Card.Content style={styles.content}>
           <View style={styles.head}>
-            <StateBadge role={v.role} icon={v.icon} accessibilityLabel={v.title} testID="lock-badge" />
+            {v ? <StateBadge role={v.role} icon={v.icon} accessibilityLabel={v.title} testID="lock-badge" /> : null}
             <View style={styles.headText}>
-              <Muted variant="labelMedium">{t('lock.title')}</Muted>
-              <Text variant="titleMedium" style={v.role === 'connected' ? { color: tones.connected.color } : undefined} testID="lock-state">
-                {v.title}
+              <Text variant="titleMedium" testID="lock-title">
+                {t('lock.title')}
               </Text>
+              {v ? (
+                <Text variant="bodyLarge" style={v.role === 'connected' ? { color: tones.connected.color } : undefined} testID="lock-state">
+                  {v.title}
+                </Text>
+              ) : null}
             </View>
           </View>
-          <Text variant="bodyMedium" testID="lock-line">
-            {v.line}
-          </Text>
-          {v.ended ? (
+          {v ? (
+            <Text variant="bodyMedium" testID="lock-line">
+              {v.line}
+            </Text>
+          ) : null}
+          {v?.ended ? (
             <Text variant="bodyMedium" testID="lock-ended">
               {t('lock.ended')}
             </Text>
           ) : null}
-          {v.foundOpen ? <FoundOpen status={s} /> : null}
-          <View style={styles.row}>
-            <Button mode="contained" icon="tune-variant" onPress={panel.show} testID="lock-manage">
-              {t('lock.manage')}
-            </Button>
-            {prefs.loaded && !reviewed ? (
-              <Button mode="text" icon="home-account" onPress={() => router.push('/house-devices')} testID="lock-review">
-                {t('lock.review')}
-              </Button>
-            ) : null}
-          </View>
-          {prefs.loaded && !reviewed ? <Muted variant="bodySmall">{t('lock.reviewHint')}</Muted> : null}
+          {v?.foundOpen && s && !away ? <FoundOpen status={s} /> : null}
+          {v?.foundOpen && away ? (
+            <Text variant="titleSmall" testID="lock-found-open">
+              {t('lock.foundOpenAway')}
+            </Text>
+          ) : null}
+          {away ? (
+            <ReadOnly asOf={asOf} now={now} testID="lock" />
+          ) : (
+            <>
+              <View style={styles.row}>
+                <Button mode="contained" icon={offer ? 'home-lock' : 'tune-variant'} onPress={() => setOpen(true)} testID="lock-manage">
+                  {t(offer ? 'lock.reserveShort' : 'lock.manage')}
+                </Button>
+                {prefs.loaded && !reviewed ? (
+                  <Button mode="text" icon="home-account" onPress={() => router.push('/house-devices')} testID="lock-review">
+                    {t('lock.review')}
+                  </Button>
+                ) : null}
+              </View>
+              {prefs.loaded && !reviewed ? <Muted variant="bodySmall">{t('lock.reviewHint')}</Muted> : null}
+            </>
+          )}
         </Card.Content>
       </KCard>
-      {panel.open ? <LockPanel status={s} view={v} onClose={panel.hide} /> : null}
+      {open && s && v ? <LockPanel status={s} view={v} away={away ? { asOf, now } : null} onClose={hide} /> : null}
     </View>
+  );
+}
+
+/** Through the relay (#145): when it was read, and where it is changed. */
+function ReadOnly({ asOf, now, testID }: { asOf: string | null; now: number; testID: string }) {
+  const { ageS } = freshness(asOf, now);
+  return (
+    <>
+      {ageS !== null ? (
+        <Muted variant="bodySmall" testID={`${testID}-remote`}>
+          {t('lock.readAgo', { age: ageWords(ageS) })}
+        </Muted>
+      ) : null}
+      <Muted variant="bodySmall" testID={`${testID}-at-home`}>
+        {t('lock.atHomeOnly')}
+      </Muted>
+    </>
   );
 }
 
@@ -174,8 +263,21 @@ function FoundOpen({ status }: { status: WiFiLockStatus }) {
   );
 }
 
-/** The panel at the bottom of the screen: the box's state, and what can be done from it. */
-function LockPanel({ status, view, onClose }: { status: WiFiLockStatus; view: LockView; onClose: () => void }) {
+/**
+ * The panel at the bottom of the screen: the box's state, and what can be
+ * done from it. away: through the relay, read-only (#145).
+ */
+function LockPanel({
+  status,
+  view,
+  away,
+  onClose,
+}: {
+  status: WiFiLockStatus;
+  view: LockView;
+  away: { asOf: string | null; now: number } | null;
+  onClose: () => void;
+}) {
   const { colors } = useTheme();
   return (
     <Portal>
@@ -191,9 +293,10 @@ function LockPanel({ status, view, onClose }: { status: WiFiLockStatus; view: Lo
             {view.title}
           </Text>
           <Text variant="bodyMedium">{view.line}</Text>
-          {view.state === 'closed' ? <Reserved onClose={onClose} /> : null}
-          {view.state === 'window' ? <AddWindow status={status} /> : null}
-          {view.state === 'open' || view.state === 'busy' ? <Open status={status} view={view} onClose={onClose} /> : null}
+          {away ? <ReadOnly asOf={away.asOf} now={away.now} testID="lock-panel" /> : null}
+          {!away && view.state === 'closed' ? <Reserved onClose={onClose} /> : null}
+          {!away && view.state === 'window' ? <AddWindow status={status} /> : null}
+          {!away && (view.state === 'open' || view.state === 'busy') ? <Open status={status} view={view} onClose={onClose} /> : null}
           <Muted variant="bodySmall" testID="lock-cable">
             {t('lock.cable')}
           </Muted>

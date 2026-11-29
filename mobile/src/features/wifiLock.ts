@@ -13,18 +13,21 @@ import { approvals } from './approvals';
 import { hubBackup } from './hubBackup';
 import { keys, readBox, sameMac, useRemoteMode, useWiFiDenied, type DevicesView } from './queries';
 import { syncRelayPolicy } from './relayPolicy';
-import { remoteSetBlocked, remoteSetWiFiCut, type RemoteHousehold } from './remote';
+import { remoteSetBlocked, remoteSetWiFiCut, remoteWiFiLock, type RemoteHousehold } from './remote';
 
 // The closed Wi-Fi in the app (#108, RFC-007 D12), « Réservé à la maison »
 // (#111). The box is the truth for display: every write rereads it.
 //
 // The relay serves the same routes since #109, but refuses their writes until
-// the box model's are validated on a live box (#96, #101): the whole of it
-// stays local, and hidden in remote mode, until then.
+// the box model's are validated on a live box (#96, #101): the writes stay
+// local until then. Through the relay the card shows the state it read,
+// read-only (#145, useLockCard).
 
 export const lockKeys = {
   status: ['wifi', 'lock'] as const,
   preview: ['wifi', 'lock', 'preview'] as const,
+  /** As the relay read it (#145). */
+  remote: ['wifi', 'lock', 'remote'] as const,
   relays: ['wifi', 'relays'] as const,
 };
 
@@ -45,9 +48,22 @@ function capableByBox(qc: object): Map<string, boolean> {
   return m;
 }
 
+/** The reserved Wi-Fi as last read at home, and when (#145): what the card shows away when the relay cannot say. */
+type LastRead = { status: WiFiLockStatus; at: string };
+const lastReadOf = new WeakMap<object, Map<string, LastRead>>();
+function lastReadByBox(qc: object): Map<string, LastRead> {
+  let m = lastReadOf.get(qc);
+  if (!m) {
+    m = new Map();
+    lastReadOf.set(qc, m);
+  }
+  return m;
+}
+
 /**
- * The box's closed-Wi-Fi state; null when it cannot do it (D11: then the
- * card and its writes are hidden), or in remote mode (#109). capable is
+ * The box's closed-Wi-Fi state, read at home; null when it cannot do it
+ * (D11: then its writes are hidden), or in remote mode (#109; the card reads
+ * it through the relay itself, useLockCard). capable is
  * whether the box can reserve its Wi-Fi: in remote mode, as last read at
  * home — the « Autorisé » state and tab need nothing else.
  */
@@ -72,11 +88,65 @@ export function useWiFiLock() {
   });
   const answered = local && q.isSuccess;
   const can = !!q.data;
+  const read = local ? (q.data ?? null) : null;
+  const readAt = q.dataUpdatedAt;
   useEffect(() => {
     if (answered && box) capableByBox(qc).set(box, can);
-  }, [qc, answered, box, can]);
+    if (answered && box && read) lastReadByBox(qc).set(box, { status: read, at: new Date(readAt).toISOString() });
+  }, [qc, answered, box, can, read, readAt]);
   const capable = local ? can : (capableByBox(qc).get(box) ?? false);
-  return { ...q, data: local ? (q.data ?? null) : null, remote: !!mode.data, capable };
+  return { ...q, data: read, remote: !!mode.data, capable };
+}
+
+/**
+ * What the reserved Wi-Fi's card shows (#145): it is always there.
+ *   - home: the box's state, read at home, with what can be done;
+ *   - relay: the state the relay read (its last read of the box, #144), else
+ *     the last one read at home, with when (asOf); read-only. status null:
+ *     neither could say yet;
+ *   - unable: the box cannot reserve its Wi-Fi (D11);
+ *   - pending: not read yet (a skeleton).
+ */
+export type LockCard =
+  | { kind: 'pending' }
+  | { kind: 'unable' }
+  | { kind: 'home'; status: WiFiLockStatus }
+  | { kind: 'relay'; status: WiFiLockStatus | null; asOf: string | null };
+
+export function useLockCard(): LockCard & { refetch: () => void } {
+  const qc = useQueryClient();
+  const mode = useRemoteMode();
+  const lock = useWiFiLock();
+  const box = useSession((s) => (s.session?.mode === 'router' ? s.session.routerUrl : (s.session?.mode ?? '')));
+  const h = mode.data ?? null;
+  const known = capableByBox(qc).get(box);
+  const relay = useQuery({
+    queryKey: [...lockKeys.remote, h?.tenantId ?? ''],
+    // A box known unable at home is not asked about through the relay.
+    enabled: !!h && known !== false,
+    queryFn: () => remoteWiFiLock(h!, { boxId: useEntitlement.getState().boxId ?? '' }),
+    refetchInterval: 60_000,
+  });
+  const refetch = () => void (h ? relay.refetch() : lock.refetch());
+  if (!mode.decided) return { kind: 'pending', refetch };
+  if (!h) {
+    if (lock.data) return { kind: 'home', status: lock.data, refetch };
+    if (lock.isSuccess) return { kind: 'unable', refetch };
+    return { kind: 'pending', refetch };
+  }
+  if (known === false) return { kind: 'unable', refetch };
+  const last = lastReadByBox(qc).get(box) ?? null;
+  const got = relay.data;
+  if (got?.data) {
+    // The later of the relay's read and the one at home.
+    const newer = last && Date.parse(last.at) > Date.parse(got.asOf);
+    return newer ? { kind: 'relay', status: last.status, asOf: last.at, refetch } : { kind: 'relay', status: got.data, asOf: got.asOf, refetch };
+  }
+  if (last) return { kind: 'relay', status: last.status, asOf: last.at, refetch };
+  // The relay says this box cannot do it, and home never said otherwise.
+  if (got && !got.data) return known ? { kind: 'relay', status: null, asOf: null, refetch } : { kind: 'unable', refetch };
+  if (relay.isError) return { kind: 'relay', status: null, asOf: null, refetch };
+  return { kind: 'pending', refetch };
 }
 
 /** The household's relays the core knows on this box (always admitted). */

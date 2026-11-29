@@ -3,8 +3,10 @@
 # simulates it (add window included). Starts in the tabs and ends on the
 # Devices tab with the demo's Wi-Fi « Ouvert avec mot de passe », as it
 # started.
-#   - the card at the top of the Wi-Fi tab (#134: no more in Appareils), the
-#     box's state in words (R2, R3);
+#   - the card at the top of the Wi-Fi tab (#134: no more in Appareils),
+#     titled « Wi-Fi réservé à la maison », the box's state in words under it
+#     (R2, R3), and its button naming the action, « Réserver mon Wi-Fi »
+#     (#145);
 #   - « Voir les appareils de la maison » the first time (R5, R8): two
 #     groups, « Autoriser ces N appareils » (nothing new ticked here);
 #   - « Gérer »: the visitors' question once (R9), the private address
@@ -40,6 +42,13 @@ appId: org.kergui.app
     visible: "Ouvert avec mot de passe"
     timeout: 30000
     label: "The demo's Wi-Fi starts « Ouvert avec mot de passe »"
+# The title says what the feature does (#145), the state under it, and the
+# button the action it offers.
+- assertVisible:
+    id: lock-title
+- assertVisible: "Wi-Fi réservé à la maison"
+- assertVisible: "Réserver mon Wi-Fi"
+- takeScreenshot: closed-wifi-card
 
 # When the feature arrives (R5): who is of the house, once.
 - runFlow:
@@ -79,7 +88,7 @@ appId: org.kergui.app
           direction: DOWN
           timeout: 20000
 
-# « Gérer » opens the panel; nothing changes yet.
+# « Réserver mon Wi-Fi » opens the panel; nothing changes yet.
 - scrollUntilVisible:
     element:
       id: lock-manage
@@ -219,6 +228,19 @@ appId: org.kergui.app
     notVisible:
       id: lock-panel-state
     timeout: 20000
+# Its open state is the screen's own (#145): another tab and back, it stays
+# closed.
+- tapOn:
+    id: tab-devices
+- runFlow: devices-top-steps.yaml
+- tapOn:
+    id: tab-wifi
+- extendedWaitUntil:
+    visible:
+      id: wifi-screen
+    timeout: 20000
+- assertNotVisible:
+    id: lock-panel-state
 - runFlow: wifi-top-steps.yaml
 - scrollUntilVisible:
     element:

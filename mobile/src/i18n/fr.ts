@@ -888,7 +888,12 @@ export const fr = {
   // The closed Wi-Fi (RFC-007, #108), named by its effect (#111, R2): open
   // « avec mot de passe », or « réservé à la maison ». Never « liste
   // blanche », « filtrage MAC » nor « Wi-Fi fermé ».
-  'lock.title': 'Wi-Fi de la maison',
+  'lock.title': 'Wi-Fi réservé à la maison',
+  'lock.unable': 'Wi-Fi réservé à la maison : pas encore disponible sur cette box',
+  'lock.readAgo': 'Lu il y a {age}',
+  'lock.atHomeOnly': 'Se règle à la maison, sur le Wi-Fi de la box.',
+  'lock.foundOpenAway': 'Le Wi-Fi a été ouvert en dehors de Kergui.',
+  'lock.reserveShort': 'Réserver mon Wi-Fi',
   'lock.state.open': 'Ouvert avec mot de passe',
   'lock.state.openLine': 'Toute personne qui a le mot de passe ou un QR code partagé peut entrer.',
   'lock.state.closed': 'Réservé à la maison',

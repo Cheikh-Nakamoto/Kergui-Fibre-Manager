@@ -5,7 +5,7 @@
 // nothing (R1), the reopening always free, the device's pill and choices,
 // the undo bar (R6), the « Autorisés » tab and its places, « Voici les
 // appareils de la maison » (R5, R8), « Réseaux des visiteurs » from the
-// Wi-Fi tab, and a box that cannot do it, where all of it is hidden (D11).
+// Wi-Fi tab, and a box that cannot do it, where only a short card says so (D11, #145).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { Alert, Text } from 'react-native';
@@ -703,14 +703,16 @@ describe('a box that cannot reserve its Wi-Fi (D11)', () => {
     expect(text(r)).not.toMatch(/Réserv|Ouvert avec mot de passe/);
   });
 
-  it('the Wi-Fi tab shows its networks, and no card nor « Réseaux des visiteurs »', async () => {
+  it('the Wi-Fi tab shows its networks, one short card (#145), and no « Réseaux des visiteurs »', async () => {
     core({ lock: 'unsupported' });
     const r = await render(<WiFi />);
     await settle(() => !!byId(r, 'wifi-ssid-DEV.WIFI.AP1') && calls('GET', '/api/wifi/lock').length > 0);
-    await settle();
+    await settle(() => !!byId(r, 'lock-card-unable'));
+    expect(texts(byId(r, 'lock-card-unable')).join('')).toBe('Wi-Fi réservé à la maison : pas encore disponible sur cette box');
     expect(byId(r, 'lock-card')).toBeUndefined();
+    expect(byId(r, 'lock-manage')).toBeUndefined();
     expect(byId(r, 'settings-visitors')).toBeUndefined();
-    expect(text(r)).not.toMatch(/Réserv|Ouvert avec mot de passe|visiteurs/);
+    expect(text(r)).not.toMatch(/Ouvert avec mot de passe|visiteurs/);
   });
 });
 
