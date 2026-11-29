@@ -3,7 +3,7 @@ import * as Linking from 'expo-linking';
 import { router, Stack } from 'expo-router';
 import { useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { Button, HelperText, List, Switch, Text } from 'react-native-paper';
+import { Button, List, Switch, Text } from 'react-native-paper';
 
 import {
   DEMO_PROVIDER,
@@ -19,6 +19,7 @@ import type { WhatsAppProvider } from '../licensing/api';
 import { config } from '../licensing/config';
 import { useSession } from '../session/store';
 import { confirm } from '../ui/confirm';
+import { ErrorText } from '../ui/ErrorText';
 import { GoTo } from '../ui/GoTo';
 import { Muted } from '../ui/Muted';
 import { LinesSkeleton } from '../ui/Skeleton';
@@ -167,9 +168,7 @@ function SignedIn() {
         <LinesSkeleton testID="skeleton-whatsapp" count={3} />
       ) : null}
       {shown ? (
-        <HelperText type="error" testID="whatsapp-error">
-          {errorMessage(shown)}
-        </HelperText>
+        <ErrorText message={errorMessage(shown)} testID="whatsapp-error" />
       ) : null}
     </ScrollView>
   );

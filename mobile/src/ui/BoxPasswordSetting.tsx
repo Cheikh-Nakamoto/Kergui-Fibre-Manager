@@ -8,6 +8,7 @@ import { Button, HelperText, List, Text } from 'react-native-paper';
 import { core, type BoxPassword } from '../core/client';
 import { errorMessage, t } from '../i18n';
 import { boxRole } from '../session/boxOwner';
+import { ErrorText } from './ErrorText';
 
 // Réglages › « Mot de passe de la box » (#93): the owner may need it for a
 // technician. It lives in the core's vault; it is read only after the
@@ -96,7 +97,7 @@ export function BoxPasswordSetting() {
         )
       ) : null}
       {note ? <HelperText type="info">{note}</HelperText> : null}
-      {error ? <HelperText type="error">{error}</HelperText> : null}
+      {error ? <ErrorText message={error} /> : null}
     </View>
   );
 }

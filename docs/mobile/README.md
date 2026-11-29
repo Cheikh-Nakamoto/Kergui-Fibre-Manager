@@ -63,6 +63,10 @@ in the bundle. In-app purchase (Play Billing) may come back in V2.
 - No error shows the core's Go text, an HTTP code or the box's own message. An
   error the app cannot name says « Ça n’a pas marché. Réessayez. Si ça
   continue, signalez-le. » with a « Signaler un problème » button; the raw text
-  goes to the journal (`core.note`) only.
+  goes to the journal (`core.note`) only. Every screen shows its error through
+  one component, `ui/ErrorText.tsx` (or `ActionError` / `ErrorBanner` built on
+  it), so the button is there on all of them (#131); a test refuses a screen
+  that words an error into a `HelperText` of its own. The request screen
+  itself does not repeat the button.
 - The router password is never returned to the UI, never logged, and is stored
   encrypted with a key kept in the Keychain / Keystore.

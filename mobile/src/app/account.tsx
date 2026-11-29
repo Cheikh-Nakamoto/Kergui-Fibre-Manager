@@ -16,6 +16,7 @@ import type { Tier } from '../licensing/gate';
 import { hub } from '../licensing/hub';
 import { useSession } from '../session/store';
 import { confirm } from '../ui/confirm';
+import { ErrorText } from '../ui/ErrorText';
 import { KCard } from '../ui/KCard';
 import { Muted } from '../ui/Muted';
 import { LinesSkeleton } from '../ui/Skeleton';
@@ -106,9 +107,7 @@ function Transfer({ boxId, tier }: { boxId: string; tier: Tier }) {
         </HelperText>
       ) : null}
       {error ? (
-        <HelperText type="error" testID="account-transfer-error">
-          {hubErrorMessage(error)}
-        </HelperText>
+        <ErrorText message={hubErrorMessage(error)} testID="account-transfer-error" />
       ) : null}
     </List.Section>
   );
@@ -236,9 +235,7 @@ function DeleteAccount({ demo }: { demo: boolean }) {
         </View>
       ) : null}
       {error ? (
-        <HelperText type="error" testID="account-delete-error">
-          {hubErrorMessage(error)}
-        </HelperText>
+        <ErrorText message={hubErrorMessage(error)} testID="account-delete-error" />
       ) : null}
     </View>
   );
@@ -282,7 +279,7 @@ export default function AccountScreen() {
     >
       <Stack.Screen options={{ headerShown: true, title: t('pro.title') }} />
       {body()}
-      {showError ? <HelperText type={error.offline ? 'info' : 'error'}>{hubErrorMessage(error)}</HelperText> : null}
+      {showError ? <ErrorText type={error.offline ? 'info' : 'error'} message={hubErrorMessage(error)} /> : null}
       {demo || (config.hubUrl && signedIn) ? <DeleteAccount demo={demo} /> : null}
       {!demo ? (
         <Muted variant="bodySmall">

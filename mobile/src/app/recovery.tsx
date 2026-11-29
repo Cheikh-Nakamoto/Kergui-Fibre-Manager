@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, Stack } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { Button, HelperText, Text } from 'react-native-paper';
+import { Button, Text } from 'react-native-paper';
 
 import { delegationsKey } from '../features/delegations';
 import { useDemoRemote } from '../features/demoRemote';
@@ -14,6 +14,7 @@ import { config } from '../licensing/config';
 import { DEMO_HOUSEHOLD, household, householdKey } from '../licensing/household';
 import { useSession } from '../session/store';
 import { confirm, type ConfirmRequest } from '../ui/confirm';
+import { ErrorText } from '../ui/ErrorText';
 import { Muted } from '../ui/Muted';
 import { AtHomeSection, CoOwnersSection, RecoveredNotice, TakeOverSection, WiFiWaysIn, recoveryErrorMessage, type CoOwnerRow } from '../ui/Recovery';
 
@@ -127,9 +128,7 @@ function SignedIn() {
       ) : null}
       {view && (done || !view.owner) ? <WiFiWaysIn /> : null}
       {shown ? (
-        <HelperText type="error" testID="recovery-error">
-          {recoveryErrorMessage(shown)}
-        </HelperText>
+        <ErrorText message={recoveryErrorMessage(shown)} testID="recovery-error" />
       ) : null}
     </ScrollView>
   );
@@ -165,9 +164,7 @@ function DemoRecovery() {
       {demo.recovered ? <RecoveredNotice /> : <AtHomeSection busy={false} find={demoFindRelays} onRecover={(a, p) => void recover(a, p)} />}
       <WiFiWaysIn />
       {error ? (
-        <HelperText type="error" testID="recovery-error">
-          {recoveryErrorMessage(error)}
-        </HelperText>
+        <ErrorText message={recoveryErrorMessage(error)} testID="recovery-error" />
       ) : null}
       <Muted variant="bodySmall" testID="recovery-demo">
         {t('recovery.demo')}

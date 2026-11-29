@@ -1,11 +1,12 @@
 import { router, Stack } from 'expo-router';
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet } from 'react-native';
-import { Button, HelperText, Text, TextInput } from 'react-native-paper';
+import { Button, Text, TextInput } from 'react-native-paper';
 
 import { hubErrorMessage, t } from '../i18n';
 import { useAccount } from '../licensing/account';
 import { useEntitlement } from '../licensing/entitlement';
+import { ErrorText } from '../ui/ErrorText';
 
 // Kergui account sign-in: the phone number, then the 6-digit code the hub
 // sends over WhatsApp (RFC-006, Accounts).
@@ -91,7 +92,7 @@ export default function SignInScreen() {
             </Button>
           </>
         )}
-        {error ? <HelperText type="error">{hubErrorMessage(error)}</HelperText> : null}
+        {error ? <ErrorText message={hubErrorMessage(error)} /> : null}
       </ScrollView>
     </KeyboardAvoidingView>
   );

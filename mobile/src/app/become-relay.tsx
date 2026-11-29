@@ -11,6 +11,7 @@ import { relayConsent } from '../features/relayConsent';
 import { hubErrorMessage, t } from '../i18n';
 import { config } from '../licensing/config';
 import { useSession } from '../session/store';
+import { ErrorText } from '../ui/ErrorText';
 import { Muted } from '../ui/Muted';
 import { RelayDisclosure } from '../ui/RelayDisclosure';
 import { fontStyles, radius } from '../ui/theme';
@@ -350,9 +351,7 @@ function Flow({ demo }: { demo: boolean }) {
         </>
       )}
       {error ? (
-        <HelperText type="error" testID="relay-phone-error">
-          {error}
-        </HelperText>
+        <ErrorText message={error} testID="relay-phone-error" />
       ) : null}
     </ScrollView>
   );

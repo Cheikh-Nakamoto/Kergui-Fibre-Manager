@@ -14,6 +14,7 @@ import {
 import { errorMessage, t } from '../i18n';
 import type { ComplaintCategory, ComplaintReceipt } from '../licensing/api';
 import { useGate } from '../licensing/useGate';
+import { ErrorText } from '../ui/ErrorText';
 import { GoTo } from '../ui/GoTo';
 import { Muted } from '../ui/Muted';
 
@@ -119,9 +120,8 @@ export default function Report() {
             {t('report.journalHint')}
           </Muted>
           {error ? (
-            <HelperText type="error" testID="report-error">
-              {error}
-            </HelperText>
+            // Already the request screen: no button that opens it again.
+            <ErrorText message={error} report={false} testID="report-error" />
           ) : null}
           {blocked ? (
             <HelperText type="info" testID="report-blocked">

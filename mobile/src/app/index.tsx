@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { errorMessage, t } from '../i18n';
 import { useSession } from '../session/store';
+import { ErrorText } from '../ui/ErrorText';
 import { Hud } from '../ui/Hud';
 import { Muted } from '../ui/Muted';
 
@@ -51,7 +52,7 @@ export default function Welcome() {
         <Muted variant="bodyLarge" style={styles.subtitle}>
           {t('welcome.subtitle')}
         </Muted>
-        {bootError ? <HelperText type="error">{t('welcome.bootError')}</HelperText> : null}
+        {bootError ? <ErrorText message={t('welcome.bootError')} /> : null}
       </View>
       <View style={styles.actions}>
         <Button mode="contained" onPress={() => router.push('/connect')} disabled={!!bootError} testID="welcome-connect">
@@ -60,7 +61,7 @@ export default function Welcome() {
         <Button mode="outlined" onPress={demo} loading={busy} disabled={busy || !!bootError} testID="welcome-demo">
           {t('welcome.demo')}
         </Button>
-        <HelperText type={error ? 'error' : 'info'}>{error ? errorMessage(error) : t('welcome.demoHint')}</HelperText>
+        {error ? <ErrorText message={errorMessage(error)} /> : <HelperText type="info">{t('welcome.demoHint')}</HelperText>}
         {more ? (
           <View testID="welcome-others">
             <Button mode="text" icon="access-point-network" onPress={() => router.push('/become-relay')} disabled={!!bootError} testID="welcome-relay">

@@ -7,6 +7,7 @@ import { ApiError } from '../core/client';
 import { errorMessage, noteError, t } from '../i18n';
 import { boxPasswordMissing, boxPasswordStrength, suggestBoxPassword, type BoxPasswordStrength } from '../lib/boxPassword';
 import { sendOnWhatsApp } from '../lib/sendOnWhatsApp';
+import { ErrorText } from './ErrorText';
 import { Muted } from './Muted';
 import { PasswordInput } from './PasswordInput';
 import { fontStyles, radius, useSemantic } from './theme';
@@ -157,7 +158,7 @@ export function BoxFirstPassword({ onSubmit, onCancel }: Props) {
           </Button>
           {error ? (
             <View testID="box-first-error">
-              <HelperText type="error">{error.message}</HelperText>
+              <ErrorText message={error.message} />
             </View>
           ) : null}
         </View>
@@ -192,9 +193,7 @@ export function BoxFirstPassword({ onSubmit, onCancel }: Props) {
           ) : null}
           <PasswordInput label={t('boxFirst.confirm')} value={confirmation} onChangeText={setConfirmation} testID="box-first-confirm" />
           {mismatch ? (
-            <HelperText type="error" testID="box-first-mismatch">
-              {t('boxFirst.mismatch')}
-            </HelperText>
+            <ErrorText message={t('boxFirst.mismatch')} testID="box-first-mismatch" />
           ) : null}
           <Button mode="text" onPress={() => chooseOwn(false)} testID="box-first-suggest">
             {t('boxFirst.useSuggested')}

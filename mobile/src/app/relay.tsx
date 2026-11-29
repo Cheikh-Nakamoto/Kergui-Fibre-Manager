@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, Stack } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { Button, Card, HelperText, List, Text, TextInput } from 'react-native-paper';
+import { Button, Card, List, Text, TextInput } from 'react-native-paper';
 
 import { owner, type SignedBundle } from '../core/owner';
 import { delegationsKey, loadDelegations, renameRelay } from '../features/delegations';
@@ -14,6 +14,7 @@ import { config } from '../licensing/config';
 import { household, householdKey } from '../licensing/household';
 import { relays, type PairingStarted, type RelayKind } from '../licensing/relays';
 import { useSession } from '../session/store';
+import { ErrorText } from '../ui/ErrorText';
 import { Muted } from '../ui/Muted';
 import { QrCode } from '../ui/QrCode';
 import { fontStyles } from '../ui/theme';
@@ -86,9 +87,7 @@ function PairedRelays({ demo }: { demo: boolean }) {
     <>
       <RelayNamesSection relays={q.data?.relays ?? []} canRename={!!q.data?.owner} busy={busy} onRename={rename} />
       {error ? (
-        <HelperText type="error" testID="relay-rename-error">
-          {hubErrorMessage(error)}
-        </HelperText>
+        <ErrorText message={hubErrorMessage(error)} testID="relay-rename-error" />
       ) : null}
     </>
   );
@@ -342,9 +341,7 @@ function Pairing({ demo, routerPin }: { demo: boolean; routerPin: string }) {
       ) : null}
       {body()}
       {error ? (
-        <HelperText type="error" testID="relay-error">
-          {hubErrorMessage(error)}
-        </HelperText>
+        <ErrorText message={hubErrorMessage(error)} testID="relay-error" />
       ) : null}
     </ScrollView>
   );
@@ -356,9 +353,7 @@ function SignedIn({ routerPin }: { routerPin: string }) {
   if (q.error) {
     return (
       <View style={styles.body}>
-        <HelperText type="error" testID="relay-error">
-          {hubErrorMessage(q.error)}
-        </HelperText>
+        <ErrorText message={hubErrorMessage(q.error)} testID="relay-error" />
       </View>
     );
   }

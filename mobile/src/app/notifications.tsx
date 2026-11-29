@@ -8,6 +8,7 @@ import { COMPLAINT_MAX_MESSAGE, ComplaintInputError, complaints } from '../featu
 import { sameMac, useApprove, useDevices } from '../features/queries';
 import { errorMessage, t } from '../i18n';
 import { clockTime, formatBytes, formatDay } from '../lib/format';
+import { ErrorText } from '../ui/ErrorText';
 import { Muted } from '../ui/Muted';
 import { StateBadge, StateChip } from '../ui/StateMarks';
 import { buttonSlop, iconButtonSlop } from '../ui/targets';
@@ -243,9 +244,7 @@ function ReplyRow({ e, unread, onRemove }: RowProps) {
                 testID={`inbox-answer-input-${e.id}`}
               />
               {error ? (
-                <HelperText type="error" padding="none" testID={`inbox-answer-error-${e.id}`}>
-                  {error}
-                </HelperText>
+                <ErrorText message={error} padding="none" testID={`inbox-answer-error-${e.id}`} />
               ) : null}
               <View style={styles.actions}>
                 <Button

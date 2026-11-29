@@ -14,6 +14,7 @@ import { setupMACFilter } from '../session/filterSetup';
 import { useSession } from '../session/store';
 import { BoxFirstPassword, BoxOwnerNeeded } from '../ui/BoxFirstPassword';
 import { confirm } from '../ui/confirm';
+import { ErrorText } from '../ui/ErrorText';
 import { Fold } from '../ui/Fold';
 import { PasswordInput } from '../ui/PasswordInput';
 
@@ -244,14 +245,10 @@ export default function Connect() {
           {t('connect.submit')}
         </Button>
         {error ? (
-          <HelperText type="error" testID="connect-error">
-            {tryAdmin ? t('connect.tryAdmin') : errorMessage(error)}
-          </HelperText>
+          <ErrorText message={tryAdmin ? t('connect.tryAdmin') : errorMessage(error)} testID="connect-error" />
         ) : null}
         {refused ? (
-          <HelperText type="error" testID="connect-refused">
-            {t('connect.refused')}
-          </HelperText>
+          <ErrorText message={t('connect.refused')} testID="connect-refused" />
         ) : null}
         <Fold
           title={t('connect.advanced')}

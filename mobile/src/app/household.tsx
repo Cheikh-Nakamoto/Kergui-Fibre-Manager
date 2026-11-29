@@ -24,6 +24,7 @@ import { DEMO_HOUSEHOLD, household, householdKey } from '../licensing/household'
 import { useSession } from '../session/store';
 import { confirm, type ConfirmRequest } from '../ui/confirm';
 import { DelegationsSection, MemberAccessSection, type DelegationRow } from '../ui/Delegations';
+import { ErrorText } from '../ui/ErrorText';
 import { Muted } from '../ui/Muted';
 import { RelayNamesSection } from '../ui/RelayNames';
 import { LinesSkeleton } from '../ui/Skeleton';
@@ -294,9 +295,7 @@ function SignedIn() {
         <LinesSkeleton testID="skeleton-household" />
       ) : null}
       {shown ? (
-        <HelperText type="error" testID="household-error">
-          {hubErrorMessage(shown)}
-        </HelperText>
+        <ErrorText message={hubErrorMessage(shown)} testID="household-error" />
       ) : null}
     </ScrollView>
   );
