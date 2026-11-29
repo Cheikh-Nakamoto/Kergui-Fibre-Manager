@@ -107,7 +107,8 @@ func TestExportNamesTheBoxAndHoldsNoSecret(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	if strings.Join(names, ",") != "appareils.csv,conso.csv" {
-		t.Fatalf("archive files = %v, want appareils.csv and conso.csv only", names)
+	// conso_jour.csv is each device's consumption day by day (#139).
+	if strings.Join(names, ",") != "appareils.csv,conso.csv,conso_jour.csv" {
+		t.Fatalf("archive files = %v, want appareils.csv, conso.csv and conso_jour.csv only", names)
 	}
 }

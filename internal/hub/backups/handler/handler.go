@@ -51,10 +51,20 @@ type metaResponse struct {
 	Devices   int           `json:"devices"`
 	Months    int           `json:"months"`
 	Size      int           `json:"size,omitempty"`
+	// DailyAt is when the box's last daily backup of the consumption came
+	// (#139), DailyBy who sent it ("relay" or "phone"); absent when none did.
+	// An older app ignores them.
+	DailyAt *time.Time        `json:"dailyAt,omitempty"`
+	DailyBy domain.SourceKind `json:"dailyBy,omitempty"`
 }
 
 func meta(b domain.Backup) metaResponse {
-	return metaResponse{BoxID: b.BoxID, Source: b.Source, UpdatedAt: b.UpdatedAt, Devices: b.Devices, Months: b.Months, Size: len(b.Archive)}
+	m := metaResponse{BoxID: b.BoxID, Source: b.Source, UpdatedAt: b.UpdatedAt, Devices: b.Devices, Months: b.Months, Size: len(b.Archive)}
+	if !b.DailyAt.IsZero() {
+		at := b.DailyAt
+		m.DailyAt, m.DailyBy = &at, b.DailyBy
+	}
+	return m
 }
 
 type backupResponse struct {

@@ -59,6 +59,9 @@ func (s *Service) now() time.Time {
 // Save merges archive into the box's backup. The archive must be a Kergui
 // backup (backup.ErrBadBackup otherwise); what is stored is rewritten from
 // its rows, so nothing but the backup's columns reaches the hub's database.
+// An archive that carries the days (#139) is the box's daily backup of the
+// consumption: its time and its sender's kind are kept; one without them (an
+// older relay or app) leaves the previous ones.
 func (s *Service) Save(ctx context.Context, tenantID, boxID string, src domain.Source, archive []byte) (Saved, error) {
 	if !domain.ValidBox(boxID) {
 		return Saved{}, domain.ErrBadBox
@@ -74,6 +77,8 @@ func (s *Service) Save(ctx context.Context, tenantID, boxID string, src domain.S
 	err = s.Store.InBox(ctx, tenantID, boxID, func(ctx context.Context) error {
 		now := s.now()
 		merged := backup.Merge(backup.Archive{}, incoming)
+		var dailyAt time.Time
+		var dailyBy domain.SourceKind
 		prev, err := s.Store.Current(ctx, tenantID, boxID)
 		switch {
 		case errors.Is(err, domain.ErrNotFound):
@@ -86,6 +91,10 @@ func (s *Service) Save(ctx context.Context, tenantID, boxID string, src domain.S
 			}
 			merged = backup.Merge(stored, incoming)
 			out.Merged = true
+			dailyAt, dailyBy = prev.DailyAt, prev.DailyBy
+		}
+		if incoming.HasDaily {
+			dailyAt, dailyBy = now, src.Kind
 		}
 		raw, err := merged.Bytes()
 		if err != nil {
@@ -96,7 +105,7 @@ func (s *Service) Save(ctx context.Context, tenantID, boxID string, src domain.S
 		}
 		b := domain.Backup{
 			TenantID: tenantID, BoxID: boxID, Archive: raw, Source: src, UpdatedAt: now,
-			Devices: len(merged.Devices), Months: months(merged),
+			Devices: len(merged.Devices), Months: months(merged), DailyAt: dailyAt, DailyBy: dailyBy,
 		}
 		if out.Merged {
 			if err := s.Store.KeepVersion(ctx, prev, now); err != nil {

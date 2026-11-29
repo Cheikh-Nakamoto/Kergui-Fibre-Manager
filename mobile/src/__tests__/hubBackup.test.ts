@@ -176,3 +176,47 @@ test('the hub’s backup is downloaded as the same zip', async () => {
   s.hubCopy.at = '';
   expect(await s.backup.download()).toBeNull();
 });
+
+// Issue #139: the daily backup of each device's consumption, day by day.
+test('a backup goes every 24 h, day after day, by the phone’s clock', async () => {
+  const s = setup();
+  for (let day = 1; day <= 3; day++) {
+    await s.backup.tick();
+    expect(s.hub.put).toHaveBeenCalledTimes(day);
+    await s.advance(DAY - 10 * 60_000);
+    await s.backup.tick();
+    expect(s.hub.put).toHaveBeenCalledTimes(day);
+    await s.advance(10 * 60_000);
+  }
+});
+
+test('Réglages reads when the hub got the box’s last daily backup, and from whom', async () => {
+  const list = jest.fn(async () => [
+    { boxId: '192-168-100-1', source: { kind: 'phone' as const, id: 'u' }, updatedAt: 'x', devices: 1, months: 1 },
+    {
+      boxId: '192-168-1-1',
+      source: { kind: 'phone' as const, id: 'u' },
+      updatedAt: '2026-11-28T09:00:00Z',
+      devices: 3,
+      months: 1,
+      dailyAt: '2026-11-28T03:00:00Z',
+      dailyBy: 'relay' as const,
+    },
+  ]);
+  const s = setup();
+  const withList = createHubBackup({
+    available: () => true,
+    core: s.core,
+    hub: { ...s.hub, list },
+    store: { load: async () => s.stored(), save: async () => undefined },
+  });
+  // Before this phone knows its box (no send, no import yet): nothing said.
+  expect((await withList.status()).daily).toBeNull();
+  await withList.sendNow();
+  expect((await withList.status()).daily).toEqual({ at: '2026-11-28T03:00:00Z', by: 'relay' });
+  // The hub unreachable, or an older hub without the field: nothing said.
+  list.mockRejectedValueOnce(new HubError(0, 'NETWORK', 'offline'));
+  expect((await withList.status()).daily).toBeNull();
+  list.mockResolvedValueOnce([{ boxId: '192-168-1-1', source: { kind: 'phone', id: 'u' }, updatedAt: 'x', devices: 1, months: 1 }]);
+  expect((await withList.status()).daily).toEqual({ at: null, by: null });
+});

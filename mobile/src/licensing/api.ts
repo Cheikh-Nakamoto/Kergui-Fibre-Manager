@@ -190,7 +190,16 @@ export type HubDevices = { snapshot: unknown; agentId: string; asOf: string };
  * archive of GET /api/export, base64, as the hub merged it from its senders.
  */
 export type HubBackupSource = { kind: 'phone' | 'relay'; id: string };
-export type HubBackupInfo = { boxId: string; source: HubBackupSource; updatedAt: string; devices: number; months: number };
+export type HubBackupInfo = {
+  boxId: string;
+  source: HubBackupSource;
+  updatedAt: string;
+  devices: number;
+  months: number;
+  /** When the box's last daily backup of the consumption came (#139), and from whom; absent before. */
+  dailyAt?: string;
+  dailyBy?: 'phone' | 'relay';
+};
 export type HubBackupFull = HubBackupInfo & { size: number; archive: string; name: string };
 export type HubBackupSaved = HubBackupInfo & { size: number; merged: boolean };
 /**

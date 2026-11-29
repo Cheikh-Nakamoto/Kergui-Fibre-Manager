@@ -124,6 +124,8 @@ type fakeHub struct {
 	gone bool
 	// polls counts the long polls (removed_test.go).
 	polls int
+	// standby grants no lease: another relay holds the box (#139).
+	standby bool
 }
 
 func (h *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -142,7 +144,11 @@ func (h *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.paused = append(h.paused, req.Paused)
 		h.lock = append(h.lock, [2]string{req.WiFiLock, req.WiFiLockUntil})
 		h.foundOpen = append(h.foundOpen, req.WiFiLockFoundOpen)
-		_ = json.NewEncoder(w).Encode(heartbeatResponse{Lease: leaseActive, Epoch: 1, TTLSeconds: 60,
+		lease := leaseActive
+		if h.standby {
+			lease = leaseStandby
+		}
+		_ = json.NewEncoder(w).Encode(heartbeatResponse{Lease: lease, Epoch: 1, TTLSeconds: 60,
 			BundleVersion: max(h.bundleVer, 1), PolicyVersion: h.policyVer, CredentialVersion: h.credsVer})
 	case "GET /relay/v1/trust":
 		_ = json.NewEncoder(w).Encode(h.bundle)

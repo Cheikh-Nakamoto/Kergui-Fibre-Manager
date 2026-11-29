@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { HelperText, List } from 'react-native-paper';
 
-import { BackupUnavailable, hubBackup, onHubBackupChange } from '../features/hubBackup';
+import { BackupUnavailable, hubBackup, onHubBackupChange, type HubBackupStatus } from '../features/hubBackup';
 import { noteError, t } from '../i18n';
 import { clockTime, formatDay } from '../lib/format';
 import { HubError } from '../licensing/api';
@@ -10,11 +10,14 @@ import { shareArchive } from './shareArchive';
 // The household's backup on the hub (#89): « Sauvegarder maintenant » with the
 // last backup's time, and the hub's copy downloaded as the same .zip as
 // « Faire une sauvegarde ». In the demo (no hub) the send is refused, said here.
+// Below it, the daily backup of the consumption (#139): when the hub got the
+// box's last one and who made it (the relay that holds the box, or a phone),
+// once the hub says so — never in the demo, which has no hub.
 
 type Said = { kind: 'info' | 'error'; text: string; id: string };
 
 export function HubBackup() {
-  const [status, setStatus] = useState<{ available: boolean; lastAt: string | null } | null>(null);
+  const [status, setStatus] = useState<HubBackupStatus | null>(null);
   const [busy, setBusy] = useState<'send' | 'download' | null>(null);
   const [said, setSaid] = useState<Said | null>(null);
 
@@ -67,6 +70,16 @@ export function HubBackup() {
     : status.lastAt
       ? t('hubBackup.last', { day: formatDay(status.lastAt), time: clockTime(status.lastAt) })
       : t('hubBackup.never');
+  const daily = status?.available ? status.daily : null;
+  const dailyText = !daily
+    ? null
+    : daily.at
+      ? t('hubBackup.dailyLast', {
+          day: formatDay(daily.at),
+          time: clockTime(daily.at),
+          by: t(daily.by === 'relay' ? 'hubBackup.dailyByRelay' : 'hubBackup.dailyByPhone'),
+        })
+      : t('hubBackup.dailyNever');
 
   return (
     <>
@@ -79,6 +92,15 @@ export function HubBackup() {
         disabled={!!busy}
         testID="settings-hub-backup"
       />
+      {dailyText ? (
+        <List.Item
+          title={t('hubBackup.dailyTitle')}
+          description={dailyText}
+          descriptionNumberOfLines={4}
+          left={(p) => <List.Icon {...p} icon="calendar-clock" />}
+          testID="settings-hub-backup-daily"
+        />
+      ) : null}
       {status?.available ? (
         <List.Item
           title={t('hubBackup.downloadTitle')}

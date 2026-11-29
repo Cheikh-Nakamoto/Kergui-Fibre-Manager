@@ -46,8 +46,10 @@ type Source struct {
 }
 
 // Backup is a box's backup as the hub keeps it: the canonical archive (the
-// two CSV files and their columns, nothing else), who sent the last part
-// and when, and what it holds.
+// CSV files and their columns, nothing else), who sent the last part and
+// when, and what it holds. DailyAt is when the last daily backup of the
+// consumption came (#139: a backup that carries the days, conso_jour.csv),
+// zero when none did yet, and DailyBy the kind of its sender.
 type Backup struct {
 	TenantID  string
 	BoxID     string
@@ -56,4 +58,6 @@ type Backup struct {
 	UpdatedAt time.Time
 	Devices   int
 	Months    int
+	DailyAt   time.Time
+	DailyBy   SourceKind
 }

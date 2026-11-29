@@ -3,6 +3,7 @@ package mobilecore
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/adapter/router/httpkit"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/agent"
+	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/backup"
+	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/domain"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/trust"
 )
 
@@ -44,6 +47,8 @@ type relayHub struct {
 	bundle trust.Signed[trust.Bundle]
 	lease  string
 	beats  []map[string]any
+	// backups are the archives PUT on /relay/v1/backups/{box}, by path (#139).
+	backups map[string][]byte
 }
 
 func (h *relayHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -64,8 +69,27 @@ func (h *relayHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /relay/v1/snapshots":
 		w.WriteHeader(http.StatusNoContent)
 	default:
+		if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/relay/v1/backups/") {
+			var body struct {
+				Archive string `json:"archive"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			raw, _ := base64.StdEncoding.DecodeString(body.Archive)
+			if h.backups == nil {
+				h.backups = map[string][]byte{}
+			}
+			h.backups[r.URL.Path] = raw
+			_ = json.NewEncoder(w).Encode(map[string]any{"boxId": strings.TrimPrefix(r.URL.Path, "/relay/v1/backups/")})
+			return
+		}
 		http.NotFound(w, r)
 	}
+}
+
+func (h *relayHub) backup(path string) []byte {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.backups[path]
 }
 
 func (h *relayHub) released() bool {
@@ -304,5 +328,51 @@ func TestRelayFindBox_PicksTheBoxTheOwnerSigned(t *testing.T) {
 	}
 	if c.routerCfg.BaseURL != box.URL || c.routerCfg.Opts.PinSHA256 != pin {
 		t.Fatalf("the core is not pointed at the box: %+v", c.routerCfg)
+	}
+}
+
+// TestRelay_SendsTheDailyBackupWithTheDays (#139): a phone relay that holds
+// the lease sends the household's backup to the hub, as the PC relay does,
+// with the consumption it measured day by day; never the closed Wi-Fi's part
+// (the owner's phone runs it, and the relay's view must not overwrite it).
+// The 24 h pace is the agent's (internal/agent TestBackup_…OnceADay).
+func TestRelay_SendsTheDailyBackupWithTheDays(t *testing.T) {
+	b := newRelayBench(t, "active")
+	box := b.core.boxID()
+	tv, err := domain.ParseMAC("aa:bb:cc:00:00:01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.core.usage.RecordSamples(context.Background(), box, time.Date(2026, 11, 27, 20, 0, 0, 0, time.Local), nil,
+		map[domain.MAC]domain.UsageDelta{tv: {Sent: 70, Received: 630}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.core.RelayStart(&fakeNet{ssid: "MonWiFi-2G"}); err != nil {
+		t.Fatal(err)
+	}
+	defer b.core.RelayStop()
+	path := "/relay/v1/backups/" + box
+	deadline := time.Now().Add(10 * time.Second)
+	for b.hub.backup(path) == nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	raw := b.hub.backup(path)
+	if raw == nil {
+		t.Fatalf("the phone relay sent no backup on %s", path)
+	}
+	a, err := backup.Read(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.HasDaily || len(a.Daily) != 1 || a.Daily[0] != (backup.Day{MAC: "aa:bb:cc:00:00:01", Day: "2026-11-27", Bytes: 700, Sent: 70, Received: 630}) {
+		t.Fatalf("days sent = %+v", a.Daily)
+	}
+	if a.WiFi != nil {
+		t.Fatal("the phone relay sent the closed Wi-Fi")
+	}
+	for _, d := range a.Devices {
+		if d.Approved != backup.Unknown || d.WiFiCut != backup.Unknown {
+			t.Fatalf("the phone relay sent the approvals: %+v", d)
+		}
 	}
 }

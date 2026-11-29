@@ -376,7 +376,8 @@ link again.
 
 Not to be confused with the database backups above: the hub keeps, per
 household and per box, the archive of `kergui export` / « Importer une
-sauvegarde » (a zip of `appareils.csv` and `conso.csv`). No environment
+sauvegarde » (a zip of `appareils.csv`, `conso.csv`, and `conso_jour.csv` —
+each device's consumption day by day, issue #139). No environment
 variable; the tables are `hub_backups` (one current archive per household and
 box id) and `hub_backup_versions` (the archives a merge replaced: five per box
 at most, seven days at most, pruned on each save). The hub rewrites every
@@ -385,7 +386,7 @@ box password slipped into a file never lands in the database).
 
 | Route | Who | Body / answer |
 |---|---|---|
-| `GET /api/v1/tenants/{tenantId}/router/backups` | any member (and support) | `{"backups": [{boxId, source: {kind, id}, updatedAt, devices, months}]}` |
+| `GET /api/v1/tenants/{tenantId}/router/backups` | any member (and support) | `{"backups": [{boxId, source: {kind, id}, updatedAt, devices, months, dailyAt?, dailyBy?}]}` |
 | `GET /api/v1/tenants/{tenantId}/router/backups/{boxId}` | any member (and support) | 200 `{boxId, source, updatedAt, devices, months, size, archive (base64), name}`, 404 none yet |
 | `PUT /api/v1/tenants/{tenantId}/router/backups/{boxId}` | owner or admin of the household (kernel JWT), not support | `{"archive": "<base64 zip>"}` → 200 `{boxId, source, updatedAt, devices, months, size, merged}` |
 | `PUT /relay/v1/backups/{boxId}` | a relay of the household (kga_ token) | same body and answer |
@@ -393,13 +394,19 @@ box password slipped into a file never lands in the database).
 `boxId` is the core's box id (the router URL as a slug, `[a-z0-9-]`, ≤ 128).
 A second sender's archive is merged into the stored one with the import's
 rules: its names and notes win (an empty one keeps the stored), devices from
-both sides are kept, the earliest first sighting, the larger month. Errors:
+both sides are kept, the earliest first sighting, the larger month; a
+device's day keeps the larger figure of the two sides (never their sum: both
+read the same box's counters), and a month is at least the sum of its days.
+`dailyAt` / `dailyBy` (`relay` or `phone`) say when the last archive that
+carried the days came, absent before (migration `hub_backups` 0002, two
+nullable columns). Errors:
 400 `BAD_BACKUP` (not base64 or not a Kergui backup) or a bad box id, 403 a
 member or another household, 401 no relay token, 413 an archive over 2 MiB.
 
 The PC relay (`kergui serve --hub`) sends its `kergui export` archive on
 `PUT /relay/v1/backups/{boxId}` while it holds the lease, at most once a day
-(issue #90). A failure is logged and tried again on the next snapshot cycle;
+(issue #90); a phone relay does the same since #139, without the closed
+Wi-Fi's part. A failure is logged and tried again on the next snapshot cycle;
 a 400 or 413 waits for the next day.
 
 The relays do not take names from this backup: a name accepts a device under

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/adapter/controller/httpapi"
+	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/adapter/persistence/sqlite"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/adapter/router/httpkit"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/agent"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/domain"
@@ -61,6 +62,16 @@ type relayRun struct {
 	agent  *agent.Agent
 	cancel context.CancelFunc
 	done   chan struct{}
+}
+
+// relayBackup is the backup a phone relay sends the hub (#139): the core's
+// export without what only the owner's phone knows.
+func (c *Core) relayBackup(ctx context.Context) ([]byte, error) {
+	a, err := sqlite.ExportArchive(ctx, c.db)
+	if err != nil {
+		return nil, err
+	}
+	return a.Bytes()
 }
 
 // relayState keeps the agent's state in the core's vault.
@@ -153,6 +164,13 @@ func (c *Core) RelayStart(network RelayNetwork) error {
 			defer c.io.Unlock()
 			return agent.InspectEndpoints(c.svc.Inspect, usecase.InspectInput{BaseURL: cfg.BaseURL, AdapterID: cfg.AdapterID, Opts: opts})(ctx)
 		},
+		// The daily backup of the lease holder (#139), as the PC relay's:
+		// the names and each device's consumption day by day, under the
+		// core's box id. Never the closed Wi-Fi's part (approvals, « déconnecté
+		// du Wi-Fi », wifi.csv): the owner's phone runs it, and this relay's
+		// view must not overwrite what the owner's phone sends.
+		Backup:  c.relayBackup,
+		BoxID:   usecase.RouterID(cfg.BaseURL),
 		Yield:   yield,
 		Log:     c.log,
 		Timings: relayTimings,

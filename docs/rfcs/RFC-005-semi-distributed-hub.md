@@ -935,6 +935,48 @@ Tests: `internal/trust/relayremove_test.go`, `mobilecore/owner_test.go`
 (two real relays on the mock box: the holder removed stops with `ErrRemoved`, the other takes the
 box and runs the next block, no further login).
 
+### The daily backup of each device's consumption (#139)
+
+Asked on 2026-11-28: every 24 h, a backup of each device's consumption, without counting a day twice
+when several cores measure (the owner's phone, the PC relay, a phone relay — each keeps its own
+`usage` by month and `usage_daily` by day, one row per device). Checked on the PC relay on
+2026-11-29: 22 devices, the 28th and the 29th in `usage_daily`, the month equal to the sum of its
+days, a sample a few minutes old.
+
+- **The archive** gains an optional fourth file, `conso_jour.csv` (`mac, jour, octets, envoyes,
+  recus`): every core's export (`sqlite.ExportArchive`) writes its `usage_daily` there. An archive
+  without it (an older core, a hand-made one) keeps its two files byte for byte.
+- **Who sends, every 24 h**: the lease holder. The PC relay already sent its export once a day while
+  it holds the lease (#90); a **phone relay** now does too (`agent.Config.Backup`, the core's plain
+  export, never the closed Wi-Fi's part: the owner's phone runs it). A standby relay sends nothing.
+  The owner's phone keeps its own daily send (#89), which also carries the approvals and the reserved
+  Wi-Fi: the merge rule below, not exclusivity, is what keeps a day from counting twice.
+- **The hub** merges by (box, device, day) and keeps, per box, when the last archive that carried
+  the days came and from whom (`dailyAt`, `dailyBy` on the backup routes). « Paramètres de
+  sauvegarde » shows it: « Sauvegarde quotidienne de la consommation · Dernière : … par le relais ».
+- **An import** (a new phone, « Importer une sauvegarde ») applies the days the same way and raises
+  the month to the sum of its days.
+
+| # | Departure | Why |
+|---|---|---|
+| 73 | A day seen by two cores keeps the **larger** figure, never the sum; a month is then at least the sum of its days | Every core reads the same box counters and adds what moved since its own last reading, so two cores that measured the same day each saw that day's traffic, not two disjoint halves: a sum counts it twice. A core's samples carry no time span, so the hub cannot cut them into disjoint slices. The larger figure is the core that missed the least; a day only one side has is kept, and the month follows, so no day is lost. |
+| 74 | The hub keeps the days of the cores' retention (13 months) counted back from the latest day it holds | The archive stays far under its 2 MiB, and a restored phone gets the history its Max screen can show. |
+| 75 | `dailyAt` / `dailyBy` are two nullable columns (`hub_backups` migration 0002) and omitted from the JSON until set | Additive and safe on the production hub; an older app ignores them, a new app on an older hub says nothing of the daily backup. |
+
+Compatibility, either order: an older hub reads a new archive and drops `conso_jour.csv` when it
+rewrites it (the next daily send brings the days again once it is deployed); a new hub merges an
+older relay's or app's archive without touching the days or `dailyAt`. An older app imports a new
+archive without the days.
+
+Tests: `internal/backup/daily_test.go` (round trip, an older archive, the relay then the phone and
+the other way round give one day with the larger figure and the month as the sum, retention),
+`internal/adapter/persistence/sqlite/backup_daily_test.go`, `internal/agent/backup_daily_test.go`
+(the lease holder sends the days every 24 h on a fake clock; a standby relay sends nothing),
+`mobilecore/relayrun_test.go` (`TestRelay_SendsTheDailyBackupWithTheDays`),
+`internal/hub/backups/usecase/daily_test.go`, `internal/hub/e2e/backups_daily_e2e_test.go` (real
+hub and Postgres), and jest `hubBackup.test.ts` (a send every 24 h on a fake clock, the daily line's
+status) and `hubBackupSettings.test.tsx`.
+
 ## Milestones
 
 | | Content |

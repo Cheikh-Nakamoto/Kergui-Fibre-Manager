@@ -6,8 +6,15 @@
 //	appareils.csv  mac, nom, notes, premiere_vue (RFC 3339), fabricant, hote
 //	               [, autorise, deconnecte_wifi]
 //	conso.csv      mac, mois (YYYY-MM), octets
+//	conso_jour.csv mac, jour (YYYY-MM-DD), octets, envoyes, recus — optional
 //	wifi.csv       reserve, reseaux_maison, reseaux_visiteurs,
 //	               visiteurs_reserves, depuis (RFC 3339)    — optional
+//
+// conso_jour.csv (issue #139) is each device's consumption day by day, the
+// core's usage_daily, written by every core that measures (the owner's
+// phone, the PC relay, a phone relay): the hub merges them by device and day
+// (Merge). An archive without it — an older core, a hand-made one — keeps
+// the two files it always had.
 //
 // The closed Wi-Fi's part (RFC-007 D10) is written only by the phone that
 // runs it: for each device, whether it is authorised and « déconnecté du
@@ -40,6 +47,7 @@ import (
 const (
 	DevicesFile = "appareils.csv"
 	UsageFile   = "conso.csv"
+	DailyFile   = "conso_jour.csv"
 	WiFiFile    = "wifi.csv"
 )
 
@@ -48,6 +56,7 @@ var (
 	// lockColumns follow devicesHeader when the archive knows the closed Wi-Fi.
 	lockColumns = []string{"autorise", "deconnecte_wifi"}
 	usageHeader = []string{"mac", "mois", "octets"}
+	dailyHeader = []string{"mac", "jour", "octets", "envoyes", "recus"}
 	wifiHeader  = []string{"reserve", "reseaux_maison", "reseaux_visiteurs", "visiteurs_reserves", "depuis"}
 )
 
@@ -122,12 +131,26 @@ type Usage struct {
 	Bytes int64
 }
 
+// Day is one row of conso_jour.csv: a device's bytes over a day
+// (YYYY-MM-DD), Bytes = Sent + Received as the core counts them.
+type Day struct {
+	MAC      string
+	Day      string
+	Bytes    int64
+	Sent     int64
+	Received int64
+}
+
 // Archive is a backup's content, rows in the order they came. WiFi is nil
-// when the source said nothing of the closed Wi-Fi.
+// when the source said nothing of the closed Wi-Fi. HasDaily says the source
+// measures day by day (conso_jour.csv is there, even empty): the hub then
+// counts it as a daily backup of the consumption.
 type Archive struct {
-	Devices []Device
-	Usage   []Usage
-	WiFi    *WiFi
+	Devices  []Device
+	Usage    []Usage
+	Daily    []Day
+	HasDaily bool
+	WiFi     *WiFi
 }
 
 // knowsLock reports whether the archive carries the closed Wi-Fi's part.
@@ -148,11 +171,27 @@ func (a Archive) knowsLock() bool {
 // import always did; an archive without the two files is ErrBadBackup.
 // A spreadsheet's save (a BOM, « ; », the files in a folder) reads too.
 func Read(archive []byte) (Archive, error) {
-	devRows, useRows, wifiRows, err := readRows(archive)
+	devRows, useRows, dayRows, wifiRows, err := readRows(archive)
 	if err != nil {
 		return Archive{}, err
 	}
 	var a Archive
+	a.HasDaily = dayRows != nil
+	for _, r := range dayRows {
+		mac, ok := canonicalMAC(r[0])
+		if !ok {
+			continue
+		}
+		day := strings.TrimSpace(r[1])
+		if _, err := time.Parse("2006-01-02", day); err != nil {
+			continue
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(r[2]), 10, 64)
+		if err != nil || n < 0 {
+			continue
+		}
+		a.Daily = append(a.Daily, Day{MAC: mac, Day: day, Bytes: n, Sent: count(r[3]), Received: count(r[4])})
+	}
 	if len(wifiRows) > 0 {
 		r := wifiRows[0]
 		w := &WiFi{
@@ -197,6 +236,15 @@ func Read(archive []byte) (Archive, error) {
 	return a, nil
 }
 
+// count is a figure that may be absent: 0 when it does not parse.
+func count(s string) int64 {
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
 func canonicalMAC(s string) (string, bool) {
 	m, err := domain.ParseMAC(s)
 	if err != nil {
@@ -219,6 +267,8 @@ func (a Archive) Bytes() ([]byte, error) {
 		}
 		return usage[i].Month < usage[j].Month
 	})
+	daily := append([]Day(nil), a.Daily...)
+	sortDays(daily)
 
 	lock := a.knowsLock()
 	header := devicesHeader
@@ -246,6 +296,17 @@ func (a Archive) Bytes() ([]byte, error) {
 		name string
 		rows [][]string
 	}{{DevicesFile, devCSV}, {UsageFile, useCSV}}
+	if a.HasDaily || len(daily) > 0 {
+		dayCSV := [][]string{dailyHeader}
+		for _, d := range daily {
+			dayCSV = append(dayCSV, []string{d.MAC, d.Day, strconv.FormatInt(d.Bytes, 10),
+				strconv.FormatInt(d.Sent, 10), strconv.FormatInt(d.Received, 10)})
+		}
+		files = append(files, struct {
+			name string
+			rows [][]string
+		}{DailyFile, dayCSV})
+	}
 	if w := a.WiFi; w != nil {
 		since := ""
 		if w.Since > 0 {
@@ -278,6 +339,15 @@ func (a Archive) Bytes() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+func sortDays(days []Day) {
+	sort.SliceStable(days, func(i, j int) bool {
+		if days[i].MAC != days[j].MAC {
+			return days[i].MAC < days[j].MAC
+		}
+		return days[i].Day < days[j].Day
+	})
+}
+
 func yesNo(b bool) Flag {
 	if b {
 		return Yes
@@ -296,6 +366,18 @@ func yesNo(b bool) Flag {
 // The closed Wi-Fi (RFC-007 D10): a flag incoming knows wins, an Unknown one
 // leaves the stored; of two wifi.csv the later change (Since) wins, a tie
 // goes to incoming, and a side without one leaves the other's.
+//
+// The days (issue #139): a device's day keeps the side with the larger
+// figure, never the sum. Every core that measures (the owner's phone, the PC
+// relay, a phone relay) reads the same counters of the same box and adds
+// what they moved since its own previous reading, so two cores that both
+// measured a day each saw that day's traffic, not two disjoint halves of it:
+// a sum would count it twice, and the core's samples carry no time span
+// that would let the hub cut them into disjoint slices. The larger figure is
+// the core that missed the least. A day only one side measured is kept, and
+// a month is then at least the sum of its days, so no day is lost from the
+// month either. Days before the cores' retention (domain.UsageRetention…),
+// counted from the latest day held, are dropped.
 func Merge(stored, incoming Archive) Archive {
 	devices := map[string]Device{}
 	var order []string
@@ -346,7 +428,38 @@ func Merge(stored, incoming Archive) Archive {
 		}
 	}
 
+	days := map[[2]string]Day{}
+	latest := ""
+	for _, list := range [][]Day{stored.Daily, incoming.Daily} {
+		for _, d := range list {
+			k := [2]string{d.MAC, d.Day}
+			if cur, ok := days[k]; !ok || d.Bytes > cur.Bytes {
+				days[k] = d
+			}
+			latest = max(latest, d.Day)
+		}
+	}
+	cutoff := ""
+	if t, err := time.Parse("2006-01-02", latest); err == nil {
+		cutoff = domain.UsageRetentionCutoff(t)
+	}
 	var out Archive
+	out.HasDaily = stored.HasDaily || incoming.HasDaily || len(days) > 0
+	sums := map[[2]string]int64{}
+	for _, d := range days {
+		if d.Day < cutoff {
+			continue
+		}
+		out.Daily = append(out.Daily, d)
+		sums[[2]string{d.MAC, d.Day[:7]}] += d.Bytes
+	}
+	sortDays(out.Daily)
+	for k, n := range sums {
+		if n > usage[k] {
+			usage[k] = n
+		}
+	}
+
 	switch w := incoming.WiFi; {
 	case w != nil && (stored.WiFi == nil || w.Since >= stored.WiFi.Since):
 		out.WiFi = w.clone()
@@ -379,10 +492,10 @@ func (w *WiFi) clone() *WiFi {
 // readRows reads the archive's files, each row padded to its full width:
 // appareils.csv to its columns and the closed Wi-Fi's, wifi.csv (none when
 // absent) to its own.
-func readRows(archive []byte) (devices, usage, wifi [][]string, err error) {
+func readRows(archive []byte) (devices, usage, daily, wifi [][]string, err error) {
 	zr, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
 	if err != nil {
-		return nil, nil, nil, ErrBadBackup
+		return nil, nil, nil, nil, ErrBadBackup
 	}
 	errAbsent := errors.New("absent")
 	// header is the columns every such file has; width the row's full width.
@@ -430,13 +543,16 @@ func readRows(archive []byte) (devices, usage, wifi [][]string, err error) {
 		return err
 	}
 	if devices, err = read(DevicesFile, devicesHeader, len(devicesHeader)+len(lockColumns)); err != nil {
-		return nil, nil, nil, bad(err)
+		return nil, nil, nil, nil, bad(err)
 	}
 	if usage, err = read(UsageFile, usageHeader, len(usageHeader)); err != nil {
-		return nil, nil, nil, bad(err)
+		return nil, nil, nil, nil, bad(err)
+	}
+	if daily, err = read(DailyFile, dailyHeader, len(dailyHeader)); err != nil && !errors.Is(err, errAbsent) {
+		return nil, nil, nil, nil, err
 	}
 	if wifi, err = read(WiFiFile, wifiHeader, len(wifiHeader)); err != nil && !errors.Is(err, errAbsent) {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	return devices, usage, wifi, nil
+	return devices, usage, daily, wifi, nil
 }

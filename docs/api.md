@@ -45,8 +45,8 @@ Served by `mobilecore` on top of the routes above (the app, the phone relay), no
 | `PUT /api/approvals` | `{macs}` | `{macs,unsynced}` | The hub's list replaces this one, all synced |
 | `GET` · `PUT /api/relay-devices` | — · `{macs}` | `{macs}` | The household's relays on this box, always in the allow list |
 | `GET` · `PUT /api/owner-devices` | — · `{macs,tenantId?}` | `{macs}` | The owner’s phones as the hub lists them (for the box, or a household with `tenantId`), always in the allow list |
-| `GET /api/export` | — | `{archive,name,boxId}` | The household's backup, a zip in base64: `appareils.csv` (with `autorise`, `deconnecte_wifi`), `conso.csv`, and `wifi.csv` once the Wi-Fi was ever reserved (RFC-007 D10). Never the box's password |
-| `POST /api/import` | `{archive}` | `{devices,named,usage,approved,wifi_reserved}` | Applies a backup to this box: names and notes win, the devices marked authorised (or named, in a backup that does not say) are authorised, the « déconnecté du Wi-Fi » flags set, the reservation taken when later than this phone's. **Never writes the box**: `wifi_reserved:true` means the backup says reserved; if the box is open, `GET /api/wifi/lock` says `found_open`. `400 bad_backup` |
+| `GET /api/export` | — | `{archive,name,boxId}` | The household's backup, a zip in base64: `appareils.csv` (with `autorise`, `deconnecte_wifi`), `conso.csv`, `conso_jour.csv` (each device's consumption day by day: `mac, jour, octets, envoyes, recus`, #139), and `wifi.csv` once the Wi-Fi was ever reserved (RFC-007 D10). Never the box's password |
+| `POST /api/import` | `{archive}` | `{devices,named,usage,days,approved,wifi_reserved}` | Applies a backup to this box: names and notes win, a day keeps the larger figure (and the month at least the sum of its days), the devices marked authorised (or named, in a backup that does not say) are authorised, the « déconnecté du Wi-Fi » flags set, the reservation taken when later than this phone's. **Never writes the box**: `wifi_reserved:true` means the backup says reserved; if the box is open, `GET /api/wifi/lock` says `found_open`. `400 bad_backup` |
 
 ## Status codes
 

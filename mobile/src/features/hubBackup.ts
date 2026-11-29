@@ -2,7 +2,7 @@ import * as SecureStore from 'expo-secure-store';
 
 import { api } from '../core/client';
 import { useAccount } from '../licensing/account';
-import { HubError } from '../licensing/api';
+import { HubError, type HubBackupInfo } from '../licensing/api';
 import { config } from '../licensing/config';
 import { hub } from '../licensing/hub';
 import { withHousehold } from '../licensing/household';
@@ -28,6 +28,13 @@ import { useSession } from '../session/store';
 // launch while the phone has no time for its box, and after each sign-in to
 // the account. A change of this phone not sent yet wins: it is sent first and
 // nothing is imported over it.
+//
+// The daily backup of the consumption (#139): every core that measures (this
+// phone, the PC relay, a phone relay) puts each device's consumption day by
+// day in its export (conso_jour.csv); the lease holder sends it every 24 h,
+// this phone too, and the hub keeps each day once (the larger figure).
+// Réglages says when the hub got the box's last one, and from whom, read from
+// the hub's list of backups.
 
 export type HubBackupCopy = { boxId: string; updatedAt: string; archive: string; name: string };
 
@@ -42,6 +49,8 @@ export type HubBackupDeps = {
     /** The household's backup of the box, or null when there is none yet. */
     get: (boxId: string) => Promise<HubBackupCopy | null>;
     put: (boxId: string, archive: string) => Promise<{ boxId: string; updatedAt: string; merged: boolean }>;
+    /** The household's backups without their archives (Réglages' daily backup line). */
+    list?: () => Promise<HubBackupInfo[]>;
   };
   store: { load: () => Promise<string | null>; save: (v: string) => Promise<void> };
   now?: () => number;
@@ -231,13 +240,35 @@ export function createHubBackup(d: HubBackupDeps) {
       return copy ? { archive: copy.archive, name: copy.name } : null;
     },
 
-    /** For Réglages: whether it works here, and the last backup of the box. */
-    status: async (): Promise<{ available: boolean; lastAt: string | null }> => {
+    /**
+     * For Réglages: whether it works here, the last backup of the box, and
+     * the hub's last daily backup of its consumption (#139): null when it is
+     * not known (no hub here, the box not known yet, the hub unreachable),
+     * `at` null when the hub has none yet.
+     */
+    status: async (): Promise<HubBackupStatus> => {
       const s = await load();
-      return { available: d.available(), lastAt: (s.box && s.boxes[s.box]?.at) || null };
+      const available = d.available();
+      const lastAt = (s.box && s.boxes[s.box]?.at) || null;
+      let daily: HubBackupStatus['daily'] = null;
+      if (available && s.box && d.hub.list) {
+        try {
+          const mine = (await d.hub.list()).find((b) => b.boxId === s.box);
+          daily = { at: mine?.dailyAt ?? null, by: (mine?.dailyAt && mine.dailyBy) || null };
+        } catch {
+          // Unreachable: nothing said.
+        }
+      }
+      return { available, lastAt, daily };
     },
   };
 }
+
+export type HubBackupStatus = {
+  available: boolean;
+  lastAt: string | null;
+  daily: { at: string | null; by: 'phone' | 'relay' | null } | null;
+};
 
 const STATE_KEY = 'kergui.hub.backup';
 
@@ -262,6 +293,7 @@ export const hubBackup = createHubBackup({
   hub: {
     get: (boxId) => withHousehold((tok, id) => hub.backup(tok, id, boxId)),
     put: (boxId, archive) => withHousehold((tok, id) => hub.putBackup(tok, id, boxId, archive)),
+    list: () => withHousehold((tok, id) => hub.backups(tok, id)),
   },
   store: {
     load: () => SecureStore.getItemAsync(STATE_KEY),

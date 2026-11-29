@@ -424,7 +424,7 @@ export function Offers() {
 const trust = [
   { t: 'Mot de passe chiffré', d: 'Le mot de passe de la box reste chiffré sur votre téléphone. Il ne s’affiche qu’après déverrouillage.' },
   { t: 'Vous seul décidez', d: 'Vos actions à distance sont vérifiées avant d’arriver à la box : personne d’autre que votre foyer ne peut agir dessus.' },
-  { t: 'Vos données, exportables', d: 'Une sauvegarde .zip (appareils.csv, conso.csv, wifi.csv) à garder sur Drive, WhatsApp ou un PC. La restaurer ne réserve jamais votre Wi-Fi toute seule.' },
+  { t: 'Vos données, exportables', d: 'Une sauvegarde .zip (appareils.csv, conso.csv, conso_jour.csv, wifi.csv) à garder sur Drive, WhatsApp ou un PC. La restaurer ne réserve jamais votre Wi-Fi toute seule.' },
   { t: 'Téléphone perdu ?', d: 'Un co-propriétaire, ou le mot de passe de la box à la maison, rend le foyer à un nouveau téléphone. Wi-Fi réservé ? Un co-propriétaire autorise le nouveau téléphone, même à distance.' },
   { t: 'Rien ne se débloque seul', d: 'À l’échéance d’un pass, les blocages déjà en place restent en place.' },
   { t: 'Compte supprimable', d: 'Effacez votre compte et ce que Kergui garde, directement depuis l’app.' },

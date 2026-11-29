@@ -18,7 +18,7 @@ jest.mock('expo-file-system', () => ({ Paths: { cache: 'cache' }, File: class {}
 jest.mock('expo-sharing', () => ({ shareAsync: jest.fn() }));
 jest.mock('../licensing/config', () => ({ config: { hubUrl: 'https://hub.test', publicKeys: [] } }));
 jest.mock('../licensing/hub', () => ({
-  hub: { backup: jest.fn(), putBackup: jest.fn() },
+  hub: { backup: jest.fn(), putBackup: jest.fn(), backups: jest.fn(async () => []) },
   hubTokens: {},
   setHubSession: () => undefined,
 }));
@@ -34,7 +34,7 @@ import { useSession } from '../session/store';
 import { HubBackup } from '../ui/HubBackup';
 
 const request = KerguiCore.request as jest.Mock;
-const mockHub = hub as unknown as { backup: jest.Mock; putBackup: jest.Mock };
+const mockHub = hub as unknown as { backup: jest.Mock; putBackup: jest.Mock; backups: jest.Mock };
 const ACCOUNT = { accountId: 'acc_1', phone: '+221771234567', sessionToken: 'kgs_1', expiresAt: 'x' };
 
 function coreAnswers() {
@@ -75,6 +75,8 @@ beforeEach(() => {
   request.mockReset();
   mockHub.backup.mockReset();
   mockHub.putBackup.mockReset();
+  mockHub.backups.mockReset();
+  mockHub.backups.mockResolvedValue([]);
   for (const k of Object.keys(mockStore)) delete mockStore[k];
   coreAnswers();
   useSession.setState({ session: { mode: 'router', routerUrl: 'http://192.168.1.1', pin: '' } });
@@ -107,4 +109,41 @@ test('in the demo « Sauvegarder maintenant » refuses and sends nothing', async
   await press(r, 'settings-hub-backup');
   expect(mockHub.putBackup).not.toHaveBeenCalled();
   expect(textOf(r)).toContain('En mode démo, rien n’est envoyé à Kergui');
+});
+
+// Issue #139: « Paramètres de sauvegarde » says when the hub got the box's
+// last daily backup of the consumption, and who made it.
+test('the last daily backup of the consumption is said, with who made it', async () => {
+  useAccount.setState({ ready: true, account: ACCOUNT });
+  mockHub.putBackup.mockResolvedValue({ boxId: '192-168-1-1', updatedAt: '2026-11-28T10:00:00Z', merged: true });
+  mockHub.backups.mockResolvedValue([
+    {
+      boxId: '192-168-1-1',
+      source: { kind: 'phone', id: 'u' },
+      updatedAt: '2026-11-28T10:00:00Z',
+      devices: 3,
+      months: 1,
+      dailyAt: '2026-11-28T03:00:00Z',
+      dailyBy: 'relay',
+    },
+  ]);
+  const r = await render();
+  await press(r, 'settings-hub-backup');
+  const daily = r.container.queryAll((n: TestInstance) => n.props.testID === 'settings-hub-backup-daily')[0];
+  expect(daily).toBeDefined();
+  expect(textOf(r)).toContain('Sauvegarde quotidienne de la consommation');
+  expect(textOf(r)).toMatch(/Dernière : 28\/11\/2026 à \d\d:\d\d, par le relais/);
+  expect(mockHub.backups).toHaveBeenCalledWith('jwt', 'T1');
+});
+
+test('no daily backup on the hub yet: said so; none read: nothing said', async () => {
+  useAccount.setState({ ready: true, account: ACCOUNT });
+  mockHub.putBackup.mockResolvedValue({ boxId: '192-168-1-1', updatedAt: '2026-11-28T10:00:00Z', merged: false });
+  mockHub.backups.mockResolvedValue([{ boxId: '192-168-1-1', source: { kind: 'phone', id: 'u' }, updatedAt: 'x', devices: 1, months: 0 }]);
+  const r = await render();
+  await press(r, 'settings-hub-backup');
+  expect(textOf(r)).toContain('Pas encore faite');
+  mockHub.backups.mockRejectedValue(new Error('offline'));
+  await press(r, 'settings-hub-backup');
+  expect(textOf(r)).not.toContain('Sauvegarde quotidienne de la consommation');
 });
