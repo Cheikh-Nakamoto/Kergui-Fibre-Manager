@@ -51,14 +51,21 @@ func device(t *testing.T, db *sqlite.DB, router, mac string) domain.Device {
 	return d
 }
 
+// usageOf is a device's month as the Conso tab shows it: what this core
+// measured merged with what an import brought (#149).
 func usageOf(t *testing.T, db *sqlite.DB, router, mac, period string) int64 {
 	t.Helper()
-	var n int64
-	if err := db.SQL().QueryRow(`SELECT bytes FROM usage WHERE router_id=? AND mac=? AND period=?`,
-		router, mustMAC(t, mac).String(), period).Scan(&n); err != nil {
-		t.Fatalf("usage %s %s: %v", mac, period, err)
+	u, err := sqlite.NewUsageRepo(db).UsageByPeriod(context.Background(), router, period)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return n
+	for _, r := range u {
+		if r.MAC == mustMAC(t, mac) {
+			return int64(r.Bytes)
+		}
+	}
+	t.Fatalf("usage %s %s: none", mac, period)
+	return 0
 }
 
 func TestBackupRoundTripThePCWins(t *testing.T) {

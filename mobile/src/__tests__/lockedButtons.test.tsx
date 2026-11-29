@@ -175,7 +175,7 @@ afterEach(async () => {
 test('the words: a short neutral line, the Conso arrow and the shorter caveat (audit H4, M10)', () => {
   expect(fr['pro.lockedShort']).toBe(SHORT);
   expect(fr['usage.prevMonthLocked']).toBe('Mois précédent, pas disponible pour votre compte');
-  expect(fr['usage.estimate']).toBe('Compté quand Kergui tourne : le vrai total est plus haut.');
+  expect(fr['usage.estimate']).toBe('Compté quand Kergui tourne, sur ce téléphone : le vrai total est plus haut.');
   for (const k of ['pro.lockedShort', 'usage.prevMonthLocked', 'pro.locked'] as const) expect(fr[k]).not.toMatch(PAYMENT);
 });
 
@@ -287,7 +287,7 @@ describe('Conso tab', () => {
     expect(texts(r.container)).toContain('icon:lock');
     await press(r, 'usage-month-prev');
     expect(alert).toHaveBeenCalledWith('Mois précédent', NEUTRAL, expect.anything());
-    expect(text(r)).toContain('Compté quand Kergui tourne : le vrai total est plus haut.');
+    expect(text(r)).toContain('Compté quand Kergui tourne, sur ce téléphone : le vrai total est plus haut.');
     expect(text(r)).not.toMatch(PAYMENT);
   });
 

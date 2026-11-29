@@ -32,7 +32,9 @@ import { useSession } from '../session/store';
 // The daily backup of the consumption (#139): every core that measures (this
 // phone, the PC relay, a phone relay) puts each device's consumption day by
 // day in its export (conso_jour.csv); the lease holder sends it every 24 h,
-// this phone too, and the hub keeps each day once (the larger figure).
+// this phone too, and the hub keeps each day once (the larger figure). Every
+// 6 h the phone reads those days back (#149), its consumption alone, so that
+// the Conso tab at home counts the relay's days as it does through the relay.
 // Réglages says when the hub got the box's last one, and from whom, read from
 // the hub's list of backups.
 
@@ -44,6 +46,8 @@ export type HubBackupDeps = {
   core: {
     export: () => Promise<{ archive: string; name: string; boxId: string }>;
     import: (archive: string) => Promise<{ devices: number; named: number; usage: number }>;
+    /** The hub's backup's consumption alone (#149): the relay's days, for the Conso tab at home. */
+    usageOthers?: (archive: string) => Promise<unknown>;
   };
   hub: {
     /** The household's backup of the box, or null when there is none yet. */
@@ -62,6 +66,8 @@ export type HubBackupDeps = {
   retryAfter?: number;
   /** Between two looks of tick, nothing pending (ms): it reads the core's export. */
   tickEvery?: number;
+  /** Between two reads of the hub's days for the Conso tab (ms, #149). */
+  pullEvery?: number;
   /** Told after a send or an import, for Réglages. */
   onChange?: () => void;
 };
@@ -96,7 +102,9 @@ export function createHubBackup(d: HubBackupDeps) {
   const every = d.every ?? 24 * 3600_000;
   const retryAfter = d.retryAfter ?? 10 * 60_000;
   const tickEvery = d.tickEvery ?? 5 * 60_000;
+  const pullEvery = d.pullEvery ?? 6 * 3600_000;
   let lastTick = -Infinity;
+  let lastPull = -Infinity;
 
   let state: State | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -167,6 +175,7 @@ export function createHubBackup(d: HubBackupDeps) {
       return false;
     }
     await d.core.import(copy.archive);
+    lastPull = now(); // the import brought the days too
     s.boxes[boxId] = { at: copy.updatedAt, syncedAt: now() };
     s.box = boxId;
     await save();
@@ -220,6 +229,14 @@ export function createHubBackup(d: HubBackupDeps) {
           }
           const synced = s.boxes[boxId]?.syncedAt;
           if (s.dirty || synced === undefined || now() - synced >= every) await quietSend();
+          // The relay's days, as the hub merged them (#149): at home the
+          // Conso tab shows the same month as through the relay. Only the
+          // consumption is read; the names here stay as they are.
+          if (d.core.usageOthers && now() - lastPull >= pullEvery) {
+            lastPull = now();
+            const copy = await d.hub.get(boxId);
+            if (copy) await d.core.usageOthers(copy.archive);
+          }
         } catch {
           failedAt = now();
         }
@@ -289,6 +306,7 @@ export const hubBackup = createHubBackup({
   core: {
     export: () => api.exportBackup(),
     import: (archive) => api.importBackup(archive),
+    usageOthers: (archive) => api.usageOthers({ archive }),
   },
   hub: {
     get: (boxId) => withHousehold((tok, id) => hub.backup(tok, id, boxId)),

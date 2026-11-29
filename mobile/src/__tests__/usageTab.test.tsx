@@ -35,7 +35,7 @@ const device = (mac: string, name: string) => ({
   FirstSeen: '', LastSeen: '', Connected: true, Blocked: false, NewlySeen: false,
 });
 
-function box(opts: { counters: boolean }) {
+function box(opts: { counters: boolean; rows?: unknown[] }) {
   request.mockImplementation(async (method: string, path: string) => {
     if (method === 'GET' && path === '/api/devices') {
       return { status: 200, body: JSON.stringify([device(PC, 'PC-Bureau'), device(PHONE, 'Phone-Salon'), device(TV, 'TV-Salon')]) };
@@ -46,7 +46,9 @@ function box(opts: { counters: boolean }) {
         : { status: 501, body: '{"error":"not implemented: adapter zte_f660 cannot measure traffic"}' };
     }
     if (method === 'GET' && path === '/api/usage') {
-      const rows = opts.counters
+      const rows = opts.rows
+        ? opts.rows
+        : opts.counters
         ? [
             { mac: PHONE.toLowerCase(), period: '2026-11', bytes: 2_500_000_000, sent: 500_000_000, received: 2_000_000_000 },
             { mac: PC.toLowerCase(), period: '2026-11', bytes: 12_000_000, sent: 2_000_000, received: 10_000_000 },
@@ -121,7 +123,7 @@ test('lists the month most first, with sent / received, and says the real total 
   expect(text(r)).toContain('Ce mois-ci : 2,5 Go pour toute la maison');
   expect(byId(r, 'usage-estimate')).toBeDefined();
   expect(text(r)).toContain(fr['usage.estimate']);
-  expect(fr['usage.estimate']).toMatch(/quand Kergui tourne : le vrai total est plus haut/);
+  expect(fr['usage.estimate']).toMatch(/quand Kergui tourne, sur ce téléphone : le vrai total est plus haut/);
   // The refresh sampled the box before reading the month.
   expect(request.mock.calls.some(([m, p]) => m === 'POST' && p === '/api/usage/sample')).toBe(true);
 });
@@ -199,4 +201,28 @@ test('a blocked device the box no longer lists keeps its name, never its MAC as 
   // The search finds it by that name.
   await act(async () => byId(r, 'usage-search').props.onChangeText('salon'));
   expect(uniq(rowIds(r))).toEqual([`usage-row-${SALON}`]);
+});
+
+// #149: a figure partly brought by an older backup (before the direction was
+// kept) says what ↑ / ↓ cover, and since when; one counted with the relay
+// says so in the line under the total.
+test('↑ / ↓ that cover only part of a figure say « dont … depuis le »; the relay counted too', async () => {
+  box({
+    counters: true,
+    rows: [
+      { mac: PHONE.toLowerCase(), period: '2026-11', bytes: 259_000_000_000, sent: 2_000_000_000, received: 9_400_000_000, split_since: '2026-11-22', others: true },
+      { mac: PC.toLowerCase(), period: '2026-11', bytes: 12_000_000, sent: 2_000_000, received: 10_000_000 },
+      { mac: TV.toLowerCase(), period: '2026-11', bytes: 87_000_000_000, sent: 0, received: 0 },
+    ],
+  });
+  const r = await render();
+  await settle(() => text(r).includes('259 Go'));
+  expect(texts(byId(r, `usage-split-${PHONE}`)).join('')).toBe('dont ↑ 2 Go · ↓ 9,4 Go depuis le 22/11');
+  // A figure split all the way keeps the plain line.
+  expect(texts(byId(r, `usage-split-${PC}`)).join('')).toBe('↑ 2 Mo envoyés · ↓ 10 Mo reçus');
+  // No direction known: no line rather than « ↑ 0 o ».
+  expect(byId(r, `usage-split-${TV}`)).toBeUndefined();
+  expect(text(r)).not.toContain('0 o envoyés');
+  expect(texts(byId(r, 'usage-estimate')).join('')).toBe(fr['usage.estimateBoth']);
+  expect(fr['usage.estimateBoth']).toBe('Compté quand Kergui tourne, sur ce téléphone et le relais : le vrai total est plus haut.');
 });

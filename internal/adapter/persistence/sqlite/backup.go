@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -119,58 +120,75 @@ func ExportArchive(ctx context.Context, db *DB) (backup.Archive, error) {
 		return backup.Archive{}, err
 	}
 
-	urows, err := db.sql.QueryContext(ctx, `SELECT mac, period, bytes FROM usage`)
-	if err != nil {
-		return backup.Archive{}, fmt.Errorf("export usage: %w", err)
-	}
+	// The consumption: what this core measured and what it holds of the
+	// other cores' (#149), each month and day its larger figure — a device
+	// seen under several routers too —, the month at least the sum of its
+	// days, as the hub merges (backup.Merge).
 	usage := map[[2]string]int64{}
-	for urows.Next() {
-		var mac, period string
-		var n int64
-		if err := urows.Scan(&mac, &period, &n); err != nil {
-			urows.Close()
+	for _, table := range []string{"usage", "usage_others"} {
+		urows, err := db.sql.QueryContext(ctx, `SELECT mac, period, bytes FROM `+table)
+		if err != nil {
+			return backup.Archive{}, fmt.Errorf("export usage: %w", err)
+		}
+		for urows.Next() {
+			var mac, period string
+			var n int64
+			if err := urows.Scan(&mac, &period, &n); err != nil {
+				urows.Close()
+				return backup.Archive{}, err
+			}
+			m, err := domain.ParseMAC(mac)
+			if err != nil {
+				continue
+			}
+			k := [2]string{strings.ToLower(m.String()), period}
+			if n > usage[k] {
+				usage[k] = n
+			}
+		}
+		urows.Close()
+		if err := urows.Err(); err != nil {
 			return backup.Archive{}, err
 		}
-		m, err := domain.ParseMAC(mac)
+	}
+
+	days := map[[2]string]backup.Day{}
+	for _, table := range []string{"usage_daily", "usage_daily_others"} {
+		drows, err := db.sql.QueryContext(ctx, `SELECT mac, day, bytes, sent, received FROM `+table)
 		if err != nil {
-			continue
+			return backup.Archive{}, fmt.Errorf("export daily usage: %w", err)
 		}
-		k := [2]string{strings.ToLower(m.String()), period}
+		for drows.Next() {
+			var d backup.Day
+			if err := drows.Scan(&d.MAC, &d.Day, &d.Bytes, &d.Sent, &d.Received); err != nil {
+				drows.Close()
+				return backup.Archive{}, err
+			}
+			m, err := domain.ParseMAC(d.MAC)
+			if err != nil {
+				continue
+			}
+			d.MAC = strings.ToLower(m.String())
+			k := [2]string{d.MAC, d.Day}
+			if cur, ok := days[k]; !ok || d.Bytes > cur.Bytes {
+				days[k] = d
+			}
+		}
+		drows.Close()
+		if err := drows.Err(); err != nil {
+			return backup.Archive{}, err
+		}
+	}
+	sums := map[[2]string]int64{}
+	for _, d := range days {
+		if len(d.Day) >= 7 {
+			sums[[2]string{d.MAC, d.Day[:7]}] += d.Bytes
+		}
+	}
+	for k, n := range sums {
 		if n > usage[k] {
 			usage[k] = n
 		}
-	}
-	urows.Close()
-	if err := urows.Err(); err != nil {
-		return backup.Archive{}, err
-	}
-
-	// The days (#139): a device's day under several routers keeps the
-	// larger figure, as a month does.
-	drows, err := db.sql.QueryContext(ctx, `SELECT mac, day, bytes, sent, received FROM usage_daily`)
-	if err != nil {
-		return backup.Archive{}, fmt.Errorf("export daily usage: %w", err)
-	}
-	days := map[[2]string]backup.Day{}
-	for drows.Next() {
-		var d backup.Day
-		if err := drows.Scan(&d.MAC, &d.Day, &d.Bytes, &d.Sent, &d.Received); err != nil {
-			drows.Close()
-			return backup.Archive{}, err
-		}
-		m, err := domain.ParseMAC(d.MAC)
-		if err != nil {
-			continue
-		}
-		d.MAC = strings.ToLower(m.String())
-		k := [2]string{d.MAC, d.Day}
-		if cur, ok := days[k]; !ok || d.Bytes > cur.Bytes {
-			days[k] = d
-		}
-	}
-	drows.Close()
-	if err := drows.Err(); err != nil {
-		return backup.Archive{}, err
 	}
 
 	out := backup.Archive{HasDaily: true}
@@ -192,8 +210,9 @@ func ExportArchive(ctx context.Context, db *DB) (backup.Archive, error) {
 // on), in one transaction. The backup wins (owner decision, 2026-11-23): a
 // name or notes it carries replace the ones here; an empty one leaves them.
 // A device not known here is added, offline. First sightings keep the
-// earliest; a month's consumption keeps the larger figure, since both sides
-// measured the same box.
+// earliest. The backup's consumption is kept as another core's (#149): the
+// Conso tab shows, per month and day, the larger of the two, since both
+// sides measured the same box.
 func ImportBackup(ctx context.Context, db *DB, routerID string, archive []byte) (ImportResult, error) {
 	in, err := backup.Read(archive)
 	if err != nil {
@@ -246,52 +265,63 @@ ON CONFLICT(router_id, mac) DO UPDATE SET
 		}
 	}
 	res.WiFi = in.WiFi
-	for _, u := range in.Usage {
-		m, err := domain.ParseMAC(u.MAC)
-		if err != nil {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO usage (router_id, mac, period, bytes) VALUES (?,?,?,?)
-ON CONFLICT(router_id, mac, period) DO UPDATE SET bytes = MAX(usage.bytes, excluded.bytes)`,
-			routerID, m.String(), u.Month, u.Bytes); err != nil {
-			return ImportResult{}, fmt.Errorf("import usage %s %s: %w", m, u.Month, err)
-		}
-		res.Usage++
-	}
-	// The days (#139): a day keeps the larger figure of the two sides, never
-	// their sum (backup.Merge says why), with that side's sent / received;
-	// the month is then raised to the sum of its days, so a day only the
-	// backup measured is in the month too.
-	months := map[[2]string]bool{}
-	for _, d := range in.Daily {
-		m, err := domain.ParseMAC(d.MAC)
-		if err != nil {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO usage_daily (router_id, mac, day, bytes, sent, received) VALUES (?,?,?,?,?,?)
-ON CONFLICT(router_id, mac, day) DO UPDATE SET
-  bytes    = MAX(usage_daily.bytes, excluded.bytes),
-  sent     = CASE WHEN excluded.bytes > usage_daily.bytes THEN excluded.sent ELSE usage_daily.sent END,
-  received = CASE WHEN excluded.bytes > usage_daily.bytes THEN excluded.received ELSE usage_daily.received END`,
-			routerID, m.String(), d.Day, d.Bytes, d.Sent, d.Received); err != nil {
-			return ImportResult{}, fmt.Errorf("import daily usage %s %s: %w", m, d.Day, err)
-		}
-		months[[2]string{m.String(), d.Day[:7]}] = true
-		res.Days++
-	}
-	for k := range months {
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO usage (router_id, mac, period, bytes)
-SELECT ?1, ?2, ?3, SUM(bytes) FROM usage_daily WHERE router_id = ?1 AND mac = ?2 AND substr(day, 1, 7) = ?3
-ON CONFLICT(router_id, mac, period) DO UPDATE SET bytes = MAX(usage.bytes, excluded.bytes)`,
-			routerID, k[0], k[1]); err != nil {
-			return ImportResult{}, fmt.Errorf("import usage %s %s: %w", k[0], k[1], err)
-		}
+	if res.Usage, res.Days, err = importOthersUsage(ctx, tx, routerID, in); err != nil {
+		return ImportResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return ImportResult{}, err
 	}
 	return res, nil
+}
+
+// ImportUsage applies a backup archive's consumption alone to one router
+// (#149): the hub's backup, every core's days merged, which the owner's
+// phone reads now and then so that the Conso tab at home has the relay's
+// days too. Names, approvals and the closed Wi-Fi are left as they are.
+// It returns the months and days read.
+func ImportUsage(ctx context.Context, db *DB, routerID string, archive []byte) (months, days int, err error) {
+	in, err := backup.Read(archive)
+	if err != nil {
+		return 0, 0, err
+	}
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if months, days, err = importOthersUsage(ctx, tx, routerID, in); err != nil {
+		return 0, 0, err
+	}
+	return months, days, tx.Commit()
+}
+
+// importOthersUsage keeps a backup's consumption as another core's (#149):
+// apart from this core's own (usage_others, usage_daily_others), each month
+// and day its larger figure; the Conso tab merges it with this core's own by
+// the hub's rule (domain.MergeUsage; backup.Merge says why: never a sum).
+// Written into this core's own figures, the samples that follow would add
+// to a day the backup had already counted.
+func importOthersUsage(ctx context.Context, tx *sql.Tx, routerID string, in backup.Archive) (months, days int, err error) {
+	for _, u := range in.Usage {
+		m, err := domain.ParseMAC(u.MAC)
+		if err != nil || u.Bytes < 0 {
+			continue
+		}
+		if err := keepOthersMonth(ctx, tx, routerID, m.String(), u.Month, uint64(u.Bytes), 0, 0); err != nil {
+			return 0, 0, fmt.Errorf("import usage %s %s: %w", m, u.Month, err)
+		}
+		months++
+	}
+	for _, d := range in.Daily {
+		m, err := domain.ParseMAC(d.MAC)
+		if err != nil || d.Bytes < 0 || d.Sent < 0 || d.Received < 0 {
+			continue
+		}
+		day := domain.DayUsage{Day: d.Day, Bytes: uint64(d.Bytes), Sent: uint64(d.Sent), Received: uint64(d.Received)}
+		if err := keepOthersDay(ctx, tx, routerID, m.String(), day); err != nil {
+			return 0, 0, fmt.Errorf("import daily usage %s %s: %w", m, d.Day, err)
+		}
+		days++
+	}
+	return months, days, nil
 }

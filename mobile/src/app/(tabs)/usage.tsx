@@ -9,10 +9,12 @@ import { usePublishStatus } from '../../features/status';
 import { t } from '../../i18n';
 import { formatBytes } from '../../lib/format';
 import {
+  measuredBy,
   monthLabel,
   OLDEST_MONTHS_BACK,
   periodOf,
   shiftPeriod,
+  splitLine,
   totalBytes,
   usageRows,
   type KnownDevice,
@@ -30,17 +32,28 @@ import { UsageSkeleton } from '../../ui/Skeleton';
 // free. Going back to an earlier month (up to the 13 the core keeps) is the
 // Max monthly filter: without it the arrow shows a lock, the screen reader
 // says « pas disponible pour votre compte », and a tap the one neutral
-// sentence, titled « Mois précédent » (#120). The phone is the only one reading the box's counters, so the
-// figures are a minimum, and the screen says so.
+// sentence, titled « Mois précédent » (#120). The figures are what Kergui
+// counted while it ran, a minimum, and the screen says so and who counted:
+// this phone, the relay, or both — at home and through the relay alike, the
+// core merges the two day by day, a day both saw counted once (#149).
 
 function Row({ r, measurable }: { r: UsageRow; measurable: boolean }) {
   const theme = useTheme();
   const open = r.device ? () => router.push({ pathname: '/device/[mac]', params: { mac: r.mac } }) : undefined;
   const figures = measurable ? formatBytes(r.bytes) : '—';
+  // ↑ / ↓ alone only when they cover the whole figure (#149): the direction
+  // is kept since late November, and figures from an older backup have none.
+  const split = splitLine(r);
   const detail =
     !measurable || r.bytes === 0
       ? t('usage.nothing')
-      : t('usage.split', { sent: formatBytes(r.sent), received: formatBytes(r.received) });
+      : split.kind === 'all'
+        ? t('usage.split', { sent: formatBytes(split.sent), received: formatBytes(split.received) })
+        : split.kind === 'part'
+          ? split.since
+            ? t('usage.splitSince', { sent: formatBytes(split.sent), received: formatBytes(split.received), date: split.since })
+            : t('usage.splitPart', { sent: formatBytes(split.sent), received: formatBytes(split.received) })
+          : '';
   // Read aloud as it is titled (#133): its name, never its MAC.
   return (
     <Pressable
@@ -49,7 +62,7 @@ function Row({ r, measurable }: { r: UsageRow; measurable: boolean }) {
       style={styles.row}
       testID={`usage-row-${r.mac}`}
       accessibilityRole="button"
-      accessibilityLabel={`${r.name}, ${figures}, ${detail}`}
+      accessibilityLabel={detail ? `${r.name}, ${figures}, ${detail}` : `${r.name}, ${figures}`}
     >
       <View style={styles.rowHead}>
         <Text variant="titleMedium" numberOfLines={1} style={styles.name} testID={`usage-name-${r.mac}`}>
@@ -69,9 +82,11 @@ function Row({ r, measurable }: { r: UsageRow; measurable: boolean }) {
           <Mono>{r.mac}</Mono>
         </Text>
       ) : null}
-      <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-        {detail}
-      </Text>
+      {detail ? (
+        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }} testID={`usage-split-${r.mac}`}>
+          {detail}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -113,6 +128,8 @@ export default function UsageTab() {
   const all = usage.data?.usage;
   const rows = useMemo(() => usageRows(devices.data ?? [], all ?? [], query, known), [devices.data, all, query, known]);
   const total = totalBytes(all ?? []);
+  // Who measured (#149): this phone, the relay, or both merged day by day.
+  const by = measuredBy(all ?? [], !!usage.data?.relayOnly);
 
   const refresh = () => {
     void usage.refetch();
@@ -201,7 +218,7 @@ export default function UsageTab() {
               </Text>
             )}
             <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }} testID="usage-estimate">
-              {t('usage.estimate')}
+              {t(by === 'both' ? 'usage.estimateBoth' : by === 'relay' ? 'usage.estimateRelay' : 'usage.estimate')}
             </Text>
             {measurable && usage.data && total === 0 ? (
               <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }} testID="usage-empty">

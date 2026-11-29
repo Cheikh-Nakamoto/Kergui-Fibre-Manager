@@ -214,8 +214,15 @@ export const fr = {
 
   'usage.total': 'Ce mois-ci : {total} pour toute la maison',
   // #120, audit M10: one short sentence under every total.
-  'usage.estimate': 'Compté quand Kergui tourne : le vrai total est plus haut.',
+  // #149: it says who measured: this phone, the relay, or both, merged day
+  // by day (a day both saw counts once).
+  'usage.estimate': 'Compté quand Kergui tourne, sur ce téléphone : le vrai total est plus haut.',
+  'usage.estimateBoth': 'Compté quand Kergui tourne, sur ce téléphone et le relais : le vrai total est plus haut.',
+  'usage.estimateRelay': 'Compté quand Kergui tourne, sur le relais : le vrai total est plus haut.',
   'usage.split': '↑ {sent} envoyés · ↓ {received} reçus',
+  // #149: the direction is only known for part of the figure.
+  'usage.splitSince': 'dont ↑ {sent} · ↓ {received} depuis le {date}',
+  'usage.splitPart': 'dont ↑ {sent} · ↓ {received}',
   'usage.nothing': 'Rien de mesuré',
   'usage.empty': 'Rien de mesuré pour l’instant : les chiffres apparaissent après deux relevés, dans une minute environ.',
   'usage.unsupported': 'Votre modèle de box ne donne pas la consommation par appareil.',

@@ -2,6 +2,7 @@ package usecase_test
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -59,6 +60,7 @@ func (m *memUsage) RecordSamples(_ context.Context, _ string, at time.Time, s ma
 func (m *memUsage) UsageByPeriod(context.Context, string, string) ([]domain.Usage, error) {
 	return nil, nil
 }
+func (m *memUsage) RecordOthers(context.Context, string, time.Time, []domain.Usage) error { return nil }
 
 // DeviceMonths answers from the per-period totals (the repository adds the
 // days up; see the sqlite tests).
@@ -104,7 +106,7 @@ func TestMetering_DeviceHistory(t *testing.T) {
 		t.Fatalf("DeviceHistory = %+v, want %+v", got, want)
 	}
 	for i := range want {
-		if got[i] != want[i] {
+		if !reflect.DeepEqual(got[i], want[i]) {
 			t.Fatalf("DeviceHistory[%d] = %+v, want %+v", i, got[i], want[i])
 		}
 	}

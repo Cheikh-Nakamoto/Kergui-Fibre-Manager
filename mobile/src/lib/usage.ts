@@ -21,6 +21,8 @@ export type UsageRow = {
   share: number;
   /** Unlisted and nothing names it (#133): « Appareil sans nom », its MAC under it. */
   bare: boolean;
+  /** The first day sent / received cover, when they cover less than bytes (#149). */
+  splitSince?: string;
 };
 
 const norm = (m: string) => m.toLowerCase();
@@ -69,6 +71,7 @@ export function usageRows(devices: Device[], usage: Usage[], query: string, know
     row.bytes += u.bytes;
     row.sent += u.sent ?? 0;
     row.received += u.received ?? 0;
+    if (u.split_since && (!row.splitSince || u.split_since > row.splitSince)) row.splitSince = u.split_since;
     byMac.set(norm(u.mac), row);
   }
   const rows = [...byMac.values()];
@@ -94,6 +97,42 @@ function unlisted(mac: string): Device {
     Blocked: false,
     NewlySeen: false,
   };
+}
+
+/**
+ * What the line under a device says of its direction (#149): sent and
+ * received alone when they cover its whole figure; else what they cover,
+ * « dont … depuis le 22/11 » (the direction is only kept since then, and
+ * figures from older backups have none); nothing when none is known.
+ */
+export type SplitLine =
+  | { kind: 'all'; sent: number; received: number }
+  | { kind: 'part'; sent: number; received: number; since?: string }
+  | { kind: 'none' };
+
+export function splitLine(r: Pick<UsageRow, 'bytes' | 'sent' | 'received' | 'splitSince'>): SplitLine {
+  if (r.bytes <= 0 || r.sent + r.received <= 0) return { kind: 'none' };
+  if (r.sent + r.received >= r.bytes) return { kind: 'all', sent: r.sent, received: r.received };
+  return { kind: 'part', sent: r.sent, received: r.received, since: r.splitSince ? dayMonth(r.splitSince) : undefined };
+}
+
+/** "2026-11-22" → "22/11". */
+export function dayMonth(day: string): string {
+  const [, m, d] = day.split('-');
+  return d && m ? `${d}/${m}` : day;
+}
+
+/**
+ * Who measured the figures shown (#149), for « Compté quand Kergui tourne »:
+ * this phone alone, this phone and the relay (another Kergui's figures
+ * count: the relay's, the hub's backup), or the relay alone (its answer, not
+ * merged with this phone's).
+ */
+export type MeasuredBy = 'phone' | 'both' | 'relay';
+
+export function measuredBy(usage: Usage[], relayOnly = false): MeasuredBy {
+  if (relayOnly) return 'relay';
+  return usage.some((u) => u.others && u.bytes > 0) ? 'both' : 'phone';
 }
 
 /** The house's total for the month. */

@@ -72,12 +72,20 @@ func (uc *Metering) Sample(ctx context.Context, in MACFilterInput) (SampleResult
 	return res, nil
 }
 
-// Usage returns per-device consumption for period ("" = current month).
+// Usage returns per-device consumption for period ("" = current month):
+// this core's measure merged with the other cores' (#149), with its days.
 func (uc *Metering) Usage(ctx context.Context, baseURL, period string) ([]domain.Usage, error) {
 	if period == "" {
 		period = domain.BillingPeriod(uc.clock.Now())
 	}
 	return uc.usage.UsageByPeriod(ctx, RouterID(baseURL), period)
+}
+
+// RecordOthers keeps what another core measured on this box (#149): a
+// relay's answer to GET /api/usage, handed over by the owner's phone. Usage
+// then shows the two merged, each day counted once.
+func (uc *Metering) RecordOthers(ctx context.Context, baseURL string, usage []domain.Usage) error {
+	return uc.usage.RecordOthers(ctx, RouterID(baseURL), uc.clock.Now(), usage)
 }
 
 // Period is the current month ("YYYY-MM"): the one the free Conso tab shows.

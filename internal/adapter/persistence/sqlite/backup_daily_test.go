@@ -24,12 +24,24 @@ func measure(t *testing.T, db *sqlite.DB, router, mac string, at time.Time, sent
 	}
 }
 
+// dayOf is a device's day as the Conso tab merges it (#149).
 func dayOf(t *testing.T, db *sqlite.DB, router, mac, day string) (bytes, sent, received int64) {
 	t.Helper()
-	if err := db.SQL().QueryRow(`SELECT bytes, sent, received FROM usage_daily WHERE router_id=? AND mac=? AND day=?`,
-		router, mustMAC(t, mac).String(), day).Scan(&bytes, &sent, &received); err != nil {
-		t.Fatalf("usage_daily %s %s: %v", mac, day, err)
+	u, err := sqlite.NewUsageRepo(db).UsageByPeriod(context.Background(), router, day[:7])
+	if err != nil {
+		t.Fatal(err)
 	}
+	for _, r := range u {
+		if r.MAC != mustMAC(t, mac) {
+			continue
+		}
+		for _, d := range r.Days {
+			if d.Day == day {
+				return int64(d.Bytes), int64(d.Sent), int64(d.Received)
+			}
+		}
+	}
+	t.Fatalf("day %s %s: none", mac, day)
 	return
 }
 
@@ -109,5 +121,39 @@ func TestBackupWithoutDaysLeavesTheDays(t *testing.T) {
 	}
 	if n := usageOf(t, phone, box, tv, "2026-11"); n != 100 {
 		t.Errorf("November = %d, want 100", n)
+	}
+}
+
+// Issue #149: an import used to write the other side's day into this core's
+// own figures, and this core's next samples added to it: the day the two had
+// both measured counted the overlap twice (the relay's 700, then the phone's
+// own 500 more of the same day). An import keeps the other side apart.
+func TestImportThenSampling_CountsADayOnce(t *testing.T) {
+	ctx := context.Background()
+	const box, tv = "192-168-1-1", "aa:bb:cc:00:00:01"
+	evening := time.Date(2026, 11, 28, 20, 0, 0, 0, time.Local)
+
+	// The relay measured 700 on the 28th, all of it.
+	relay := newDB(t)
+	measure(t, relay, box, tv, evening, 70, 630)
+	archive, err := sqlite.ExportBackup(ctx, relay)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The phone had seen 200 of that day when it imported the backup, then
+	// saw the rest, 500 more: the same traffic the relay had counted.
+	phone := newDB(t)
+	measure(t, phone, box, tv, evening, 20, 180)
+	if _, err := sqlite.ImportBackup(ctx, phone, box, archive); err != nil {
+		t.Fatal(err)
+	}
+	measure(t, phone, box, tv, evening.Add(time.Hour), 50, 450)
+
+	if b, s, r := dayOf(t, phone, box, tv, "2026-11-28"); b != 700 || s != 70 || r != 630 {
+		t.Errorf("the 28th = %d (%d / %d), want 700 (70 / 630): both measured it, once", b, s, r)
+	}
+	if n := usageOf(t, phone, box, tv, "2026-11"); n != 700 {
+		t.Errorf("November = %d, want 700, not 1200", n)
 	}
 }

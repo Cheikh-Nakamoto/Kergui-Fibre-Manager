@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"sort"
+	"time"
+)
 
 // TrafficCounters are a Wi-Fi client's cumulative byte counters as reported by
 // the router. They restart from zero at every (re)association; LinkSecs is how
@@ -46,6 +49,93 @@ type Usage struct {
 	// split was kept has neither, so they may add up to less than Bytes.
 	Sent     uint64 `json:"sent"`
 	Received uint64 `json:"received"`
+	// Days are the period's days, oldest first (#149): a relay's answer
+	// carries them so that the owner's phone merges day by day.
+	Days []DayUsage `json:"days,omitempty"`
+	// SplitSince is set when Sent and Received add up to less than Bytes:
+	// the first day ("YYYY-MM-DD") from which they cover every day. Empty
+	// when they cover it all, or when no day tells.
+	SplitSince string `json:"split_since,omitempty"`
+	// Others says another core's figures (a relay, the hub's backup) add
+	// to what this core measured (#149).
+	Others bool `json:"others,omitempty"`
+}
+
+// DayUsage is a device's consumption over one day ("YYYY-MM-DD").
+type DayUsage struct {
+	Day      string `json:"day"`
+	Bytes    uint64 `json:"bytes"`
+	Sent     uint64 `json:"sent"`
+	Received uint64 `json:"received"`
+}
+
+// MergeUsage is a device's period as this core (own) and the other cores
+// (other: a relay, the hub's backup) measured it, by the rule the hub merges
+// backups with (#139, RFC-005 D73): every core reads the same box counters,
+// so a day both saw keeps the larger figure, never the sum, with that side's
+// split; the month is the largest of each side's month and the sum of the
+// merged days. A month without days (measured before the days were kept, or
+// an older backup's) is a floor, never added to the days: what it holds may
+// be the very days the other side has. Each side's Days hold a day at most
+// once. MAC and Period are own's, else other's.
+func MergeUsage(own, other Usage) Usage {
+	out := Usage{MAC: own.MAC, Period: own.Period}
+	if out.MAC.IsZero() {
+		out.MAC = other.MAC
+	}
+	if out.Period == "" {
+		out.Period = other.Period
+	}
+	days := make(map[string]DayUsage, len(own.Days)+len(other.Days))
+	var ownDays uint64
+	for _, d := range own.Days {
+		days[d.Day] = d
+		ownDays += d.Bytes
+	}
+	for _, d := range other.Days {
+		if cur, ok := days[d.Day]; !ok || d.Bytes > cur.Bytes {
+			days[d.Day] = d
+		}
+	}
+	var sum, sent, received uint64
+	for _, d := range days {
+		out.Days = append(out.Days, d)
+		sum += d.Bytes
+		sent += d.Sent
+		received += d.Received
+	}
+	sort.Slice(out.Days, func(i, j int) bool { return out.Days[i].Day < out.Days[j].Day })
+	out.Bytes = max(own.Bytes, other.Bytes, sum)
+	out.Others = out.Bytes > max(own.Bytes, ownDays)
+
+	// The split: the days', unless a side's month says more (a month
+	// without days).
+	out.Sent, out.Received = sent, received
+	fromDays := true
+	for _, u := range []Usage{own, other} {
+		if u.Sent+u.Received > out.Sent+out.Received && u.Sent+u.Received <= u.Bytes {
+			out.Sent, out.Received, fromDays = u.Sent, u.Received, false
+		}
+	}
+	if fromDays && out.Sent+out.Received < out.Bytes {
+		out.SplitSince = splitSince(out.Days)
+	}
+	return out
+}
+
+// splitSince is the first day, after the last one whose split falls short,
+// that measured something: the split covers every day from there on.
+func splitSince(days []DayUsage) string {
+	since := ""
+	for _, d := range days {
+		switch {
+		case d.Sent+d.Received < d.Bytes:
+			since = ""
+		case since == "" && d.Bytes > 0 && d.Sent+d.Received > 0:
+			since = d.Day
+		}
+	}
+	return since
 }
 
 // BillingPeriod is the month a moment belongs to, e.g. "2026-10".

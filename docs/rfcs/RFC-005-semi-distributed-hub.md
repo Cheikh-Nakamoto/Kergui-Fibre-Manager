@@ -1029,6 +1029,45 @@ the other way round give one day with the larger figure and the month as the sum
 hub and Postgres), and jest `hubBackup.test.ts` (a send every 24 h on a fake clock, the daily line's
 status) and `hubBackupSettings.test.tsx`.
 
+### One month at home and through the relay (#149)
+
+Seen on 2026-11-29, the same month on the same box: at home « Ce mois-ci : 1,2 To », through the
+relay 29 Go. At home the tab read the phone's base, through the relay the relay's, which only counts
+since it started (2026-11-28); the two met only on the hub (#139), never on screen. Besides, an
+import (« Importer une sauvegarde », a sign-in) wrote the other side's days and months into the
+phone's own figures, and the phone's next samples added to them: a day both had measured counted
+the overlap twice (`TestImportThenSampling_CountsADayOnce`).
+
+- **Two sides in every core.** A core's own samples go to `usage` / `usage_daily` as before; what
+  other cores measured goes to `usage_others` / `usage_daily_others` (sqlite migration 0016), each
+  month and day its larger figure. An import, the relay's answer and the hub's backup land there.
+- **One rule.** `GET /api/usage` merges the two per device and day by `domain.MergeUsage`, the
+  hub's rule (D73): a day both saw keeps the larger figure with its split, a month is the largest of
+  each side's month and the sum of the merged days. A month without days (from before the days,
+  or from an older backup) is a floor, never added to the days: what it holds may be those days.
+  Each figure carries its `days`, `split_since` and `others`; the export writes the merged figures.
+- **The phone is the screen.** Through the relay the app hands the relay's answer (now with its
+  days) to its core (`POST /api/usage/others`) and shows the core's merged month; a core that
+  cannot merge leaves the relay's figures, « Compté quand Kergui tourne, sur le relais ». At home the
+  app reads the hub's backup every 6 h, its consumption only, so the relay's days count there too.
+- **The screen says it.** « Compté quand Kergui tourne, sur ce téléphone [et le relais] » ; under a
+  device, « ↑ … envoyés · ↓ … reçus » only when they cover its whole figure, else « dont ↑ … · ↓ …
+  depuis le 22/11 » (the direction is kept since #32, 2026-11-22; months from older backups have
+  none), and no line when nothing is split.
+
+| # | Departure | Why |
+|---|---|---|
+| 79 | The merge is in each core, on the phone, not on the hub | The phone is the only screen; it has its own days and gets the relay's from its answer or the hub's backup. The hub keeps merging the daily backups as before (D73, unchanged): it had no double count. |
+| 80 | A month without days is a floor (`max`), not added to the days | Its undated part may be the very days the other side measured (an older phone's month and the relay's 28th); a sum would count them twice. The total may be lower than the truth, never higher, like everything Kergui counts. |
+| 81 | What was mixed into a phone's own figures before #149 stays there | Nothing tells the imported part from the measured one. It is a floor in the merge, so it is counted once. |
+
+Tests: `internal/domain/usage_merge_test.go`, `internal/adapter/persistence/sqlite/usage_others_test.go`,
+`backup_daily_test.go` (`TestImportThenSampling_CountsADayOnce`), `mobilecore/usage_others_test.go`
+(`TestUsage_SameTotalAtHomeAndThroughTheRelay`: two cores on the F6600P mock on fake clocks, the
+hub's `backup.Merge`, the same month at home and through the relay, the hub's own); jest
+`usageSplit.test.ts`, `usageTab.test.tsx`, `remoteHouse.test.tsx`, `hubBackup.test.ts`. Maestro:
+`mobile/.maestro/conso-who-steps.yaml`.
+
 ## Milestones
 
 | | Content |

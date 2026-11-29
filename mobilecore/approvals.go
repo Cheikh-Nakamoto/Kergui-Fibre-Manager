@@ -346,6 +346,7 @@ func (c *Core) withApprovals(inner http.Handler) http.Handler {
 	mux.HandleFunc("POST /api/demo/list-full", c.demoListFull)
 	mux.HandleFunc("POST /api/import", c.importBackup)
 	mux.HandleFunc("GET /api/export", c.exportBackup)
+	mux.HandleFunc("POST /api/usage/others", c.usageOthers)
 	return mux
 }
 

@@ -220,3 +220,32 @@ test('Réglages reads when the hub got the box’s last daily backup, and from w
   list.mockResolvedValueOnce([{ boxId: '192-168-1-1', source: { kind: 'phone', id: 'u' }, updatedAt: 'x', devices: 1, months: 1 }]);
   expect((await withList.status()).daily).toEqual({ at: null, by: null });
 });
+
+// #149: at home the Conso tab counts the relay's days too: the phone reads
+// the hub's backup of the box every 6 h (a fake clock here), its
+// consumption alone — the names here stay as they are, nothing is imported.
+test('the hub’s days reach the Conso tab every 6 h, consumption only', async () => {
+  const usageOthers = jest.fn(async (_: string) => ({ months: 1, days: 2 }));
+  const s = setup();
+  let clock = Date.parse('2026-11-24T10:00:00Z');
+  const backup = createHubBackup({
+    available: () => true,
+    core: { ...s.core, usageOthers },
+    hub: s.hub,
+    store: { load: async () => JSON.stringify({ boxes: { '192-168-1-1': { at: '2026-11-24T09:00:00Z', syncedAt: Date.parse('2026-11-24T09:00:00Z') } } }), save: async () => undefined },
+    now: () => clock,
+  });
+  s.hubCopy.at = '2026-11-24T09:30:00Z';
+  s.hubCopy.archive = 'UEsDBA-hub-days';
+  await backup.tick();
+  expect(usageOthers).toHaveBeenCalledWith('UEsDBA-hub-days');
+  expect(s.core.import).not.toHaveBeenCalled();
+  // Not again before 6 h…
+  clock += 3 * 3600_000;
+  await backup.tick();
+  expect(usageOthers).toHaveBeenCalledTimes(1);
+  // …then again.
+  clock += 3 * 3600_000;
+  await backup.tick();
+  expect(usageOthers).toHaveBeenCalledTimes(2);
+});

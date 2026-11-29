@@ -1,0 +1,55 @@
+# Conso says who counted, and what ↑ / ↓ cover (#149). At home and through
+# the relay the tab shows the same month: this phone's core merges what the
+# relay measured with what the phone did, day by day (a day both saw counts
+# once). The line under the total names who counted: « sur ce téléphone »
+# (the demo), « sur ce téléphone et le relais », « sur le relais ». Under a
+# device, ↑ / ↓ alone only when they cover its whole figure, else « dont …
+# depuis le JJ/MM » (checked case by case by Jest: usageSplit.test.ts,
+# usageTab.test.tsx, remoteHouse.test.tsx).
+# Shared by demo.yaml (CI, emulator) and demo-device.yaml (a real phone, data
+# kept): no clearState, no launchApp. Starts in the tabs, or on a screen
+# above them (conso-names-steps.yaml ends on the Conso tab); ends on the
+# Conso tab, this month, and changes nothing on the box.
+appId: org.kergui.app
+---
+- runFlow:
+    when:
+      notVisible:
+        id: tab-usage
+    commands:
+      - back
+- tapOn:
+    id: tab-usage
+- extendedWaitUntil:
+    visible:
+      id: usage-screen
+    timeout: 20000
+# This month.
+- runFlow:
+    when:
+      visible:
+        id: usage-month-past
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: usage-month-next
+          direction: UP
+          timeout: 20000
+      - tapOn:
+          id: usage-month-next
+- scrollUntilVisible:
+    element:
+      id: usage-estimate
+    direction: UP
+    timeout: 20000
+- assertVisible:
+    id: usage-estimate
+    text: "Compté quand Kergui tourne, sur (ce téléphone|ce téléphone et le relais|le relais) : le vrai total est plus haut."
+- extendedWaitUntil:
+    visible:
+      id: "usage-split-.*"
+    timeout: 30000
+    label: "A device's ↑ / ↓ line in the Conso tab"
+- assertVisible:
+    id: "usage-split-.*"
+    text: "(↑ .* envoyés · ↓ .* reçus|dont ↑ .* · ↓ .*)"

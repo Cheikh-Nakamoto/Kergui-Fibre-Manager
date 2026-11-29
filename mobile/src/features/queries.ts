@@ -328,6 +328,9 @@ export function useDevices() {
   return { ...v, data: v.data?.devices };
 }
 
+/** The Conso tab's figures (#149: relayOnly when the relay's could not be merged here). */
+export type UsageView = { usage: Usage[]; measurable: boolean; asOf?: string; relayOnly?: boolean };
+
 /**
  * The current month's consumption per device (free). Samples first, so a
  * pull-to-refresh shows what was used up to now. measurable is false when the
@@ -340,10 +343,19 @@ export function useUsage() {
   const q = useQuery({
     queryKey: [...keys.usage, h ? `remote:${h.tenantId}` : "local"],
     // In remote mode (#50) the relay samples and reads the box: asOf is when.
-    queryFn: async (): Promise<{ usage: Usage[]; measurable: boolean; asOf?: string }> => {
+    // Its answer goes to this phone's core, which merges it with what this
+    // phone measured, day by day (#149): the same month as at home, never
+    // only what the relay counted since it started. A core that cannot
+    // merge it leaves the relay's figures alone on screen (relayOnly).
+    queryFn: async (): Promise<UsageView> => {
       if (h) {
         const r = await remoteUsage(h, remoteOpts());
-        return { usage: r.data, measurable: true, asOf: r.asOf };
+        try {
+          await api.usageOthers({ usage: r.data });
+          return { usage: await api.usage(), measurable: true, asOf: r.asOf };
+        } catch {
+          return { usage: r.data, measurable: true, asOf: r.asOf, relayOnly: true };
+        }
       }
       // The sampler may skip the box (once every 10 s): no proof of home.
       return local(
@@ -374,7 +386,7 @@ export function useUsageMonth(period: string, enabled: boolean) {
   const remote = !!useRemoteMode().data;
   return useQuery({
     queryKey: keys.usageMonth(period),
-    queryFn: async (): Promise<{ usage: Usage[]; measurable: boolean }> => ({
+    queryFn: async (): Promise<UsageView> => ({
       usage: await api.usage(period),
       measurable: usageMeasurable,
     }),

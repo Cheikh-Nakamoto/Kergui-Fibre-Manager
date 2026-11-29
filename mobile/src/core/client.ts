@@ -237,6 +237,13 @@ export const api = {
    * counters.
    */
   sampleUsage: () => call<UsageSample>('POST', '/api/usage/sample'),
+  /**
+   * What another Kergui measured on the box (#149): the relay's answer to
+   * GET /api/usage, or the hub's backup of the box. The core keeps it apart
+   * and GET /api/usage merges it day by day, a day both saw counted once.
+   */
+  usageOthers: (from: { usage: Usage[] } | { archive: string }) =>
+    call<{ months: number; days: number }>('POST', '/api/usage/others', from),
   /** Auto-reject's setting and the devices it tracks. */
   autoReject: () => call<AutoRejectStatus>('GET', '/api/autoreject'),
   /**

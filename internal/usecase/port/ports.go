@@ -276,7 +276,12 @@ type UsageRepository interface {
 	// that device's usage for the month and the day of at, split by
 	// direction, and drops the days past the retention.
 	RecordSamples(ctx context.Context, routerID string, at time.Time, samples map[domain.MAC]domain.TrafficCounters, deltas map[domain.MAC]domain.UsageDelta) error
+	// UsageByPeriod is each device's period, what this core measured merged
+	// with what the other cores did (domain.MergeUsage, #149), with its days.
 	UsageByPeriod(ctx context.Context, routerID, period string) ([]domain.Usage, error)
+	// RecordOthers keeps what another core measured (a relay's answer, #149):
+	// each month and day its larger figure, never added to this core's own.
+	RecordOthers(ctx context.Context, routerID string, at time.Time, usage []domain.Usage) error
 	// DeviceMonths adds a device's days up per month for the months
 	// from..to (YYYY-MM, included), oldest first; empty months are absent.
 	DeviceMonths(ctx context.Context, routerID string, mac domain.MAC, from, to string) ([]domain.Usage, error)

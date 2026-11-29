@@ -56,7 +56,19 @@ export type Usage = {
   bytes: number;
   sent: number;
   received: number;
+  /** The period's days (#149): what a relay hands the phone to merge day by day. */
+  days?: UsageDay[];
+  /**
+   * Set when sent + received add up to less than bytes (#149): the first day
+   * ("YYYY-MM-DD") from which they cover every day.
+   */
+  split_since?: string;
+  /** Another Kergui's figures (the relay, the hub's backup) add to this phone's (#149). */
+  others?: boolean;
 };
+
+/** A device's consumption over one day ("YYYY-MM-DD"). */
+export type UsageDay = { day: string; bytes: number; sent: number; received: number };
 
 /** One sampling round of the box's byte counters (POST /api/usage/sample). */
 export type UsageSample = { devices: number; bytes: number; baseline: boolean };

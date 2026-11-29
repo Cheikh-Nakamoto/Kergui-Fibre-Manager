@@ -24,7 +24,8 @@ appId: org.kergui.app
     label: "At least one device in the Conso tab"
 - assertVisible:
     id: usage-estimate
-- assertVisible: "Compté quand Kergui tourne : le vrai total est plus haut."
+# Who counted (#149): this phone, the relay, or both.
+- assertVisible: "Compté quand Kergui tourne, sur (ce téléphone|ce téléphone et le relais|le relais) : le vrai total est plus haut."
 # Search by the first device's own name: copy it, type it in the search.
 - copyTextFrom:
     id: "usage-name-.*"

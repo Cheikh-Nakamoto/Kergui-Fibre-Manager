@@ -115,9 +115,19 @@ const pills = (r: Root) => r.container.queryAll((n) => n.props.testID === 'statu
 const press = async (node: TestInstance) =>
   act(async () => void node.props.onClick({ nativeEvent: {}, persist: () => undefined, stopPropagation: () => undefined }));
 const signed = () => core.signRemoteRequest.mock.calls.map(([, , m, p, b]) => `${m} ${p}${b ? ' ' + b : ''}`);
-// What the core keeps itself (the names, the approvals, auto-reject's setting) is not the box.
+// What the core keeps itself (the names, the approvals, auto-reject's setting, the consumption) is not the box.
 const boxCalls = () =>
-  core.request.mock.calls.map(([m, p]) => `${m} ${p}`).filter((c) => c !== 'GET /api/autoreject' && c !== 'GET /api/approvals' && !c.endsWith(' /api/labels'));
+  core.request.mock.calls
+    .map(([m, p]) => `${m} ${p}`)
+    .filter(
+      (c) =>
+        c !== 'GET /api/autoreject' &&
+        c !== 'GET /api/approvals' &&
+        !c.endsWith(' /api/labels') &&
+        // The consumption the core keeps and merges (#149).
+        c !== 'GET /api/usage' &&
+        c !== 'POST /api/usage/others',
+    );
 
 let alert: jest.SpyInstance;
 
@@ -194,6 +204,39 @@ test('Conso: the local screen, with what the relay measured and when', async () 
   expect(signed()).toContain('GET /api/usage');
   expect(core.signRemoteRequest).toHaveBeenCalledWith('T1', JSON.stringify(BUNDLE), 'GET', '/api/usage', '', 'ZTEG00000001');
   expect(boxCalls()).toEqual([]);
+});
+
+// #149: through the relay the tab shows the month this phone's core merged —
+// what the relay measured (handed over) with what this phone measured at home,
+// day by day —, the very figures the tab shows at home; never the relay's
+// alone, counted only since it started.
+test('Conso: through the relay, the same month as at home, merged by this phone', async () => {
+  const home = [{ mac: PC, period: '2026-11', bytes: 1_200_000_000_000, sent: 1_000_000_000, received: 2_000_000_000, split_since: '2026-11-22', others: true }];
+  const handed: unknown[] = [];
+  core.request.mockImplementation(async (method: string, path: string, body: string) => {
+    if (method === 'POST' && path === '/api/usage/others') {
+      handed.push(JSON.parse(body));
+      return { status: 200, body: '{"months":1,"days":0}' };
+    }
+    if (method === 'GET' && path === '/api/usage') return { status: 200, body: JSON.stringify(home) };
+    return { status: 500, body: '{"error":"the box must not be asked"}' };
+  });
+  const r = await render(inTab('usage', <UsageTab />));
+  await settle(() => text(r).includes('1,2 To'));
+  expect(text(r)).toContain('Ce mois-ci : 1,2 To pour toute la maison');
+  expect(text(r)).not.toContain('Ce mois-ci : 3 Go');
+  // The relay's answer went to the core as it came.
+  expect(handed).toEqual([{ usage: answers['GET /api/usage'][1] }]);
+  expect(texts(byId(r, 'usage-estimate')).join('')).toBe('Compté quand Kergui tourne, sur ce téléphone et le relais : le vrai total est plus haut.');
+  expect(part(r, 'header')).toContain('Via le relais · il y a 3 min');
+  expect(boxCalls()).toEqual([]);
+});
+
+test('Conso: a core that cannot merge shows the relay’s figures, and says the relay counted them', async () => {
+  const r = await render(inTab('usage', <UsageTab />));
+  await settle(() => text(r).includes('3 Go'));
+  expect(text(r)).toContain('Ce mois-ci : 3 Go pour toute la maison');
+  expect(texts(byId(r, 'usage-estimate')).join('')).toBe('Compté quand Kergui tourne, sur le relais : le vrai total est plus haut.');
 });
 
 test('Conso: an old measure is flagged', async () => {

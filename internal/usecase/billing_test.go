@@ -88,6 +88,9 @@ func (u usageOnly) LastSamples(context.Context, string) (map[domain.MAC]domain.T
 func (u usageOnly) RecordSamples(context.Context, string, time.Time, map[domain.MAC]domain.TrafficCounters, map[domain.MAC]domain.UsageDelta) error {
 	return nil
 }
+func (u usageOnly) RecordOthers(context.Context, string, time.Time, []domain.Usage) error {
+	return nil
+}
 func (u usageOnly) DeviceMonths(context.Context, string, domain.MAC, string, string) ([]domain.Usage, error) {
 	return nil, nil
 }

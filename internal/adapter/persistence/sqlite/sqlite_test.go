@@ -3,6 +3,7 @@ package sqlite_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -172,7 +173,7 @@ func TestUsageRepo_DaysAddUpToMonths(t *testing.T) {
 		{MAC: mac, Period: "2026-09", Bytes: 10, Sent: 1, Received: 9},
 		{MAC: mac, Period: "2026-10", Bytes: 250, Sent: 25, Received: 225},
 	}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("DeviceMonths = %+v, want %+v (November is out of range)", got, want)
 	}
 	// The month table agrees with the days.
