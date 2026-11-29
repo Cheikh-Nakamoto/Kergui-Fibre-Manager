@@ -49,7 +49,7 @@ jest.mock('../licensing/hub', () => ({
 
 import KerguiCore from '../../modules/kergui-core';
 import Devices from '../app/(tabs)/devices';
-import { createBoxLink, SKIP_AFTER_GONE_MS } from '../features/atHome';
+import { AT_HOME_TIMEOUT_MS, createBoxLink, locate, READ_PROVES_HOME_MS, SKIP_AFTER_GONE_MS } from '../features/atHome';
 import { queryRetry, retryable, retryDelay, RETRIES } from '../features/retry';
 import { RemoteCommandError } from '../core/remote';
 import { ApiError } from '../core/client';
@@ -243,12 +243,13 @@ describe('one read that finds the box gone is enough', () => {
     expect(link.skip()).toBe(true);
     now += SKIP_AFTER_GONE_MS + 1;
     expect(link.skip()).toBe(false); // no probe to ask (no relay): tried again
-    link.probed(false);
+    expect(link.probed(false).home).toBeNull(); // one miss: ask again
+    expect(link.probed(false).home).toBe(false); // two in a row: away
     now += 20_000;
     expect(link.skip()).toBe(true); // the probe says away
-    expect(link.probed(true)).toBe(true); // back home: read again at once
+    expect(link.probed(true)).toEqual({ home: true, back: true, excused: false }); // back home: read again at once
     expect(link.skip()).toBe(false);
-    expect(link.probed(true)).toBe(false);
+    expect(link.probed(true).back).toBe(false);
     expect(link.skipped().status).toBe(502);
   });
 
@@ -393,5 +394,182 @@ describe('the authorisations made at home reach the hub (#141)', () => {
       .getQueriesData<{ devices: { MAC: string; Approved?: boolean }[] }>({ queryKey: ['devices'] })
       .flatMap(([, v]) => v?.devices ?? []);
     expect(shown.find((d) => d.MAC === PC)?.Approved).toBe(true);
+  });
+});
+
+// At home, the app went through the relay by mistake about every 30 s
+// (#143, audit of 2026-11-29): the probe waited behind the box reads on
+// Expo's single native queue, missed its 2.5 s, and the app concluded
+// « away ». A late probe while the box reads succeed is not believed, and
+// one miss alone never switches: two in a row do, and leaving stays quick.
+describe('a late probe at home is not believed (#143)', () => {
+  test('one miss asks again; a read of the box under 20 s old outweighs a miss; two misses in a row are away', () => {
+    let now = 0;
+    const link = createBoxLink(() => now);
+    // One miss alone: not yet away, the next probe decides.
+    expect(link.probed(false)).toEqual({ home: null, back: false, excused: false });
+    expect(link.probed(true)).toEqual({ home: true, back: false, excused: false });
+    expect(link.probed(false).home).toBeNull(); // the found box reset the count
+    // A read of the box just succeeded: the late probe's miss does not count.
+    link.reached();
+    now += READ_PROVES_HOME_MS - 1;
+    expect(link.probed(false)).toEqual({ home: true, back: false, excused: true });
+    expect(link.probed(false)).toEqual({ home: true, back: false, excused: true });
+    expect(link.skip()).toBe(false);
+    // Once that read is old, the misses count again.
+    now += 2;
+    expect(link.probed(false).home).toBeNull();
+    expect(link.probed(false).home).toBe(false);
+    expect(link.skip()).toBe(true);
+    // A read that reaches the box while away: home, ask the probe again.
+    expect(link.reached()).toBe(true);
+    expect(link.probed(false)).toEqual({ home: true, back: true, excused: true });
+    expect(link.skip()).toBe(false);
+  });
+
+  test('a read that found the box gone takes its weight from the read before it', () => {
+    let now = 0;
+    const link = createBoxLink(() => now);
+    link.reached();
+    now += 1000;
+    link.gone();
+    expect(link.probed(false).home).toBeNull();
+    expect(link.probed(false).home).toBe(false);
+  });
+
+  test('locate asks a second time, a second after the first ask began, before saying away', async () => {
+    let now = 0;
+    const link = createBoxLink(() => now);
+    const asked: number[] = [];
+    const probe = async () => {
+      asked.push(now);
+      return false;
+    };
+    const sleep = async (ms: number) => {
+      now += ms;
+    };
+    await expect(locate(link, { probe, now: () => now, sleep })).resolves.toEqual({ home: false, back: false, excused: false });
+    expect(asked).toEqual([0, 1000]);
+    // A probe that took its whole wait is asked again at once.
+    const link2 = createBoxLink(() => now);
+    asked.length = 0;
+    const slow = async () => {
+      asked.push(now);
+      now += AT_HOME_TIMEOUT_MS;
+      return false;
+    };
+    await locate(link2, { probe: slow, now: () => now, sleep });
+    expect(asked[1] - asked[0]).toBe(AT_HOME_TIMEOUT_MS);
+  });
+
+  test('a probe answering after it was cancelled is not counted', async () => {
+    const link = createBoxLink(() => 0);
+    const ac = new AbortController();
+    const p = locate(link, {
+      probe: async () => {
+        ac.abort();
+        return false;
+      },
+      signal: ac.signal,
+    });
+    await expect(p).rejects.toBeDefined();
+    // Had it counted, this one miss would be the second: away.
+    expect(link.probed(false).home).toBeNull();
+  });
+
+  test('a probe stuck behind the box reads (> 2.5 s) while they succeed never switches to the relay', async () => {
+    const r = await render();
+    await until(() => shows(r, LOCAL_PC));
+    // Expo's single native queue, as on Android before #143: each call
+    // waits for the one in front; a read of the box takes 3 s.
+    const request = core.request.getMockImplementation()!;
+    const fingerprint = core.certificateFingerprint.getMockImplementation()!;
+    let queue: Promise<unknown> = Promise.resolve();
+    function serial<T>(run: () => Promise<T>): Promise<T> {
+      const p = queue.then(run);
+      queue = p.catch(() => undefined);
+      return p;
+    }
+    const BOX_READS = ['GET /api/devices', 'GET /api/wifi/blocked', 'GET /api/blocked', 'GET /api/wifi/lock', 'POST /api/usage/sample'];
+    core.request.mockImplementation((method: string, path: string, body: string) =>
+      serial(async () => {
+        if (BOX_READS.includes(`${method} ${path}`)) await new Promise((ok) => setTimeout(ok, 3000));
+        return request(method, path, body);
+      }),
+    );
+    let late = 0;
+    core.certificateFingerprint.mockImplementation((url: string) => {
+      const asked = Date.now();
+      return serial(async () => {
+        if (Date.now() - asked > AT_HOME_TIMEOUT_MS) late++;
+        return fingerprint(url);
+      });
+    });
+    // Every query that goes through the relay, by its key.
+    const remote: string[] = [];
+    const unsubscribe = qc!.getQueryCache().subscribe((e) => {
+      const key = JSON.stringify(e.query.queryKey);
+      if (e.type === 'added' && key.includes('remote:')) remote.push(key);
+    });
+    // Two minutes of use: a tab change every 7 s reads its part of the box.
+    const parts = [['devices'], ['wifi'], ['blocked'], ['usage']];
+    let relayShown = 0;
+    for (let s = 0; s < 120; s += 7) {
+      await act(async () => void qc!.invalidateQueries({ queryKey: parts[(s / 7) % parts.length] }));
+      await until(() => false, 7000, 100, () => {
+        if (shows(r, RELAY_PC) || byId(r, 'remote-banner')) relayShown++;
+      });
+    }
+    unsubscribe();
+    // The probe did miss its wait, behind the reads…
+    expect(late).toBeGreaterThan(0);
+    // …and the app stayed on the box.
+    expect(relayShown).toBe(0);
+    expect(remote).toEqual([]);
+    expect(core.signRemoteRequest).not.toHaveBeenCalled();
+    expect(shows(r, LOCAL_PC)).toBe(true);
+  });
+
+  test('one probe that misses alone does not switch', async () => {
+    const r = await render();
+    await until(() => shows(r, LOCAL_PC));
+    core.certificateFingerprint.mockClear();
+    core.certificateFingerprint.mockRejectedValueOnce(new Error('dial tcp 192.168.1.1:443: i/o timeout'));
+    // Long after the last read: nothing but the probes to go by.
+    await tick(READ_PROVES_HOME_MS);
+    await act(async () => void qc!.invalidateQueries({ queryKey: ['remote', 'atHome'] }));
+    let relayShown = 0;
+    await until(() => false, 10_000, 100, () => {
+      if (shows(r, RELAY_PC) || byId(r, 'remote-banner')) relayShown++;
+    });
+    expect(core.certificateFingerprint.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(relayShown).toBe(0);
+  });
+
+  test('two misses in a row switch to the relay, and leaving stays under 15 s', async () => {
+    const r = await render();
+    await until(() => shows(r, LOCAL_PC));
+    // Out of the Wi-Fi, on mobile data: the box's address answers nothing,
+    // a read waits 8 s for it, the probe its 2.5 s.
+    home = false;
+    const request = core.request.getMockImplementation()!;
+    core.request.mockImplementation(async (method: string, path: string, body: string) => {
+      const res = await request(method, path, body);
+      if (res.status === 502) await new Promise((ok) => setTimeout(ok, 8000));
+      return res;
+    });
+    let probes = 0;
+    core.certificateFingerprint.mockImplementation(() => {
+      probes++;
+      return new Promise(() => undefined);
+    });
+    let probesBefore = 0;
+    await act(async () => void qc!.invalidateQueries({ queryKey: ['devices'] }));
+    const took = await until(() => shows(r, RELAY_PC), 30_000, 100, () => {
+      if (!shows(r, RELAY_PC)) probesBefore = probes;
+    });
+    expect(shows(r, RELAY_PC)).toBe(true);
+    expect(took).toBeLessThan(15_000);
+    expect(probesBefore).toBeGreaterThanOrEqual(2);
   });
 });

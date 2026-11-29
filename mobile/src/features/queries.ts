@@ -15,7 +15,7 @@ import { config } from "../licensing/config";
 import { useEntitlement } from "../licensing/entitlement";
 import { createSampler, CURVE_MONTHS } from "../lib/usage";
 import { useSession } from "../session/store";
-import { boxLinkOf, boxUnreachable, probeAtHome } from "./atHome";
+import { boxLinkOf, boxUnreachable, locate } from "./atHome";
 import { useHeld } from "./held";
 import { useDemoRemote } from "./demoRemote";
 import { lastList } from "./lastList";
@@ -108,13 +108,17 @@ export function useRemoteMode(): RemoteMode {
   // the Wi-Fi or back in switches the mode within a refresh or two. A probe
   // that has not answered yet keeps the last answer, so the screens do not
   // flicker between the two. Back home after the box was gone, everything
-  // is read again from it at once (#136), not at the next refresh.
+  // is read again from it at once (#136), not at the next refresh. One miss
+  // alone asks again, and a read of the box under 20 s old outweighs a miss
+  // (#143): the list is read again then, so a phone that did leave finds out
+  // from the box.
   const home = useQuery({
     queryKey: [...keys.atHome, routerUrl],
-    queryFn: async () => {
-      const at = await probeAtHome();
-      if (boxLinkOf(qc).probed(at)) void rereadBox(qc);
-      return at;
+    queryFn: async ({ signal }) => {
+      const at = await locate(boxLinkOf(qc), { signal });
+      if (at.back) void rereadBox(qc);
+      else if (at.excused) void qc.invalidateQueries({ queryKey: keys.devices }, { cancelRefetch: false });
+      return at.home;
     },
     enabled: canGoDirect,
     staleTime: 15_000,
@@ -136,12 +140,17 @@ export function useRemoteMode(): RemoteMode {
  * ask again where it is at once, so the next refresh goes through the relay
  * instead of showing the error again; meanwhile the other local reads are
  * not even tried (features/atHome.ts, BoxLink), each would wait as long.
+ * One that reached the box says the phone is at home, whatever a late probe
+ * says (#143). `reachesBox` false: what it answers may come from the core
+ * alone, it proves nothing.
  */
-export async function readBox<T>(qc: QueryClient, read: () => Promise<T>): Promise<T> {
+export async function readBox<T>(qc: QueryClient, read: () => Promise<T>, reachesBox = true): Promise<T> {
   const link = boxLinkOf(qc);
   if (link.skip()) throw link.skipped();
   try {
-    return await read();
+    const got = await read();
+    if (reachesBox && link.reached()) void qc.invalidateQueries({ queryKey: keys.atHome });
+    return got;
   } catch (e) {
     if (boxUnreachable(e)) {
       link.gone();
@@ -336,10 +345,15 @@ export function useUsage() {
         const r = await remoteUsage(h, remoteOpts());
         return { usage: r.data, measurable: true, asOf: r.asOf };
       }
-      return local(qc, async () => {
-        await sampleUsage();
-        return { usage: await api.usage(), measurable: usageMeasurable };
-      });
+      // The sampler may skip the box (once every 10 s): no proof of home.
+      return local(
+        qc,
+        async () => {
+          await sampleUsage();
+          return { usage: await api.usage(), measurable: usageMeasurable };
+        },
+        false,
+      );
     },
     enabled: mode.decided,
     refetchInterval: h ? 60_000 : 30_000,

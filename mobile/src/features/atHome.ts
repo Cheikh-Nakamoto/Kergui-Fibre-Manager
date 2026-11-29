@@ -49,18 +49,44 @@ export async function probeAtHome(timeoutMs = AT_HOME_TIMEOUT_MS): Promise<boole
 // is: until it finds the box again, while its last answer (every 20 s) says
 // the phone is away, and for a few seconds anyway when there is no probe to
 // ask (no relay).
+//
+// A probe that misses is not believed at once (#143). On Android every
+// AsyncFunction of every Expo module used to wait on one native thread, so
+// the probe waited behind the box reads (1.5 to 8 s each), missed its 2.5 s
+// and the phone, at home, went through the relay every 30 s or so. The probe
+// now has its own threads (KerguiCoreModule), and still: one miss alone asks
+// again, two in a row are away; and a read of the box that succeeded less
+// than 20 s ago outweighs a miss, the box answered.
 
 /** How long after a read found the box gone the next local reads skip it. */
 export const SKIP_AFTER_GONE_MS = 5000;
 /** How long the probe's « away » holds without another answer. */
 export const AWAY_HOLDS_MS = 30_000;
+/** How long a read that reached the box says the phone is at home, whatever a probe says. */
+export const READ_PROVES_HOME_MS = 20_000;
+/** Probes that miss in a row before the phone counts as away. */
+export const AWAY_AFTER_MISSES = 2;
+/** The least time between the start of a probe that missed and the next one. */
+export const RECHECK_MS = 1000;
+
+/** Where one probe leaves the phone. */
+export type Verdict = {
+  /** true at home, false away, null not sure yet: probe again. */
+  home: boolean | null;
+  /** The box is back after it was gone or away: read it again at once. */
+  back: boolean;
+  /** At home although the probe missed: a read of the box just succeeded. */
+  excused: boolean;
+};
 
 /** The phone's link to the box, as the local reads and the probe found it. */
 export type BoxLink = {
   /** A local read found the box gone. */
   gone(): void;
-  /** The probe's answer. Returns true when the box is back after it was gone: read it again at once. */
-  probed(atHome: boolean): boolean;
+  /** A local read reached the box. Returns true when the phone counted as away: ask the probe again. */
+  reached(): boolean;
+  /** One probe's answer. */
+  probed(atHome: boolean): Verdict;
   /** Whether a local read of the box should not be tried now. */
   skip(): boolean;
   /** The error a skipped read fails with: the box is not there, as the read before found. */
@@ -70,18 +96,32 @@ export type BoxLink = {
 export function createBoxLink(now: () => number = Date.now): BoxLink {
   let goneAt: number | null = null;
   let awayAt: number | null = null;
+  let okAt: number | null = null;
+  let misses = 0;
   return {
     gone() {
       goneAt = now();
+      okAt = null;
+    },
+    reached() {
+      okAt = now();
+      goneAt = null;
+      misses = 0;
+      return awayAt !== null;
     },
     probed(atHome) {
-      if (!atHome) {
-        awayAt = now();
-        return false;
+      const t = now();
+      const fresh = okAt !== null && t - okAt < READ_PROVES_HOME_MS;
+      if (!atHome && !fresh) {
+        misses++;
+        if (misses < AWAY_AFTER_MISSES) return { home: null, back: false, excused: false };
+        awayAt = t;
+        return { home: false, back: false, excused: false };
       }
       const back = goneAt !== null || awayAt !== null;
       goneAt = awayAt = null;
-      return back;
+      misses = 0;
+      return { home: true, back, excused: !atHome };
     },
     skip() {
       const t = now();
@@ -91,6 +131,41 @@ export function createBoxLink(now: () => number = Date.now): BoxLink {
       return new ApiError(502, 'router unreachable (not tried: the box did not answer just before)');
     },
   };
+}
+
+/** Where locate found the phone. */
+export type Located = { home: boolean; back: boolean; excused: boolean };
+
+export type LocateOptions = {
+  probe?: () => Promise<boolean>;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  /** The query's: a probe that answers after it was cancelled is not counted. */
+  signal?: AbortSignal;
+};
+
+const defaultSleep = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
+
+/**
+ * Where the phone is: the probe, asked again after a miss, until the link
+ * decides. At most two probes: a second miss is away.
+ */
+export async function locate(link: BoxLink, opts: LocateOptions = {}): Promise<Located> {
+  const probe = opts.probe ?? (() => probeAtHome());
+  const now = opts.now ?? Date.now;
+  const sleep = opts.sleep ?? defaultSleep;
+  let back = false;
+  for (;;) {
+    const started = now();
+    const at = await probe();
+    if (opts.signal?.aborted) throw opts.signal.reason ?? new Error('probe cancelled');
+    const v = link.probed(at);
+    back ||= v.back;
+    if (v.home !== null) return { home: v.home, back, excused: v.excused };
+    const wait = RECHECK_MS - (now() - started);
+    if (wait > 0) await sleep(wait);
+    if (opts.signal?.aborted) throw opts.signal.reason ?? new Error('probe cancelled');
+  }
 }
 
 // One per query client: the app has one; each test its own.

@@ -7,6 +7,8 @@ import org.kergui.mobilecore.Logger
 import org.kergui.mobilecore.Mobilecore
 import org.kergui.mobilecore.Response
 import java.io.File
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 // One Go core per process, shared by the JS module and the watch service. It
 // owns the SQLite file and the router session.
@@ -14,12 +16,14 @@ import java.io.File
 // Every request goes through ioLock: the box keeps a single admin session and
 // guards each data page with the view loaded just before it, so two requests
 // running at once (the screen refreshing while the service polls) knock each
-// other out with SessionTimeout.
+// other out with SessionTimeout. The JS calls now wait here side by side
+// rather than on Expo's single queue (#143): the lock is fair, first come
+// first served, as that queue was.
 object CoreHolder {
   const val TAG = "KerguiCore"
 
   private val openLock = Any()
-  private val ioLock = Any()
+  private val ioLock = ReentrantLock(true)
 
   @Volatile private var shared: Core? = null
 
@@ -46,7 +50,7 @@ object CoreHolder {
     }
 
   fun configure(core: Core, routerUrl: String, adapterId: String, pin: String) {
-    synchronized(ioLock) {
+    ioLock.withLock {
       core.configure(routerUrl, adapterId, pin)
       configured = "$routerUrl|$adapterId|$pin"
     }
@@ -61,7 +65,7 @@ object CoreHolder {
    * finds the box by the pin the owner signed, and points at it.
    */
   fun findBoxForRelay(core: Core, candidates: String): String =
-    synchronized(ioLock) {
+    ioLock.withLock {
       configured = null
       core.relayFindBox(candidates)
     }
@@ -72,7 +76,7 @@ object CoreHolder {
   }
 
   fun request(core: Core, method: String, path: String, body: String): Response =
-    synchronized(ioLock) { core.request(method, path, body) }
+    ioLock.withLock { core.request(method, path, body) }
 
   fun note(level: String, message: String) {
     val c = shared
