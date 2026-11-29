@@ -49,7 +49,9 @@ export function ImportBackup() {
       await qc.invalidateQueries();
       // The imported names go to the household's backup on the hub (#89).
       hubBackup.changed();
-      Alert.alert('', t('backup.done', { devices: res.devices, named: res.named, usage: res.usage }));
+      // A backup of a reserved Wi-Fi never reserves it by itself (RFC-007 D10).
+      const done = t('backup.done', { devices: res.devices, named: res.named, usage: res.usage });
+      Alert.alert('', res.wifi_reserved ? `${done}\n\n${t('backup.wifiReserved')}` : done);
     } catch (e) {
       const bad = e instanceof ApiError && e.code === 'bad_backup';
       if (!bad) noteError(e, 'import');

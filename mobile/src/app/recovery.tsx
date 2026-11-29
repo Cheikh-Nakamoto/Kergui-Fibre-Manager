@@ -15,7 +15,7 @@ import { DEMO_HOUSEHOLD, household, householdKey } from '../licensing/household'
 import { useSession } from '../session/store';
 import { confirm, type ConfirmRequest } from '../ui/confirm';
 import { Muted } from '../ui/Muted';
-import { AtHomeSection, CoOwnersSection, RecoveredNotice, TakeOverSection, recoveryErrorMessage, type CoOwnerRow } from '../ui/Recovery';
+import { AtHomeSection, CoOwnersSection, RecoveredNotice, TakeOverSection, WiFiWaysIn, recoveryErrorMessage, type CoOwnerRow } from '../ui/Recovery';
 
 // "Téléphone perdu" (issue #48). The owner's phone names co-owners in
 // advance. A co-owner's phone can take the household over. The owner's new
@@ -23,7 +23,9 @@ import { AtHomeSection, CoOwnersSection, RecoveredNotice, TakeOverSection, recov
 // the box password to it. Either
 // way the core signs the household's next bundle with this phone's key, the
 // old one revoked, and the relays refuse the old key's commands once they
-// have it. The demo plays it all in memory.
+// have it. The demo plays it all in memory. A new phone is not authorised on
+// a Wi-Fi reserved to the house: the screen says how it gets in (RFC-007
+// D10), until the household is this phone's and after.
 
 // Taking the household is the one step the old phone cannot undo (#119):
 // a titled question, the red button.
@@ -123,6 +125,7 @@ function SignedIn() {
           <AtHomeSection busy={busy} find={recovery.findRelays} onRecover={(a, p) => void atHome(a, p)} />
         </>
       ) : null}
+      {view && (done || !view.owner) ? <WiFiWaysIn /> : null}
       {shown ? (
         <HelperText type="error" testID="recovery-error">
           {recoveryErrorMessage(shown)}
@@ -160,6 +163,7 @@ function DemoRecovery() {
     <ScrollView contentContainerStyle={styles.body}>
       <CoOwnersSection rows={rows} busy={false} noRelay={!demoRelay} onDesignate={(id) => void designate(id)} onRemove={(id) => void remove(id)} />
       {demo.recovered ? <RecoveredNotice /> : <AtHomeSection busy={false} find={demoFindRelays} onRecover={(a, p) => void recover(a, p)} />}
+      <WiFiWaysIn />
       {error ? (
         <HelperText type="error" testID="recovery-error">
           {recoveryErrorMessage(error)}

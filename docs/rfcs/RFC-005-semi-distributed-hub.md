@@ -859,6 +859,30 @@ and named at home → silent through the relay; named but not approved → one a
 owner's phone silent; nothing rings on the returns), and jest `approvals.test.ts`,
 `homeRelaySwitch.test.tsx`.
 
+### The reserved Wi-Fi in the household's backup (#110, RFC-007 D10)
+
+The backup the hub keeps per household and box (#88) now carries the reserved Wi-Fi, so a new phone
+gets it back: in `appareils.csv`, `autorise` and `deconnecte_wifi` (`oui` / `non`) for each device,
+and a third file, `wifi.csv` (`reserve`, `reseaux_maison`, `reseaux_visiteurs`,
+`visiteurs_reserves`, `depuis`). Only the owner's phone writes them; the PC relay's daily backup
+(`kergui export`) has neither. No new route and no new field in a hub request: the archive is the
+same `PUT` / `GET`, still rewritten from its known columns only (`backup.Read` / `Bytes`).
+
+| # | Departure | Why |
+|---|---|---|
+| 66 | `backup.Merge` keeps a flag the incoming archive does not know, and of two `wifi.csv` the later `depuis` (a tie: the incoming one) | Two sources send (the phone, the PC relay): the PC knows nothing of the reservation, and must not erase what the phone sent once a day. An old phone's backup must not turn back a later « Rouvrir » either. |
+| 67 | Restoring writes the intent, never the box, and never an add window | The hub's word reaches the box only through the household's own gesture (decision 51's rule): a backup restored says « Réservé à la maison » and, if the box is open, « trouvé ouvert », and the household reserves it again by hand. A window restored could close the box at its deadline. |
+| 68 | The import authorises the devices the backup marks `autorise: oui` (and, when the column is absent, the named ones, as before) | The approvals already live on the hub (#58); the backup gives the hub no power it did not have. Nothing it restores is written on the box. |
+
+**Deploy the hub before the app**: an older hub reads the archive, drops the new columns and
+`wifi.csv` when it rewrites it, and the phone's next backup sends them again once it is deployed.
+An older app reads a new archive (it ignores the columns and the file).
+
+Tests: `internal/backup/backup_test.go` (round trip, an older backup, the merge with a PC's
+backup), `mobilecore/backup_wifilock_test.go` (a reserved household restored on a new phone on the
+F6600P mock: state and approvals kept, the box not written at the import nor at the next
+listings; an older backup leaves a later « Rouvrir »; the `autorise` column decides).
+
 ## Milestones
 
 | | Content |

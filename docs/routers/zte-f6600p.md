@@ -27,7 +27,7 @@ the box. Locally nothing is refused on this ground.
 | `wifi_blocked` | read | yes | live write session 2026-11-27 (below), read-back of `WiFiUnblock` |
 | `wifi_unblock` | write | yes | live write session 2026-11-27 (below, W8) |
 | `wifi_block` | write | **no** | its rule and policy forms refused a phone live on 2026-11-27, but `WiFiBlock` itself did not run: the table was full (below); refused through the relay |
-| `wifi_lock` | read | **no** | the table size and the `Allow` mode measured live 2026-11-27 (below, W1–W4); `WiFiLockBox` itself not run live (#105) |
+| `wifi_lock` | read | **no** | the table size and the `Allow` mode measured live 2026-11-27 (below, W1–W4); `WiFiLockBox` itself not run live (#105); a read, so it runs through the relay too (#109) |
 | `wifi_lock_write` | write | **no** | the box's `Allow` behaviour measured live 2026-11-27 (below, W2–W4); `ApplyWiFiLock` / `SetWiFiMode` only run against the mock (#105); refused through the relay |
 | `admin_password_first` | write | **no** | page captured 2026-11-25, the change itself not run live (below) |
 

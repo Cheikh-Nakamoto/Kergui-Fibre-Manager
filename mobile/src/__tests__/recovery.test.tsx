@@ -377,3 +377,43 @@ test('the demo: Awa made co-owner, a wrong password refused, then the household 
   expect(mockAtHome).not.toHaveBeenCalled();
   expect(text()).not.toMatch(/prix|payer|paiement|FCFA/i);
 });
+
+// RFC-007 D10 (#110): a new phone is not authorised on a Wi-Fi reserved to
+// the house. The screen says the three ways in, in the app's words, with no
+// box jargon and nothing to pay.
+const waysText = () => texts(all('recovery-wifi-ways')[0]).join('\n');
+const WAYS = [
+  'Un co-propriétaire l’autorise depuis Kergui, sur son téléphone, même loin de la maison.',
+  'Un appareil branché à la box par un câble n’est jamais refusé',
+  '« Rouvrir avec le mot de passe »',
+];
+
+test('a new phone is told how to get into a Wi-Fi reserved to the house', async () => {
+  await newPhone();
+  expect(all('recovery-wifi-ways').length).toBeGreaterThan(0);
+  const said = waysText();
+  expect(said).toContain('Wi-Fi réservé à la maison ?');
+  for (const w of WAYS) expect(said).toContain(w);
+  expect(said).toContain('ne réserve jamais le Wi-Fi d’elle-même');
+  expect(said).not.toMatch(/Wi-Fi fermé|liste blanche|filtrage|inconnu|MAC|approuv|prix|payer|paiement|FCFA|pass\b/i);
+});
+
+test('once recovered, the new phone still sees the ways in; the owner’s own phone does not', async () => {
+  await newPhone();
+  await type('recovery-box-password', 'Sene-Gal-2026');
+  await press('recovery-home-submit');
+  expect(all('recovery-done').length).toBeGreaterThan(0);
+  expect(all('recovery-wifi-ways').length).toBeGreaterThan(0);
+
+  mockLoad.mockResolvedValue(ownerView());
+  await render();
+  expect(all('recovery-owner').length).toBeGreaterThan(0);
+  expect(all('recovery-wifi-ways')).toHaveLength(0);
+});
+
+test('the demo shows the ways in too', async () => {
+  useSession.setState({ session: { mode: 'demo' } } as never);
+  useDemoRemote.setState({ relay: 'PC du salon (démo)' });
+  await render();
+  for (const w of WAYS) expect(waysText()).toContain(w);
+});

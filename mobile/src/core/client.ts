@@ -265,7 +265,9 @@ export const api = {
    * on a PC — base64: the backup's names and notes win.
    */
   importBackup: (archive: string) =>
-    call<{ devices: number; named: number; usage: number }>('POST', '/api/import', { archive }),
+    call<{ devices: number; named: number; usage: number; approved?: number; wifi_reserved?: boolean }>('POST', '/api/import', {
+      archive,
+    }),
   /** The devices approved on this box (#58), and those not pushed to the hub yet. */
   approvals: () => call<{ macs: string[] | null; unsynced: string[] | null }>('GET', '/api/approvals').then((a) => ({
     macs: a?.macs ?? [],

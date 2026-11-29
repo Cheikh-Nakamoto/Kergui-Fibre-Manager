@@ -224,3 +224,138 @@ func TestMergeFoldsDuplicatesInOrder(t *testing.T) {
 		t.Fatalf("devices = %+v", got.Devices)
 	}
 }
+
+// The closed Wi-Fi in the backup (RFC-007 D10): the phone that runs it says
+// for each device whether it is authorised and « déconnecté du Wi-Fi », and
+// adds wifi.csv (reserved or not, the networks, since when). They read back
+// as written.
+func TestClosedWiFiRoundTrip(t *testing.T) {
+	since := time.Date(2026, 11, 27, 9, 30, 0, 0, time.UTC).Unix()
+	in := backup.Archive{
+		Devices: []backup.Device{
+			{MAC: "aa:bb:cc:00:00:01", Name: "Télé", Approved: backup.Yes, WiFiCut: backup.No},
+			{MAC: "aa:bb:cc:00:00:02", Approved: backup.No, WiFiCut: backup.Yes},
+		},
+		WiFi: &backup.WiFi{
+			Closed: true, HouseholdAPs: []string{"DEV.WIFI.AP1", "DEV.WIFI.AP5"}, VisitorAPs: []string{"DEV.WIFI.AP2"},
+			VisitorsClosed: false, Since: since,
+		},
+	}
+	raw, err := in.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := entries(t, raw)
+	wantDevices := "mac,nom,notes,premiere_vue,fabricant,hote,autorise,deconnecte_wifi\n" +
+		"aa:bb:cc:00:00:01,Télé,,,,,oui,non\n" +
+		"aa:bb:cc:00:00:02,,,,,,non,oui\n"
+	if got[backup.DevicesFile] != wantDevices {
+		t.Errorf("appareils.csv =\n%s\nwant\n%s", got[backup.DevicesFile], wantDevices)
+	}
+	wantWiFi := "reserve,reseaux_maison,reseaux_visiteurs,visiteurs_reserves,depuis\n" +
+		"oui,DEV.WIFI.AP1 DEV.WIFI.AP5,DEV.WIFI.AP2,non,2026-11-27T09:30:00Z\n"
+	if got[backup.WiFiFile] != wantWiFi {
+		t.Errorf("wifi.csv =\n%s\nwant\n%s", got[backup.WiFiFile], wantWiFi)
+	}
+	back := mustRead(t, raw)
+	if len(back.Devices) != 2 || back.Devices[0].Approved != backup.Yes || back.Devices[0].WiFiCut != backup.No ||
+		back.Devices[1].Approved != backup.No || back.Devices[1].WiFiCut != backup.Yes {
+		t.Fatalf("devices read back = %+v", back.Devices)
+	}
+	if w := back.WiFi; w == nil || !w.Closed || w.VisitorsClosed || w.Since != since ||
+		strings.Join(w.HouseholdAPs, " ") != "DEV.WIFI.AP1 DEV.WIFI.AP5" || strings.Join(w.VisitorAPs, " ") != "DEV.WIFI.AP2" {
+		t.Fatalf("wifi read back = %+v", back.WiFi)
+	}
+	again, err := back.Bytes()
+	if err != nil || !bytes.Equal(again, raw) {
+		t.Error("an archive with the closed Wi-Fi does not read and write back to itself")
+	}
+}
+
+// A backup made before the closed Wi-Fi (or by a PC, which does not run it)
+// knows nothing of it: the flags are unknown and there is no wifi.csv, and
+// it writes back as it was. A spreadsheet's « ; » save of the new columns
+// reads too.
+func TestOlderBackupKnowsNothingOfTheWiFi(t *testing.T) {
+	old := mustRead(t, zipOf(t, map[string]string{
+		"appareils.csv": "mac,nom,notes,premiere_vue,fabricant,hote\naa:bb:cc:00:00:01,Télé,,,,\n",
+		"conso.csv":     "mac,mois,octets\n",
+	}))
+	if d := old.Devices[0]; d.Approved != backup.Unknown || d.WiFiCut != backup.Unknown || old.WiFi != nil {
+		t.Fatalf("an older backup = %+v %+v", d, old.WiFi)
+	}
+	raw, err := old.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := entries(t, raw)
+	if _, ok := got[backup.WiFiFile]; ok || len(got) != 2 {
+		t.Fatalf("entries = %v, want the two files only", got)
+	}
+	if !strings.HasPrefix(got[backup.DevicesFile], "mac,nom,notes,premiere_vue,fabricant,hote\n") {
+		t.Fatalf("appareils.csv = %s", got[backup.DevicesFile])
+	}
+
+	saved := mustRead(t, zipOf(t, map[string]string{
+		"appareils.csv": "mac;nom;notes;premiere_vue;fabricant;hote;autorise;deconnecte_wifi\naa:bb:cc:00:00:01;Télé;;;;;OUI;\n",
+		"conso.csv":     "mac;mois;octets\n",
+		"wifi.csv":      "reserve;reseaux_maison;reseaux_visiteurs;visiteurs_reserves;depuis\nnon;;;;\n",
+	}))
+	if d := saved.Devices[0]; d.Approved != backup.Yes || d.WiFiCut != backup.Unknown {
+		t.Fatalf("a spreadsheet's save = %+v", d)
+	}
+	if saved.WiFi == nil || saved.WiFi.Closed || saved.WiFi.Since != 0 {
+		t.Fatalf("its wifi.csv = %+v", saved.WiFi)
+	}
+	if _, err := backup.Read(zipOf(t, map[string]string{
+		"appareils.csv": "mac,nom\n", "conso.csv": "mac,mois,octets\n", "wifi.csv": "nimporte,quoi\n",
+	})); !errors.Is(err, backup.ErrBadBackup) {
+		t.Fatalf("a wifi.csv that is not one: err = %v, want ErrBadBackup", err)
+	}
+}
+
+// On the hub (#88), the PC's backup comes in beside the phone's: it says
+// nothing of the closed Wi-Fi, which keeps what the phone sent. A flag the
+// incoming side knows wins; of two wifi.csv, the later change (depuis) wins.
+func TestMergeKeepsTheClosedWiFi(t *testing.T) {
+	early := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC).Unix()
+	late := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC).Unix()
+	phone := backup.Archive{
+		Devices: []backup.Device{
+			{MAC: "aa:bb:cc:00:00:01", Name: "Télé", Approved: backup.Yes, WiFiCut: backup.No},
+			{MAC: "aa:bb:cc:00:00:02", Approved: backup.No, WiFiCut: backup.Yes},
+		},
+		WiFi: &backup.WiFi{Closed: true, VisitorAPs: []string{"DEV.WIFI.AP2"}, Since: late},
+	}
+	pc := backup.Archive{Devices: []backup.Device{{MAC: "aa:bb:cc:00:00:01", Name: "Télé du salon"}, {MAC: "aa:bb:cc:00:00:02"}}}
+
+	got := backup.Merge(phone, pc)
+	if d := got.Devices[0]; d.Name != "Télé du salon" || d.Approved != backup.Yes || d.WiFiCut != backup.No {
+		t.Fatalf("device 1 after the PC's backup = %+v", d)
+	}
+	if d := got.Devices[1]; d.Approved != backup.No || d.WiFiCut != backup.Yes {
+		t.Fatalf("device 2 after the PC's backup = %+v", d)
+	}
+	if got.WiFi == nil || !got.WiFi.Closed || got.WiFi.Since != late {
+		t.Fatalf("wifi after the PC's backup = %+v", got.WiFi)
+	}
+	if got := backup.Merge(pc, phone); got.WiFi == nil || !got.WiFi.Closed || got.Devices[1].WiFiCut != backup.Yes {
+		t.Fatalf("the phone's backup on top of the PC's = %+v %+v", got.Devices, got.WiFi)
+	}
+
+	older := backup.Archive{
+		Devices: []backup.Device{{MAC: "aa:bb:cc:00:00:02", Approved: backup.Yes, WiFiCut: backup.No}},
+		WiFi:    &backup.WiFi{Closed: false, Since: early},
+	}
+	got = backup.Merge(phone, older)
+	if got.WiFi == nil || !got.WiFi.Closed || got.WiFi.Since != late {
+		t.Fatalf("an older wifi.csv replaced a later one: %+v", got.WiFi)
+	}
+	if d := got.Devices[1]; d.Approved != backup.Yes || d.WiFiCut != backup.No {
+		t.Fatalf("the incoming flags did not win: %+v", d)
+	}
+	newer := backup.Archive{WiFi: &backup.WiFi{Closed: false, Since: late + 60}}
+	if got := backup.Merge(phone, newer); got.WiFi == nil || got.WiFi.Closed {
+		t.Fatalf("a later wifi.csv did not win: %+v", got.WiFi)
+	}
+}

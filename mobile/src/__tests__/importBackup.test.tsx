@@ -65,6 +65,25 @@ test('the picked zip is sent to the core and the result is said', async () => {
   expect(Alert.alert).toHaveBeenCalledWith('', expect.stringContaining('98 appareils, dont 34 nommés'));
 });
 
+// RFC-007 D10 (#110): a backup that says the Wi-Fi was reserved never
+// reserves it by itself; the household is told where to look.
+test('a backup of a reserved Wi-Fi says Kergui did not reserve it by itself', async () => {
+  mockPick.mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///cache/k.zip', name: 'kergui-sauvegarde.zip' }] });
+  mockConfirm.mockResolvedValue(true);
+  request.mockResolvedValue({
+    status: 200,
+    body: JSON.stringify({ devices: 9, named: 4, usage: 2, approved: 6, wifi_reserved: true }),
+  });
+  await press('settings-import-backup');
+  expect(Alert.alert).toHaveBeenCalledWith('', expect.stringContaining('9 appareils, dont 4 nommés'));
+  expect(Alert.alert).toHaveBeenCalledWith('', expect.stringContaining('Kergui ne le réserve pas de lui-même'));
+
+  (Alert.alert as jest.Mock).mockClear();
+  request.mockResolvedValue({ status: 200, body: JSON.stringify({ devices: 9, named: 4, usage: 2 }) });
+  await press('settings-import-backup');
+  expect(Alert.alert).toHaveBeenCalledWith('', expect.not.stringContaining('réserv'));
+});
+
 test('nothing is sent when the household cancels', async () => {
   mockPick.mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///cache/k.zip', name: 'k.zip' }] });
   mockConfirm.mockResolvedValue(false);

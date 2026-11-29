@@ -36,12 +36,17 @@ Three facts from the code shape the design:
 
 | Tier | Price | Features |
 |---|---|---|
-| **Free** | 0 | Connect to the box, device list, local rename, journal, new-device alerts, **current-month consumption**, turning a network back **on**, every "give access back" action (unblock, restore Wi-Fi access) |
-| **Basic** | 650 F / 30 days | Free + block, cut Wi-Fi access |
-| **Max** | 2 000 F / 30 days | Basic + consumption history, monthly consumption filter per device, SSID management (turn off, rename), Wi-Fi password change, auto-reject of unaccepted devices after 15 min |
+| **Free** | 0 | Connect to the box, device list, local rename, journal, new-device alerts, **current-month consumption**, turning a network back **on**, every "give access back" action (unblock, restore Wi-Fi access, authorise a device, reopen a reserved Wi-Fi: `wifi_unlock`) |
+| **Basic** | 650 F / 30 days | Free + block, cut Wi-Fi access (« Le déconnecter aussi du Wi-Fi », `cut_wifi_access`) |
+| **Max** | 2 000 F / 30 days | Basic + consumption history, monthly consumption filter per device, SSID management (turn off, rename), Wi-Fi password change, auto-reject of unaccepted devices after 15 min, **the Wi-Fi reserved to the household** (`wifi_lock`: reserve it, « Ajouter un appareil (5 min) » and « Encore 5 min », RFC-007 D8) |
 
 Max is a superset of Basic. Alerts and the current month's consumption stay free: they create the
 need to block, so they drive conversion. Anything that **gives access back** is free forever.
+
+The reserved Wi-Fi (RFC-007 D8) follows the same rule: a pass that lapses while the Wi-Fi is
+reserved changes nothing on the box; the household still authorises, unblocks and reopens it for
+free; only reserving it again needs Max. In the app, a locked « Réserver mon Wi-Fi à la maison »
+shows the app's neutral sentence and opens nothing: no offer, price or link.
 
 ### Passes, not recurring billing
 
@@ -199,8 +204,17 @@ Enabled from Settings.
 - The phone running the app is **always excluded** (its own MAC or IP), so the user never cuts
   themself off.
 - A new device is accepted when it is **approved from its alert notification** or **renamed** by the
-  user. If neither happens within **15 min** (fixed), it is refused at the **Wi-Fi access control**
-  (`port.WiFiAccessControl`), not the firewall MAC filter.
+  user. If neither happens within **15 min** (fixed), it is refused with a **firewall** rule
+  (« Couper internet », the box's MAC filter in `Discard`), no longer at the Wi-Fi access control
+  (amended by RFC-007 D5: a Wi-Fi deny list never stops growing and the box holds few rules; the
+  firewall list is purged of the devices not seen for 30 days, D6). Its refusal shows as
+  « Bloqué » like a hand block, and « Débloquer » gives the access back, free.
+- **Paused while the Wi-Fi is reserved** (RFC-007 D5, `AutoReject.paused`): with the household's
+  Wi-Fi reserved, a device nobody authorised cannot join anyway, so the rule has nothing to do and
+  writes nothing; its screen (`auto-reject.tsx`) says « En pause : votre Wi-Fi est réservé à la
+  maison ». It runs again once the Wi-Fi is reopened. An intent that cannot be read pauses it too
+  (it only ever cuts). A device is approved by itself after 15 minutes only while the Wi-Fi is
+  open (RFC-007 D1).
 - Every automatic refusal is written to the journal ("auto : non accepté") and raises a
   notification that opens the device sheet. Restoring its access is free.
 - **Who enforces it**: the RFC-005 relay agent when it has sent a heartbeat to the hub in the last

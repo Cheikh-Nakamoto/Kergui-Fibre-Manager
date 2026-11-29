@@ -80,6 +80,7 @@ appId: org.kergui.app
 - runFlow: delegation-steps.yaml
 - runFlow: recovery-discovery-steps.yaml
 - runFlow: recovery-steps.yaml
+- runFlow: recovery-wifi-steps.yaml
 - runFlow: whatsapp-steps.yaml
 - runFlow: relay-names-steps.yaml
 - runFlow: device-approval-steps.yaml

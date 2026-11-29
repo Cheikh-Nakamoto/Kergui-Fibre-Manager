@@ -72,6 +72,7 @@ export const offers: Offer[] = [
       'Historique de consommation par appareil',
       'Gérer vos réseaux Wi-Fi : éteindre, renommer, changer le mot de passe',
       'Rejet automatique des appareils non autorisés après 15 minutes',
+      'Wi-Fi réservé à la maison : seuls vos appareils entrent',
     ],
   },
 ];
@@ -88,6 +89,10 @@ export const faq: { q: string; a: string }[] = [
   {
     q: 'Comment fonctionnent les alertes WhatsApp ?',
     a: 'Vous écrivez d’abord au numéro Kergui pour les activer. Ensuite, dès qu’un appareil que vous n’avez pas autorisé rejoint votre Wi-Fi, vous recevez un message. Répondez « 1 » pour le bloquer, « OK » pour l’autoriser, ou STOP pour ne plus rien recevoir.',
+  },
+  {
+    q: 'Que veut dire « Wi-Fi réservé à la maison » ?',
+    a: 'Votre box ne laisse entrer que les appareils que vous avez autorisés dans Kergui. Quelqu’un qui connaît le mot de passe, ou qui a scanné un QR code partagé, ne peut plus se connecter. Pour un visiteur, touchez « Ajouter un appareil » : le Wi-Fi s’ouvre 5 minutes, puis se referme tout seul. Vous pouvez toujours rouvrir le Wi-Fi avec le mot de passe, même à la fin d’un pass. Un nouveau téléphone n’est pas encore autorisé : un co-propriétaire l’autorise depuis son téléphone, même loin de la maison, ou un autre téléphone déjà autorisé rouvre le Wi-Fi. Un appareil branché à la box par un câble n’est jamais refusé.',
   },
   {
     q: 'Puis-je gérer ma box quand je ne suis pas à la maison ?',

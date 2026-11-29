@@ -20,10 +20,32 @@ Base path: `/api`. Bodies and responses are JSON.
 | `PATCH /api/devices/{mac}` | `{custom_name}` | `{mac,custom_name}` | Local rename, stamped with the time of the edit (`LabelAt` in `GET /api/devices`) |
 | `GET /api/labels` | — | `{labels:[{mac,name,notes,at}]}` | The household's names and notes, with when each was set (#95). Never touches the box |
 | `POST /api/labels` | `{labels:[{mac,name?,notes?,at}]}` | `{changed:[mac]}` | Labels made elsewhere (the owner's phone, the relay): each one replaces the stored label only if its `at` is later (last write wins); a missing `name`/`notes` is left as is; an unknown device is added offline. `400` for an unknown field, a bad MAC, a missing `at`, more than 2000 labels or a text over 500 characters. On the relay's allow-list (owner or control delegation) |
-| `POST /api/devices/{mac}/block` | — | `{mac,status:"blocked"}` | Write; gated by `WriteReady` (UNVERIFIED on hardware) |
+| `POST /api/devices/{mac}/block` | `{cut_wifi?}` | `{mac,status:"blocked",cut_wifi}` | Write; gated by `WriteReady` (UNVERIFIED on hardware). `cut_wifi:true` (« Le déconnecter aussi du Wi-Fi », Basic) also refuses it at the Wi-Fi and keeps the flag; while the Wi-Fi is reserved a block also takes the device off the allow list (RFC-007 D5) |
 | `POST /api/devices/{mac}/unblock` | — | `{mac,status:"unblocked"}` | Write; gated by `WriteReady` (UNVERIFIED on hardware) |
 | `GET /api/wifi/ssids` | — | `WiFiSSID[]` | Every Wi-Fi network of the router, enabled or not |
 | `PATCH /api/wifi/ssids/{id}` | `{enabled?,name?,password?,hidden?}` | `WiFiSSID` | Switch a network on/off, rename it, set its WPA password; `400` for a locked network or the last enabled one |
+| `GET /api/wifi/lock` | — | `WiFiLockStatus` | The reserved Wi-Fi (RFC-007): the box's state and the household's intent. A read; an add window past its deadline is closed again first |
+| `POST /api/wifi/lock/close` | `{preview?,visitor_aps?,visitors_closed?}` | `WiFiLockPreview` (`closed:true`) | « Réserver mon Wi-Fi à la maison », Max (`wifi_lock`); `preview:true` writes nothing and is free. `409 self_lockout` (reason `allow_list`) before any write when neither this device nor a relay would be left in; `409 access_list_full` (« liste pleine ») with `{kind,limit,used}`. Through the relay, `409 relay_unknown` while the relay does not know its own address |
+| `POST /api/wifi/lock/open` | — | `{open:true,restoring:[mac]}` | « Rouvrir avec le mot de passe », free even with a lapsed pass (`wifi_unlock`); the refusals of the devices « déconnectés du Wi-Fi » are written back in the background (`restoring`) |
+| `POST /api/wifi/lock/window` | `{action:"open"\|"extend"\|"close"}` | `{action,window}` | The add window: open (5 min) and extend (« Encore 5 min », 15 min in all) need Max; close (« Refermer maintenant ») is free |
+| `POST /api/wifi/lock/admit` · `withdraw` · `reclose` | `{mac}` · `{mac}` · `{aps}` | `{mac,admitted}` · `{mac,withdrawn}` · `{reclosed}` | The relay's own calls (#109): one address added to or taken off the allow list, every other rule kept; the signed window's networks closed again at its deadline. Never on the relay's allow-list |
+
+The reserved Wi-Fi routes are served by the phone's core and by a phone relay. `kergui serve` does
+not wire the use case yet: on it they answer `501`.
+
+### The phone's core only
+
+Served by `mobilecore` on top of the routes above (the app, the phone relay), not by `kergui serve`.
+
+| Method & path | Body | Success | Notes |
+|---|---|---|---|
+| `GET /api/approvals` | — | `{macs,unsynced}` | The devices the household authorised on this box (« Autorisé », #58) |
+| `PUT /api/approvals/{mac}` · `DELETE` | — | `{mac,approved}` | « Autoriser » / « À vérifier »; while the Wi-Fi is reserved they write the allow list (Autoriser free, « À vérifier » Basic); never « À vérifier » on this phone then (`409 self_lockout`) |
+| `PUT /api/approvals` | `{macs}` | `{macs,unsynced}` | The hub's list replaces this one, all synced |
+| `GET` · `PUT /api/relay-devices` | — · `{macs}` | `{macs}` | The household's relays on this box, always in the allow list |
+| `GET` · `PUT /api/owner-devices` | — · `{macs,tenantId?}` | `{macs}` | The owner’s phones as the hub lists them (for the box, or a household with `tenantId`), always in the allow list |
+| `GET /api/export` | — | `{archive,name,boxId}` | The household's backup, a zip in base64: `appareils.csv` (with `autorise`, `deconnecte_wifi`), `conso.csv`, and `wifi.csv` once the Wi-Fi was ever reserved (RFC-007 D10). Never the box's password |
+| `POST /api/import` | `{archive}` | `{devices,named,usage,approved,wifi_reserved}` | Applies a backup to this box: names and notes win, the devices marked authorised (or named, in a backup that does not say) are authorised, the « déconnecté du Wi-Fi » flags set, the reservation taken when later than this phone's. **Never writes the box**: `wifi_reserved:true` means the backup says reserved; if the box is open, `GET /api/wifi/lock` says `found_open`. `400 bad_backup` |
 
 ## Status codes
 
@@ -60,6 +82,16 @@ The password is write-only: it is never returned.
 
 `InspectReport`: `Info (RouterInfo), Meta (adapter + endpoint table with per-row
 Verified flags), AuthOK, DeviceCount, AccessRuleCount, Warnings[]`.
+
+`WiFiLockStatus`: `state` (`open`, `closed`, `window`, `busy`: what the button shows),
+`aps[] {id,band,name,mode,visitors}`, `household_aps`, `visitor_aps`, `visitors_closed`,
+`window {until,minutes_left,can_extend}`, `allowed`, `places`, `places_known`, `found_open`
+(reserved by the household, open on the box without a window: kergui never closes it by itself),
+`intended` (the household reserved it), `since`, `cut` (the devices « déconnectés du Wi-Fi »).
+
+`WiFiLockPreview`: `household_aps`, `visitor_aps`, `closed_aps`, `visitors_closed`, `devices`
+(authorised), `always` (this device, the relays, the owner's phones), `relays`, `self`,
+`self_private` (this phone's address may change), `places`, `places_known`, `full`, `closed`.
 
 ## Examples
 

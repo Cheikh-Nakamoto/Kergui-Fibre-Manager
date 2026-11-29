@@ -1,0 +1,62 @@
+# A new phone on a Wi-Fi reserved to the house (RFC-007 D10, #110). From
+# Réglages, « Téléphone perdu » says, under « Wi-Fi réservé à la maison ? »,
+# the three ways in: a co-owner authorises it from Kergui, even away; a
+# device plugged into the box by a cable is never refused; « Rouvrir avec le
+# mot de passe » from another authorised phone. The backup never reserves the
+# Wi-Fi by itself. Nothing is tapped there. Starts in Réglages
+# (recovery-steps.yaml ends there) or on any tab; back to Réglages.
+appId: org.kergui.app
+---
+- runFlow:
+    when:
+      notVisible:
+        id: tab-settings
+    commands:
+      - back
+- scrollUntilVisible:
+    element:
+      id: tab-settings
+    direction: DOWN
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: settings-recovery
+    direction: DOWN
+- tapOn:
+    id: settings-recovery
+- extendedWaitUntil:
+    visible:
+      id: recovery-coowners
+    timeout: 10000
+    label: "Téléphone perdu"
+- scrollUntilVisible:
+    element: "Wi-Fi réservé à la maison \\?"
+    direction: DOWN
+    timeout: 10000
+    label: "The ways into a reserved Wi-Fi"
+- scrollUntilVisible:
+    element: "Un co-propriétaire l.autorise depuis Kergui.*"
+    direction: DOWN
+- scrollUntilVisible:
+    element: "Avec un câble"
+    direction: DOWN
+- scrollUntilVisible:
+    element: "Un appareil branché à la box par un câble n.est jamais refusé.*"
+    direction: DOWN
+- scrollUntilVisible:
+    element: "Depuis un appareil autorisé"
+    direction: DOWN
+- scrollUntilVisible:
+    element: ".*« Rouvrir avec le mot de passe ».*"
+    direction: DOWN
+- scrollUntilVisible:
+    element: ".*ne réserve jamais le Wi-Fi d.elle-même.*"
+    direction: DOWN
+- assertNotVisible: ".*FCFA.*"
+- back
+- extendedWaitUntil:
+    visible:
+      id: settings-recovery
+    timeout: 10000
+    label: "Back in Réglages"

@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   HelperText,
+  Icon,
   List,
   Text,
   TextInput,
@@ -16,6 +17,7 @@ import {
   type FoundRelays,
 } from "../core/recovery";
 import { hubErrorMessage, noteError, t } from "../i18n";
+import type { MessageKey } from "../i18n/fr";
 import type { MemberRole } from "../licensing/api";
 import { GoTo } from "./GoTo";
 import { KCard } from "./KCard";
@@ -347,6 +349,42 @@ export function AtHomeSection({ busy, find, onRecover }: AtHomeProps) {
   );
 }
 
+const WIFI_WAYS: { icon: string; title: MessageKey; text: MessageKey }[] = [
+  { icon: "account-key", title: "recovery.wifiCoOwnerTitle", text: "recovery.wifiCoOwner" },
+  { icon: "ethernet-cable", title: "recovery.wifiCableTitle", text: "recovery.wifiCable" },
+  { icon: "lock-open-variant-outline", title: "recovery.wifiReopenTitle", text: "recovery.wifiReopen" },
+];
+
+/**
+ * A new phone is not authorised on a Wi-Fi reserved to the house (RFC-007
+ * D10): the three ways in. Nothing to tap: each is done elsewhere.
+ */
+export function WiFiWaysIn() {
+  return (
+    <List.Section
+      titleStyle={fontStyles.display}
+      title={t("recovery.wifiTitle")}
+      testID="recovery-wifi-ways"
+    >
+      <View style={[styles.pad, styles.ways]}>
+        <Muted variant="bodyMedium">{t("recovery.wifiHint")}</Muted>
+        {WIFI_WAYS.map((w) => (
+          <View key={w.title} style={styles.way}>
+            <Icon source={w.icon} size={24} />
+            <View style={styles.flexGap}>
+              <Text variant="titleSmall" accessibilityRole="header">
+                {t(w.title)}
+              </Text>
+              <Text variant="bodyMedium">{t(w.text)}</Text>
+            </View>
+          </View>
+        ))}
+        <Muted variant="bodySmall">{t("recovery.wifiBackup")}</Muted>
+      </View>
+    </List.Section>
+  );
+}
+
 /** The household is this phone's now. */
 export function RecoveredNotice() {
   return (
@@ -368,5 +406,8 @@ const styles = StyleSheet.create({
   go: { gap: 8 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 },
   flex: { flex: 1 },
+  flexGap: { flex: 1, gap: 4 },
+  ways: { gap: 12 },
+  way: { flexDirection: "row", gap: 12, alignItems: "flex-start" },
   done: { paddingHorizontal: 16, fontFamily: fontFamilies.body.semibold },
 });

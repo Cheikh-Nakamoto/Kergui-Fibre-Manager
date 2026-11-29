@@ -359,9 +359,27 @@ authorise, unblock and open. Only closing again needs Max.
   - a co-owner authorises it from their app (also from away, D9);
   - plug a device in by cable and open the Wi-Fi;
   - « Ouvrir mon Wi-Fi » from any authorised device.
+
+  Done (#110): « Wi-Fi réservé à la maison ? » (`ui/Recovery.tsx`, `WiFiWaysIn`), on the new
+  phone's screen, after the household is recovered, and in the demo, in the app's words
+  (« Rouvrir avec le mot de passe »). Maestro: `recovery-wifi-steps.yaml`.
 - The household backup (`mobilecore/backup.go`) keeps the open/closed intent, the visitors' APs,
   the « déconnecté du Wi-Fi » flags and the approvals (it already restores named devices as
   approved). Restoring never closes the box by itself.
+  - **Done (#110).** `appareils.csv` gains two columns, `autorise` and `deconnecte_wifi` (`oui` /
+    `non`), and the archive a third file, `wifi.csv` (`reserve`, `reseaux_maison`,
+    `reseaux_visiteurs`, `visiteurs_reserves`, `depuis`). Only the phone's core writes them
+    (`internal/backup`, `sqlite.ExportArchive`); a PC's export and an older backup have neither, so
+    the flags are unknown there and the old rule holds (a named device is authorised).
+  - The import authorises the devices marked `oui`, sets the « déconnecté du Wi-Fi » flags marked
+    `oui` (it never clears one), and takes the reservation only when it is later (`depuis`) than
+    this phone's own and no add window runs here. It writes the intent, never the box, and never a
+    window: a Wi-Fi the backup says reserved and the box says open is « trouvé ouvert » (D4's
+    Tick never closes it), and the household reserves it again by hand. The answer says
+    `wifi_reserved`.
+  - On the hub (#88), `backup.Merge`: a flag the incoming archive knows wins, an unknown one
+    leaves the stored; of two `wifi.csv` the later `depuis` wins; the PC relay's daily backup
+    therefore never erases what the phone sent.
 - **Phones on a private address.** An address that changes means the phone is refused at home.
   - The device sheet shows « Adresse privée : peut changer » under the name of any device whose
     address is locally administered (bit `0x02` of the first octet).

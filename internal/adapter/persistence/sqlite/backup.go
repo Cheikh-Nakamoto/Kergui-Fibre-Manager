@@ -19,7 +19,9 @@ import (
 //
 // The box's password and the vault never go in it. The format, its reading
 // and the import's merge rules live in internal/backup, shared with the hub
-// (issue #88). The export reads only the columns every schema version has,
+// (issue #88). The closed Wi-Fi's part of it (approvals, « déconnecté du
+// Wi-Fi », wifi.csv) is added by the phone's core, which runs it (RFC-007
+// D10): a PC's export has none. The export reads only the columns every schema version has,
 // so a database from an older kergui works.
 
 // BackupFile names the two entries of the archive.
@@ -38,6 +40,17 @@ type ImportResult struct {
 	Usage   int `json:"usage"`   // monthly figures written
 	// NamedMACs are the devices the backup gave a name, canonical lower-case.
 	NamedMACs []string `json:"-"`
+	// ApprovedMACs are the devices the backup says are authorised
+	// (« autorise »: oui), or, in a backup that does not say (older, or a
+	// PC's), the named ones, as a name given in the app authorises
+	// (RFC-007 D10). Canonical lower-case. The host records them.
+	ApprovedMACs []string `json:"-"`
+	// CutMACs are the devices the backup says are « déconnectés du Wi-Fi »;
+	// the import sets their flag (RFC-007 D5), never writes the box.
+	CutMACs []string `json:"-"`
+	// WiFi is the backup's closed Wi-Fi (wifi.csv), nil when it has none:
+	// the host decides whether it replaces its own (mobilecore).
+	WiFi *backup.WiFi `json:"-"`
 }
 
 type backupDevice struct {
@@ -54,17 +67,29 @@ type backupDevice struct {
 // backup archive. A device known under several routers appears once: the
 // most recently seen record, with its earliest first sighting.
 func ExportBackup(ctx context.Context, db *DB) ([]byte, error) {
+	a, err := ExportArchive(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	return a.Bytes()
+}
+
+// ExportArchive is ExportBackup before it is written, so a host that runs
+// the closed Wi-Fi (the phone's core) adds what only it knows: the approvals
+// and the household's reservation (RFC-007 D10). Its devices' closed-Wi-Fi
+// flags are Unknown.
+func ExportArchive(ctx context.Context, db *DB) (backup.Archive, error) {
 	rows, err := db.sql.QueryContext(ctx,
 		`SELECT mac, custom_name, notes, first_seen, vendor, hostname, last_seen FROM devices`)
 	if err != nil {
-		return nil, fmt.Errorf("export devices: %w", err)
+		return backup.Archive{}, fmt.Errorf("export devices: %w", err)
 	}
 	byMAC := map[string]backupDevice{}
 	for rows.Next() {
 		var d backupDevice
 		if err := rows.Scan(&d.mac, &d.name, &d.notes, &d.firstSeen, &d.vendor, &d.hostname, &d.lastSeen); err != nil {
 			rows.Close()
-			return nil, err
+			return backup.Archive{}, err
 		}
 		m, err := domain.ParseMAC(d.mac)
 		if err != nil {
@@ -89,12 +114,12 @@ func ExportBackup(ctx context.Context, db *DB) ([]byte, error) {
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return backup.Archive{}, err
 	}
 
 	urows, err := db.sql.QueryContext(ctx, `SELECT mac, period, bytes FROM usage`)
 	if err != nil {
-		return nil, fmt.Errorf("export usage: %w", err)
+		return backup.Archive{}, fmt.Errorf("export usage: %w", err)
 	}
 	usage := map[[2]string]int64{}
 	for urows.Next() {
@@ -102,7 +127,7 @@ func ExportBackup(ctx context.Context, db *DB) ([]byte, error) {
 		var n int64
 		if err := urows.Scan(&mac, &period, &n); err != nil {
 			urows.Close()
-			return nil, err
+			return backup.Archive{}, err
 		}
 		m, err := domain.ParseMAC(mac)
 		if err != nil {
@@ -115,7 +140,7 @@ func ExportBackup(ctx context.Context, db *DB) ([]byte, error) {
 	}
 	urows.Close()
 	if err := urows.Err(); err != nil {
-		return nil, err
+		return backup.Archive{}, err
 	}
 
 	var out backup.Archive
@@ -127,7 +152,7 @@ func ExportBackup(ctx context.Context, db *DB) ([]byte, error) {
 	for k, n := range usage {
 		out.Usage = append(out.Usage, backup.Usage{MAC: k[0], Month: k[1], Bytes: n})
 	}
-	return out.Bytes()
+	return out, nil
 }
 
 // ImportBackup applies a backup archive to one router (the box the app is
@@ -175,11 +200,19 @@ ON CONFLICT(router_id, mac) DO UPDATE SET
 			return ImportResult{}, fmt.Errorf("import %s: %w", mac, err)
 		}
 		res.Devices++
+		lower := strings.ToLower(mac)
 		if d.Name != "" {
 			res.Named++
-			res.NamedMACs = append(res.NamedMACs, strings.ToLower(mac))
+			res.NamedMACs = append(res.NamedMACs, lower)
+		}
+		if d.Approved == backup.Yes || d.Approved == backup.Unknown && d.Name != "" {
+			res.ApprovedMACs = append(res.ApprovedMACs, lower)
+		}
+		if d.WiFiCut == backup.Yes {
+			res.CutMACs = append(res.CutMACs, lower)
 		}
 	}
+	res.WiFi = in.WiFi
 	for _, u := range in.Usage {
 		m, err := domain.ParseMAC(u.MAC)
 		if err != nil {
