@@ -207,6 +207,11 @@ async function localDevices(): Promise<DevicesView> {
   // The owner's phones (#87), so the core marks them Owner. Best effort.
   await ownerDevices.sync().catch(() => undefined);
   const devices = markApproved(await api.devices(), approved);
+  // Reading the list may have approved devices (the owner rule: the ones
+  // already there, the ones there for 15 min): they go to the hub now, not at
+  // the next read, which may come only once the phone is away (#141).
+  // Cheap when there is nothing to send.
+  void approvals.sync().catch(() => undefined);
   // On the owner's phone, the MAC the core found it under goes to the hub.
   void ownerDevices.declare(devices);
   // Best effort: an alert that cannot be raised must not hide the list,
@@ -256,7 +261,9 @@ export function useDevicesView() {
       const named = await labelSync
         .view(h, { agentId: r.relay.agentId ?? r.agentId ?? null, asOf: r.asOf, devices: r.devices })
         .catch(() => r.devices);
-      const devices = markApproved(named, await approvals.sync({ remote: true }).catch(() => null));
+      // The owner's phone first sends what its core approved at home and
+      // did not send yet (#141): the same authorisations as at home.
+      const devices = markApproved(named, await approvals.sync({ remote: true, push: !h.member }).catch(() => null));
       await checkNewDevices(devices).catch(() => 0);
       return { devices, remote: { asOf: r.asOf, relay: r.relay } };
     },

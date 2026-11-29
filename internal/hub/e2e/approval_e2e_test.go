@@ -9,10 +9,11 @@ import (
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/mockrouter"
 )
 
-// TestE2E_NonApprovedDeviceAlertsOnEveryArrival is issue #58 end to end: a
-// device nobody approved alerts when it joins, again when it leaves and
-// comes back, and never again once the household approved it.
-func TestE2E_NonApprovedDeviceAlertsOnEveryArrival(t *testing.T) {
+// TestE2E_ADeviceAlertsOnlyOnItsFirstSighting is issue #141 end to end
+// (superseding #58's alert on every arrival): a device nobody has seen
+// alerts when it joins; once in the household's inventory it is known, and
+// leaving and coming back rings nothing, approved or not.
+func TestE2E_ADeviceAlertsOnlyOnItsFirstSighting(t *testing.T) {
 	w := newWorld(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -27,18 +28,19 @@ func TestE2E_NonApprovedDeviceAlertsOnEveryArrival(t *testing.T) {
 	const guest = "aa:11:22:33:44:55"
 	visitor := mockrouter.Station{MAC: guest, Hostname: "Invite-Tel", IP: "192.168.1.77", AP: "DEV.WIFI.AP1"}
 
-	// First arrival.
+	// First sighting: the one alert.
 	w.box.Join(visitor)
 	waitForEventCount(t, w.owner.tenantID, 1)
 
-	// It leaves (the box keeps its lease, unassociated), then comes back.
+	// It leaves (the box keeps its lease, unassociated), then comes back:
+	// known, nothing rings, although nobody approved it.
 	w.box.Leave(guest)
 	waitForAssociated(t, w, guest, false)
 	w.box.Join(visitor)
-	waitForEventCount(t, w.owner.tenantID, 2)
+	waitForAssociated(t, w, guest, true)
 
-	// The household approves it: « Approuver » in the app, the same notion
-	// as a « 2 » on WhatsApp.
+	// The household approves it all the same: « Autoriser » in the app,
+	// the same notion as « OK » on WhatsApp. The inventory lists it.
 	if status, body := w.owner.call(http.MethodPut, w.owner.tenantPath("router/approvals/"+guest), nil); status != http.StatusOK {
 		t.Fatalf("approve: %d %v", status, body)
 	}
@@ -47,18 +49,18 @@ func TestE2E_NonApprovedDeviceAlertsOnEveryArrival(t *testing.T) {
 	} else if approved, _ := body["approved"].([]any); len(approved) != 1 {
 		t.Fatalf("the inventory lists %d approvals, want the guest's: %v", len(approved), body["approved"])
 	}
-
 	w.box.Leave(guest)
 	waitForAssociated(t, w, guest, false)
 	w.box.Join(visitor)
 	waitForAssociated(t, w, guest, true)
+
 	// Give the sweep more than one window to be sure nothing was opened.
 	time.Sleep(2 * time.Second)
-	if n := len(currentEvents(t, w.owner.tenantID)); n != 2 {
-		t.Fatalf("got %d alerts, want the 2 from before the approval", n)
+	if n := len(currentEvents(t, w.owner.tenantID)); n != 1 {
+		t.Fatalf("got %d alerts, want the one of the first sighting", n)
 	}
-	if n := countRows(t, `SELECT count(*) FROM hub_inventory_windows WHERE tenant_id = $1`, w.owner.tenantID); n != 2 {
-		t.Fatalf("got %d alert windows, want 2", n)
+	if n := countRows(t, `SELECT count(*) FROM hub_inventory_windows WHERE tenant_id = $1`, w.owner.tenantID); n != 1 {
+		t.Fatalf("got %d alert windows, want 1", n)
 	}
 }
 

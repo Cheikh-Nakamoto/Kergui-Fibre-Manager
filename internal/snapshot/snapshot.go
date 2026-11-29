@@ -39,6 +39,13 @@ type Observations struct {
 	// uses them, but it knows they carry no lease and no radio.
 	Degraded bool                   `json:"degraded,omitempty"`
 	Hosts    []port.ObservationView `json:"hosts"`
+	// Names are the household's names for its devices, by MAC, as the relay
+	// keeps them (#95): what the owner called each one, only those that have
+	// a name. The hub calls a device by that name in its alerts instead of a
+	// guess from the host name (#141). A relay of #141 always sends the
+	// field, empty when nobody named anything; one older than that sends
+	// none, and the hub keeps the names it had.
+	Names map[string]string `json:"names"`
 }
 
 // SSIDs is the body of an SSID snapshot. Passwords are never in it: the

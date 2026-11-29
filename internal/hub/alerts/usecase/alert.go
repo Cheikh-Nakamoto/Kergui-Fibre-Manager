@@ -220,9 +220,10 @@ func PushTitle(alert domain.Alert) string {
 // ComposeAlert writes the WhatsApp message.
 //
 // It is French, short, and says what to answer. The audience is
-// non-technical (RFC-005 C3), so each device is named by what it probably
-// is and when it arrived (DeviceLabel), never by an address; the MAC stays
-// in the alert for the audit trail.
+// non-technical (RFC-005 C3), so each device is named by the name the
+// household gave it (#141), else by what it probably is, and when it arrived
+// (DeviceLabel), never by an address; the MAC stays in the alert for the
+// audit trail.
 //
 // One answer has one meaning, whatever the alert (audit C2): a number is the
 // device to block, « OK » authorises. A person who learned « OK » on an
@@ -257,7 +258,11 @@ func ComposePush(alert domain.Alert) string {
 	for _, d := range alert.Devices {
 		n := nameOf(d)
 		n.at = "" // one time for all is the notification's own
-		names = append(names, lowerFirst(n.indefinite()))
+		if n.own {
+			names = append(names, n.indefinite()) // the household's spelling
+		} else {
+			names = append(names, lowerFirst(n.indefinite()))
+		}
 	}
 	return fmt.Sprintf("%d appareils viennent de rejoindre votre Wi-Fi : %s. Ouvrez pour les autoriser ou les bloquer.",
 		len(alert.Devices), strings.Join(names, ", "))

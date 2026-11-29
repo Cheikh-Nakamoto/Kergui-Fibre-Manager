@@ -287,10 +287,12 @@ func arrivals(t *testing.T, inv domain.Snapshot, at time.Time, hosts ...port.Obs
 	return settle(inv, ch), macs
 }
 
-// TestDiff_NonApprovedDeviceAlertsOnEveryArrival is issue #58: a device
-// nobody approved alerts the first time, again when it comes back after
-// leaving, never while it stays, and never once approved.
-func TestDiff_NonApprovedDeviceAlertsOnEveryArrival(t *testing.T) {
+// TestDiff_KnownAddressNeverAlertsAgain is issue #141 (superseding #58 on
+// the hub): an alert goes out only for an address the household's inventory
+// has never seen. A device that leaves and comes back — the owner's family
+// at home every evening, a guest who already got one alert — is not news,
+// approved or not.
+func TestDiff_KnownAddressNeverAlertsAgain(t *testing.T) {
 	const guest = "ac:bb:cc:00:00:99"
 	home := func(at time.Time) port.ObservationView {
 		return host("ac:bb:cc:00:00:11", "Phone-Salon", "192.168.1.10", at)
@@ -304,7 +306,7 @@ func TestDiff_NonApprovedDeviceAlertsOnEveryArrival(t *testing.T) {
 		t.Fatalf("the baseline alerted for %v", got)
 	}
 
-	// First arrival.
+	// First sighting: the one alert.
 	now := tick()
 	if inv, got = arrivals(t, inv, now, home(now), visitor(now)); len(got) != 1 || got[0] != guest {
 		t.Fatalf("first arrival alerted for %v, want %s", got, guest)
@@ -314,29 +316,28 @@ func TestDiff_NonApprovedDeviceAlertsOnEveryArrival(t *testing.T) {
 	if inv, got = arrivals(t, inv, now, home(now), visitor(now)); len(got) != 0 {
 		t.Fatalf("a device that stayed alerted again: %v", got)
 	}
-	// Gone, then back: a second arrival.
+	// Gone, then back, nobody approved it: known, silent.
 	now = tick()
 	if inv, got = arrivals(t, inv, now, home(now)); len(got) != 0 {
 		t.Fatalf("a departure alerted: %v", got)
 	}
 	now = tick()
-	if inv, got = arrivals(t, inv, now, home(now), visitor(now)); len(got) != 1 || got[0] != guest {
-		t.Fatalf("second arrival alerted for %v, want %s", got, guest)
+	if inv, got = arrivals(t, inv, now, home(now), visitor(now)); len(got) != 0 {
+		t.Fatalf("a known device alerted on its return: %v", got)
 	}
-
-	// Approved (« Approuver », or renamed in the app): gone and back, silent.
-	inv.Approved = map[string]bool{guest: true}
+	// The household's own phone that was there at the baseline, gone for
+	// the day and back in the evening: silent too.
 	now = tick()
-	inv, _ = arrivals(t, inv, now, home(now))
+	inv, _ = arrivals(t, inv, now, visitor(now))
 	now = tick()
 	if _, got = arrivals(t, inv, now, home(now), visitor(now)); len(got) != 0 {
-		t.Fatalf("an approved device alerted on its arrival: %v", got)
+		t.Fatalf("a phone of the baseline alerted on its return: %v", got)
 	}
 }
 
 // TestDiff_UnassociatedStationHasLeft: the box keeps the DHCP lease of a
-// phone that switched to mobile data. That phone is not on the Wi-Fi, and
-// its return is an arrival.
+// phone that switched to mobile data. That phone is not on the Wi-Fi: the
+// inventory records it absent, and its return is not news (#141).
 func TestDiff_UnassociatedStationHasLeft(t *testing.T) {
 	const guest = "ac:bb:cc:00:00:99"
 	inv, _ := arrivals(t, domain.Snapshot{}, base, host("ac:bb:cc:00:00:11", "Phone-Salon", "192.168.1.10", base))
@@ -349,9 +350,14 @@ func TestDiff_UnassociatedStationHasLeft(t *testing.T) {
 	if len(got) != 0 {
 		t.Fatalf("a departure alerted: %v", got)
 	}
+	for _, m := range inv.MACs {
+		if m.MAC == guest && m.Present {
+			t.Fatal("a station that only kept its lease is still recorded on the Wi-Fi")
+		}
+	}
 	at = at.Add(5 * time.Minute)
-	if _, got = arrivals(t, inv, at, host(guest, "Invite-Tel", "192.168.1.77", at)); len(got) != 1 {
-		t.Fatalf("the return of a device that only kept its lease alerted for %v, want it", got)
+	if _, got = arrivals(t, inv, at, host(guest, "Invite-Tel", "192.168.1.77", at)); len(got) != 0 {
+		t.Fatalf("the return of a known device alerted for %v", got)
 	}
 }
 
@@ -380,5 +386,92 @@ func TestDiff_LeaveAndReturnInsideOneWindowIsOneItem(t *testing.T) {
 	ch := diff(inv, poll(at, host(guest, "G", "192.168.1.77", at)), at)
 	if ch.Window == nil || len(ch.Window.Items) != 1 {
 		t.Fatalf("window = %+v, want the one arrival", ch.Window)
+	}
+}
+
+// named is a poll that carries the household's names, as a relay of #141
+// signs them.
+func named(p Poll, names map[string]string) Poll {
+	p.Names = names
+	return p
+}
+
+// TestDiff_AlertCarriesTheHouseholdsName is issue #141: a device the owner
+// named (at home, or a member through the relay) is called by that name in
+// the alert, not by a guess from its host name.
+func TestDiff_AlertCarriesTheHouseholdsName(t *testing.T) {
+	inv, _ := arrivals(t, domain.Snapshot{}, base, host("ac:bb:cc:00:00:11", "Phone-Salon", "192.168.1.10", base))
+	at := base.Add(5 * time.Minute)
+	ch := diff(inv, named(poll(at,
+		host("ac:bb:cc:00:00:11", "Phone-Salon", "192.168.1.10", at),
+		host("aa:11:22:33:44:55", "android-3f2a9c", "192.168.1.77", at),
+		host("bb:22:33:44:55:66", "TECNO-POP-10", "192.168.1.78", at),
+	), map[string]string{"ac:bb:cc:00:00:11": "Téléphone de Papa", "aa:11:22:33:44:55": "Console de Moussa"}), at)
+	if ch.Window == nil || len(ch.Window.Items) != 2 {
+		t.Fatalf("window = %+v, want the two new devices", ch.Window)
+	}
+	byMAC := map[string]domain.WindowItem{}
+	for _, it := range ch.Window.Items {
+		byMAC[it.MAC] = it
+	}
+	if got := byMAC["aa:11:22:33:44:55"].Name; got != "Console de Moussa" {
+		t.Errorf("the named device is called %q in the alert, want the household's name", got)
+	}
+	if got := byMAC["bb:22:33:44:55:66"].Name; got != "" {
+		t.Errorf("a device nobody named is called %q", got)
+	}
+	for _, m := range ch.MACs {
+		if m.MAC == "ac:bb:cc:00:00:11" && m.Name != "Téléphone de Papa" {
+			t.Errorf("the known address keeps the name %q, want the household's", m.Name)
+		}
+	}
+}
+
+// TestDiff_NamesFollowTheRelay: the relay's list is the household's: a name
+// changed or removed there changes on the hub, and a relay older than #141
+// (no names at all) leaves the names the hub has.
+func TestDiff_NamesFollowTheRelay(t *testing.T) {
+	const tv = "ac:bb:cc:00:00:22"
+	nameOf := func(inv domain.Snapshot) string {
+		for _, m := range inv.MACs {
+			if m.MAC == tv {
+				return m.Name
+			}
+		}
+		return "<absent>"
+	}
+	at := base
+	inv := settle(domain.Snapshot{}, diff(domain.Snapshot{}, named(poll(at, host(tv, "Samsung-TV", "192.168.1.20", at)),
+		map[string]string{tv: "Télé du salon"}), at))
+	if got := nameOf(inv); got != "Télé du salon" {
+		t.Fatalf("baseline name = %q", got)
+	}
+	at = at.Add(time.Minute)
+	inv = settle(inv, diff(inv, poll(at, host(tv, "Samsung-TV", "192.168.1.20", at)), at))
+	if got := nameOf(inv); got != "Télé du salon" {
+		t.Fatalf("a snapshot without names dropped the name: %q", got)
+	}
+	at = at.Add(time.Minute)
+	inv = settle(inv, diff(inv, named(poll(at, host(tv, "Samsung-TV", "192.168.1.20", at)), map[string]string{tv: "Télé"}), at))
+	if got := nameOf(inv); got != "Télé" {
+		t.Fatalf("renamed on the relay, the hub keeps %q", got)
+	}
+	at = at.Add(time.Minute)
+	inv = settle(inv, diff(inv, named(poll(at, host(tv, "Samsung-TV", "192.168.1.20", at)), map[string]string{}), at))
+	if got := nameOf(inv); got != "" {
+		t.Fatalf("a name removed on the relay is still %q on the hub", got)
+	}
+}
+
+// TestDiff_OwnersPhoneNeverAlerts: the owner's phones (#87) are the
+// household's by definition, like the relay: one that shows up under a new
+// private address (a reset Wi-Fi profile) is not a stranger.
+func TestDiff_OwnersPhoneNeverAlerts(t *testing.T) {
+	inv, _ := arrivals(t, domain.Snapshot{}, base, host("ac:bb:cc:00:00:11", "Laptop", "192.168.1.10", base))
+	at := base.Add(5 * time.Minute)
+	p := poll(at, host("ac:bb:cc:00:00:11", "Laptop", "192.168.1.10", at), host("ae:12:34:56:78:9a", "Pixel-8", "192.168.1.30", at))
+	p.Owners = map[string]bool{"ae:12:34:56:78:9a": true}
+	if ch := diff(inv, p, at); ch.Window != nil {
+		t.Fatalf("the owner's phone alerted: %+v", ch.Window.Items)
 	}
 }

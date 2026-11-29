@@ -49,8 +49,28 @@ export function createApprovals(d: ApprovalsDeps) {
    * owner's phone): the same authorisations as at home, never none.
    */
   let remoteCache: { at: number; set: Set<string> } | null = null;
-  const remoteSync = async (): Promise<Set<string>> => {
-    if (remoteCache && d.every && now() - remoteCache.at < d.every) return remoteCache.set;
+  /**
+   * What the core approved for the box and has not sent yet (#141): the
+   * owner rule, the Android watch, a rename, all at home. Sent first; on a
+   * refusal the hub's list wins, on a failure they stay to send and still
+   * count. Never throws.
+   */
+  const pushUnsynced = async (): Promise<{ sent: boolean; kept: string[] }> => {
+    const unsynced = ((await d.core.list().catch(() => null))?.unsynced ?? []).map(norm);
+    if (!unsynced.length) return { sent: false, kept: [] };
+    try {
+      await d.hub.approveMany(unsynced);
+      return { sent: true, kept: [] };
+    } catch (e) {
+      if (e instanceof HubError && e.status === 403) return { sent: true, kept: [] };
+      return { sent: false, kept: unsynced };
+    }
+  };
+  const remoteSync = async (push: boolean): Promise<Set<string>> => {
+    const pushed = push ? await pushUnsynced() : { sent: false, kept: [] };
+    if (!pushed.sent && !pushed.kept.length && remoteCache && d.every && now() - remoteCache.at < d.every) {
+      return remoteCache.set;
+    }
     let set: Set<string>;
     try {
       set = new Set((await d.hub.approved()).map(norm));
@@ -62,12 +82,23 @@ export function createApprovals(d: ApprovalsDeps) {
       if (remoteCache) return remoteCache.set;
       throw e;
     }
-    remoteCache = { at: now(), set };
+    if (pushed.sent) {
+      // Sent: the core holds the household's list again, nothing to send.
+      await d.core.replace([...set]).catch(() => undefined);
+      lastHubRead = now();
+    }
+    for (const m of pushed.kept) set.add(m);
+    remoteCache = pushed.kept.length ? null : { at: now(), set };
     return set;
   };
 
-  const sync = async ({ remote = false }: { remote?: boolean } = {}): Promise<Set<string>> => {
-    if (remote) return remoteSync();
+  /**
+   * remote: through the relay (#46), the hub's list. push: this phone's
+   * core is the household box's (the owner's phone, not a member's), and
+   * what it approved at home and did not send yet goes first (#141).
+   */
+  const sync = async ({ remote = false, push = false }: { remote?: boolean; push?: boolean } = {}): Promise<Set<string>> => {
+    if (remote) return remoteSync(push && d.hub.signedIn());
     const local = await d.core.list();
     const mine = new Set((local.macs ?? []).map(norm));
     if (!d.hub.signedIn()) return mine;

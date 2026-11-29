@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	coredomain "github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/domain"
@@ -33,6 +34,9 @@ type Ingest struct {
 	Window time.Duration
 	// Log is optional.
 	Log Logger
+	// OwnerKey is the key id of the owner who signed the household's bundle
+	// in force, "" when none (#87). Its phones never alert (#141). Optional.
+	OwnerKey func(ctx context.Context, tenantID string) (string, error)
 }
 
 // Logger is the slice of a logger this module uses.
@@ -69,6 +73,8 @@ func (uc Ingest) Observations(ctx context.Context, tenantID, agentID string, sig
 		RelayMAC: body.RelayMAC,
 		Degraded: body.Degraded,
 		Hosts:    body.Hosts,
+		Names:    names(body.Names),
+		Owners:   uc.owners(ctx, tenantID),
 	}
 	now := uc.Now()
 	rules := uc.Rules
@@ -90,4 +96,52 @@ func (uc Ingest) Observations(ctx context.Context, tenantID, agentID string, sig
 			"new_devices", len(changes.Devices), "alerting", changes.Window != nil)
 	}
 	return nil
+}
+
+// names keys the household's names the relay signed by the inventory's form
+// of an address. Nil stays nil: a relay older than #141 sends none, and the
+// inventory then keeps the names it has.
+func names(in map[string]string) map[string]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for raw, name := range in {
+		mac, err := coredomain.ParseMAC(raw)
+		if err != nil {
+			continue
+		}
+		if name = strings.TrimSpace(name); name != "" {
+			out[domain.NormaliseMAC(mac.String())] = name
+		}
+	}
+	return out
+}
+
+// owners is the owner's phones (#87) under the owner key in force. Best
+// effort: a lookup that fails leaves them to the approvals, it does not hold
+// up the household's inventory.
+func (uc Ingest) owners(ctx context.Context, tenantID string) map[string]bool {
+	if uc.OwnerKey == nil {
+		return nil
+	}
+	key, err := uc.OwnerKey(ctx, tenantID)
+	if err == nil && key == "" {
+		return nil
+	}
+	var list []domain.OwnerDevice
+	if err == nil {
+		list, err = uc.Repo.OwnerDevices(ctx, tenantID, key)
+	}
+	if err != nil {
+		if uc.Log != nil {
+			uc.Log.Warn("inventory: reading the owner's phones", "tenant_id", tenantID, "error", err)
+		}
+		return nil
+	}
+	out := make(map[string]bool, len(list))
+	for _, o := range list {
+		out[domain.NormaliseMAC(o.MAC)] = true
+	}
+	return out
 }

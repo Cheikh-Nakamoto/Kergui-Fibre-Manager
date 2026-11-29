@@ -9,7 +9,9 @@ import (
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/alerts/domain"
 )
 
-// How a device is named to a household (audit M6): what it probably is, its
+// How a device is named to a household: the name the household gave it,
+// when it gave one (#141: « Tablette de Awa, à 21 h 05 »). Otherwise (audit
+// M6) what it probably is, its
 // maker when the name the box reported gives it away, and when it arrived
 // — « Un téléphone Samsung, arrivé à 21 h 05 ». Never its MAC or its address
 // on the network: neither means anything to the people who read the alert,
@@ -100,10 +102,29 @@ type deviceName struct {
 	noun string // « téléphone Samsung », « iPhone », « appareil »
 	fem  bool
 	at   string // « 21 h 05 », or "" when the time is unknown
+	// own: noun is the name the household gave it (#141), « Tablette de
+	// Awa », said as it is: no article, no guessed gender.
+	own bool
 }
 
-// nameOf guesses a device's name from what the box reported.
+// nameOf is the name the household gave the device (#141) when it has one,
+// else a guess from what the box reported.
 func nameOf(d domain.AlertDevice) deviceName {
+	var at string
+	if !d.AsOf.IsZero() {
+		t := d.AsOf.In(dakar)
+		at = fmt.Sprintf("%d h %02d", t.Hour(), t.Minute())
+	}
+	if own := strings.TrimSpace(d.Name); own != "" {
+		return deviceName{noun: own, own: true, at: at}
+	}
+	n := guessName(d)
+	n.at = at
+	return n
+}
+
+// guessName guesses a device's name from what the box reported.
+func guessName(d domain.AlertDevice) deviceName {
 	tokens := hostTokens(d.Hostname)
 	k, maker, kindKnown := kindDevice, "", false
 	for _, kw := range kindWords {
@@ -131,10 +152,6 @@ func nameOf(d domain.AlertDevice) deviceName {
 		n = deviceName{noun: "iPad"}
 	case maker != "":
 		n.noun += " " + maker
-	}
-	if !d.AsOf.IsZero() {
-		at := d.AsOf.In(dakar)
-		n.at = fmt.Sprintf("%d h %02d", at.Hour(), at.Minute())
 	}
 	return n
 }
@@ -185,6 +202,14 @@ func (n deviceName) pronoun() string {
 
 // indefinite is the name in a list: « Un téléphone Samsung, arrivé à 21 h 05 ».
 func (n deviceName) indefinite() string {
+	if n.own {
+		// « Tablette de Awa, à 21 h 05 »: no participle to agree with a
+		// gender nobody told us.
+		if n.at != "" {
+			return n.noun + ", à " + n.at
+		}
+		return n.noun
+	}
 	article := "Un "
 	if n.fem {
 		article = "Une "
@@ -201,6 +226,10 @@ func (n deviceName) indefinite() string {
 func (n deviceName) definite() string {
 	var s string
 	switch first, _ := firstRune(n.noun); {
+	case n.own:
+		// « L'appareil « Tablette de Awa » »: the sentence agrees with
+		// « appareil », whatever the name.
+		s = "L'appareil « " + n.noun + " »"
 	case strings.ContainsRune("aeiouyéèêàâîôûAEIOUYÉ", first):
 		s = "L'" + n.noun
 	case n.fem:

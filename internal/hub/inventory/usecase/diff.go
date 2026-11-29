@@ -34,6 +34,13 @@ type Poll struct {
 	RelayMAC string
 	Degraded bool
 	Hosts    []port.ObservationView
+	// Names are the household's names for its devices, by normalised MAC,
+	// as the relay keeps them (#141). Nil from a relay older than that: the
+	// inventory then keeps the names it has.
+	Names map[string]string
+	// Owners are the owner's phones (#87), by normalised MAC: the
+	// household's by definition, they never alert.
+	Owners map[string]bool
 }
 
 // Diff decides what one poll changes in the household's inventory.
@@ -85,35 +92,32 @@ func Diff(inv domain.Snapshot, p Poll, now time.Time, rules coredomain.Recogniti
 		}
 		win.Items = append(win.Items, domain.WindowItem{
 			No: len(win.Items) + 1, MAC: rec.MAC, DeviceID: rec.DeviceID,
-			Hostname: rec.Hostname, IP: rec.IP, SSID: rec.SSID,
+			Hostname: rec.Hostname, Name: rec.Name, IP: rec.IP, SSID: rec.SSID,
 			SnapshotSHA256: p.SHA256, AsOf: p.AsOf,
 		})
 	}
-	// silent is what never alerts: the baseline, the relay's own device,
-	// and an address the household approved (issue #58).
+	// silent is what never alerts even on a first sighting: the baseline,
+	// the relay's own device, an address the household approved (issue #58)
+	// and the owner's phones (#87).
 	silent := func(key string) bool {
-		return !inv.Baseline || sameMAC(key, p.RelayMAC) || inv.Approved[key]
+		return !inv.Baseline || sameMAC(key, p.RelayMAC) || inv.Approved[key] || p.Owners[key]
 	}
 
+	// A known address is the household's (#141): refreshed, never news,
+	// whether it stayed, left or came back, approved or not. Only an address
+	// the inventory has never seen alerts, below.
 	for _, key := range order {
 		rec, ok := known[key]
 		if !ok {
 			continue
 		}
-		wasPresent := rec.Present
 		rec = refresh(rec, seen[key], p)
+		rec.Name = householdName(p, key, rec.Name)
 		known[key] = rec
 		ch.MACs = append(ch.MACs, rec)
 		ch.Touched++
-		// An arrival of a known address (issue #58): absent from the last
-		// snapshot, on the Wi-Fi in this one, and nobody approved it. A
-		// proposal stays silent, as it was on its first sighting.
-		if !wasPresent && rec.Present && rec.State == domain.StateAssociated && !silent(key) {
-			alert(rec)
-		}
 	}
-	// The known addresses this poll does not mention have left: their next
-	// sighting is an arrival.
+	// The known addresses this poll does not mention have left the Wi-Fi.
 	for _, rec := range inv.MACs {
 		if _, ok := seen[rec.MAC]; ok || !rec.Present {
 			continue
@@ -141,6 +145,7 @@ func Diff(inv domain.Snapshot, p Poll, now time.Time, rules coredomain.Recogniti
 			Hostname: seen[key].Hostname, IP: seen[key].IPv4, SSID: seen[key].SSID,
 			FirstSeen: pollTime(seen[key], p), LastSeen: pollTime(seen[key], p),
 			Present: seen[key].Associated,
+			Name:    householdName(p, key, ""),
 		}
 		rec.LastObs = mustJSON(seen[key])
 
@@ -200,6 +205,16 @@ func refresh(rec domain.MACRecord, v port.ObservationView, p Poll) domain.MACRec
 	// is listed unassociated: it is not on the network.
 	rec.Present = v.Associated
 	return rec
+}
+
+// householdName is the name the household gave the address (#141): the
+// relay's, when its snapshot carries the household's names (a name removed
+// there is removed here), else the one the inventory already had.
+func householdName(p Poll, key, current string) string {
+	if p.Names == nil {
+		return current
+	}
+	return p.Names[key]
 }
 
 // openWindow continues the household's window when it is still collecting,

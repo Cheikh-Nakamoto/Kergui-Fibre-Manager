@@ -821,6 +821,44 @@ alertdelay_integration_test.go` (Postgres, the production window on a hand-moved
 before 15 s, the push right after; relay + hub + 10 s for Expo and FCM < 1 min), jest
 `alertDelay.test.ts` (the watch's interval and the next reading).
 
+### The household's base in the hub's alerts (#141)
+
+Seen on 2026-11-28 (0.2.0, F6600P, a PC relay): once the owner left home and the relay had the box,
+devices approved at home came back « à vérifier », a WhatsApp alert rang at every connection of a
+device the owner knew, and no alert carried the owner's names. The hub's approvals logic itself was
+right (an address approved on the hub never alerted); what it alerted from was not the household's
+base:
+
+- **the names never reached the hub**: they lived in the owner's core and the relay's (#95), and the
+  observations the hub diffs carry the box's host name only (and `/api/labels` was a 404 on the
+  phone's core until #136, so the relay had none either);
+- **the owner's phones** (#87) are never in the approvals (the core marks them, it does not approve
+  them), and the diff did not read them: the owner's phone coming home rang;
+- **the arrival rule of #58** alerted on every return of a known address nobody approved on the hub,
+  while at home the owner rule (2026-11-23) approves a device that stayed 15 minutes;
+- **approvals made at home could stay on the phone**: those the owner rule makes while reading the
+  list were sent at the next read only, those of the Android watch only once the app read the list
+  at home again, and away nothing was sent at all.
+
+| # | Departure | Why |
+|---|---|---|
+| 62 | The hub alerts on the **first sighting** of an address only; a known address that leaves and comes back alerts nobody, approved or not (supersedes #58 on the hub) | The owner's rule of 2026-11-28: an alert is for a device the household's base has never seen. The approvals, the owner's phones and the relay still keep a first sighting silent. The app's own check at home (`alerts/diff.ts`, `WatchService.kt`) still signals the return of a device nobody authorised: the owner rule approves it after 15 minutes there. |
+| 63 | The relay signs the household's names into its observations (`names`: `{mac: name}`, names only, never the notes); the hub keeps the name of each address (`hub_inventory_macs.name`, migration `0004_device_names`), and the alert, the push and the replies call a device by it (« Console de Moussa, à 21 h 05 », « L'appareil « Console de Moussa » est bloqué ») | One base of names: the relay's (#95), which the owner's phone keeps up to date at home and away. A snapshot without the field (a relay older than #141) leaves the hub's names; an empty set removes them. A name does not approve on the hub: a member with a control delegation may name a device, only the owner or an admin approves one. |
+| 64 | The diff reads the owner's phones of the owner key in force: they never alert | The household's by definition, like the relay; a phone that reset its Wi-Fi profile comes back under a new private address. |
+| 65 | The app sends its core's unsent approvals right after a read of the box, and, away, before it reads the hub's list (the owner's phone; a member's core is not the household box's) | The list and the alerts away are the ones of home, without waiting for the next read at home. |
+
+**Deploy the hub before the relays**: an older hub ignores the `names` field (no alert carries a
+name until it is deployed), an older relay sends none (the hub keeps what it has). The migration only
+adds a column with a default.
+
+Tests: `internal/hub/inventory/usecase/diff_test.go` (`TestDiff_KnownAddressNeverAlertsAgain`, the
+names, the owner's phone), `internal/hub/alerts/usecase/name_test.go` (the texts with the owner's
+name), `internal/agent/labels_test.go` (`TestLabels_TheObservationsCarryTheHouseholdsNames`),
+`internal/hub/e2e/household_base_e2e_test.go` (relay, hub, WhatsApp and push end to end: approved
+and named at home → silent through the relay; named but not approved → one alert, with its name; the
+owner's phone silent; nothing rings on the returns), and jest `approvals.test.ts`,
+`homeRelaySwitch.test.tsx`.
+
 ## Milestones
 
 | | Content |

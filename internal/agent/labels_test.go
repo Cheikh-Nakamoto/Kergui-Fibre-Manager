@@ -22,6 +22,7 @@ import (
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/infra/clock"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/infra/logging"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/mockrouter"
+	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/snapshot"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/trust"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/usecase"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/usecase/port"
@@ -351,5 +352,56 @@ func TestLabels_RefusedWhenMalformedOrFromAViewKey(t *testing.T) {
 	}
 	if got := w.relayList()[mac].CustomName; got != "" {
 		t.Fatalf("a refused label landed: %q", got)
+	}
+}
+
+// TestLabels_TheObservationsCarryTheHouseholdsNames is issue #141: the
+// snapshot the hub diffs carries the names the relay keeps, so an alert
+// calls a device by the name the owner gave it, at home or away.
+func TestLabels_TheObservationsCarryTheHouseholdsNames(t *testing.T) {
+	w := newLabelsWorld(t)
+	mac := w.anyMAC()
+	obs := func() snapshot.Observations {
+		t.Helper()
+		raw, err := buildObservations(w.agent, context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var o snapshot.Observations
+		if err := json.Unmarshal(raw, &o); err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+
+	// Nobody named anything yet: the field is there, empty, so the hub
+	// knows this relay speaks for the household's names.
+	if o := obs(); o.Names == nil || len(o.Names) != 0 {
+		t.Fatalf("names before any rename = %#v, want an empty set", o.Names)
+	}
+
+	// Named on the owner's phone at home, sent to the relay as the app does.
+	if status, body := w.call(w.ownerAPI, "PATCH", "/api/devices/"+mac, `{"custom_name":"Laptop de Moussa"}`); status != http.StatusOK {
+		t.Fatalf("rename = %d %s", status, body)
+	}
+	_, labels := w.call(w.ownerAPI, "GET", "/api/labels", "")
+	if status, body := w.send(w.owner, "POST", RouteLabels, labels); status != http.StatusOK {
+		t.Fatalf("labels on the relay = %d %s", status, body)
+	}
+	if got := obs().Names[mac]; got != "Laptop de Moussa" {
+		t.Fatalf("the observations call %s %q, want the owner's name", mac, got)
+	}
+
+	// Notes are the household's own: they stay off the hub.
+	notes := `{"labels":[{"mac":"` + mac + `","notes":"code du portail 1234","at":"` + arT0.Add(2*time.Hour).Format(time.RFC3339) + `"}]}`
+	if status, body := w.send(w.owner, "POST", RouteLabels, notes); status != http.StatusOK {
+		t.Fatalf("notes = %d %s", status, body)
+	}
+	raw, err := buildObservations(w.agent, context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "portail") {
+		t.Fatalf("the observations carry the household's notes: %s", raw)
 	}
 }

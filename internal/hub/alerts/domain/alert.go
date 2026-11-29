@@ -33,8 +33,11 @@ type AlertDevice struct {
 	MAC      string `json:"mac"`
 	DeviceID string `json:"device_id"`
 	Hostname string `json:"hostname,omitempty"`
-	IP       string `json:"ip,omitempty"`
-	SSID     string `json:"ssid,omitempty"`
+	// Name is what the household called the device (#141), "" when nobody
+	// named it: the alert calls it by that name, else guesses from Hostname.
+	Name string `json:"name,omitempty"`
+	IP   string `json:"ip,omitempty"`
+	SSID string `json:"ssid,omitempty"`
 	// AsOf is when the snapshot that saw the device arrive was taken: the
 	// « arrivé à 21 h 05 » of its name in the alert (audit M6).
 	AsOf time.Time `json:"as_of,omitzero"`

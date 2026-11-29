@@ -95,15 +95,15 @@ func (r *Repo) apply(ctx context.Context, tenantID string, ch domain.Changes) er
 	}
 	for _, m := range ch.MACs {
 		if _, err := db.Exec(ctx,
-			`INSERT INTO hub_inventory_macs (tenant_id, mac, device_id, state, hostname, ip, ssid, last_obs, first_seen, last_seen, present)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+			`INSERT INTO hub_inventory_macs (tenant_id, mac, device_id, state, hostname, ip, ssid, last_obs, first_seen, last_seen, present, name)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 			 ON CONFLICT (tenant_id, mac) DO UPDATE SET
 			   device_id = EXCLUDED.device_id, state = EXCLUDED.state,
 			   hostname = EXCLUDED.hostname, ip = EXCLUDED.ip, ssid = EXCLUDED.ssid,
 			   last_obs = EXCLUDED.last_obs, last_seen = EXCLUDED.last_seen,
-			   present = EXCLUDED.present`,
+			   present = EXCLUDED.present, name = EXCLUDED.name`,
 			tenantID, m.MAC, m.DeviceID, string(m.State), m.Hostname, m.IP, m.SSID,
-			[]byte(m.LastObs), m.FirstSeen, m.LastSeen, m.Present); err != nil {
+			[]byte(m.LastObs), m.FirstSeen, m.LastSeen, m.Present, m.Name); err != nil {
 			return fmt.Errorf("inventory: address: %w", err)
 		}
 		// A device is as recent as its most recent address.
@@ -146,7 +146,7 @@ func lastDeviceSeq(ch domain.Changes) int {
 func (r *Repo) macs(ctx context.Context, tenantID string) ([]domain.MACRecord, error) {
 	rows, err := r.db(ctx).Query(ctx,
 		`SELECT m.mac, m.device_id, m.state, m.hostname, m.ip, m.ssid, COALESCE(m.last_obs, 'null'::jsonb),
-		        m.first_seen, m.last_seen, m.present, a.mac IS NOT NULL
+		        m.first_seen, m.last_seen, m.present, a.mac IS NOT NULL, m.name
 		 FROM hub_inventory_macs m
 		 LEFT JOIN hub_inventory_approvals a ON a.tenant_id = m.tenant_id AND a.mac = m.mac
 		 WHERE m.tenant_id = $1 ORDER BY m.mac`, tenantID)
@@ -161,7 +161,7 @@ func (r *Repo) macs(ctx context.Context, tenantID string) ([]domain.MACRecord, e
 			state string
 			obs   []byte
 		)
-		if err := rows.Scan(&m.MAC, &m.DeviceID, &state, &m.Hostname, &m.IP, &m.SSID, &obs, &m.FirstSeen, &m.LastSeen, &m.Present, &m.Approved); err != nil {
+		if err := rows.Scan(&m.MAC, &m.DeviceID, &state, &m.Hostname, &m.IP, &m.SSID, &obs, &m.FirstSeen, &m.LastSeen, &m.Present, &m.Approved, &m.Name); err != nil {
 			return nil, fmt.Errorf("inventory: addresses scan: %w", err)
 		}
 		m.TenantID, m.State, m.LastObs = tenantID, domain.State(state), json.RawMessage(obs)

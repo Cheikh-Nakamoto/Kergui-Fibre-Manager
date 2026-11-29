@@ -332,7 +332,11 @@ func newRouterAPIWith(t *testing.T, boxURL, pin string, rule port.Clock, withRou
 		Filter:   usecase.NewMACFilter(factory, vlt, disco, logger),
 		WiFi:     usecase.NewWiFiAccess(factory, vlt, disco),
 		Observe:  usecase.NewObserveHosts(factory, vlt, disco, logger),
-		Logger:   logger,
+		// The household's names (#95), which a relay signs into its
+		// observations for the hub's alerts (#141).
+		Rename: usecase.NewRenameDevice(devices),
+		Labels: usecase.NewLabels(devices),
+		Logger: logger,
 	}
 	if withRoutes {
 		svc.AutoReject = autoReject

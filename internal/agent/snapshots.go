@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/domain"
@@ -176,7 +177,42 @@ func buildObservations(a *Agent, ctx context.Context) ([]byte, error) {
 	default:
 		return nil, err
 	}
+	out.Names = a.householdNames(ctx)
 	return json.Marshal(out)
+}
+
+// householdNames are the names the household gave its devices, as this relay
+// keeps them (#95), by MAC: the hub calls a device by its name in the alerts
+// (#141). Names only: the notes are the household's own and stay here. Nil
+// when this relay keeps no labels (its API answers 501), and then the hub
+// keeps the names it had; an empty set means nobody named anything.
+func (a *Agent) householdNames(ctx context.Context) map[string]string {
+	body, err := a.read(ctx, "/api/labels")
+	if err != nil {
+		if !errors.Is(err, errNotImplemented) {
+			a.log.Warnf("agent: the household's names: %v", err)
+		}
+		return nil
+	}
+	var list struct {
+		Labels []struct {
+			MAC  string  `json:"mac"`
+			Name *string `json:"name"`
+		} `json:"labels"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		a.log.Warnf("agent: decoding the household's names: %v", err)
+		return nil
+	}
+	out := make(map[string]string, len(list.Labels))
+	for _, l := range list.Labels {
+		mac, err := domain.ParseMAC(l.MAC)
+		if err != nil || l.Name == nil || strings.TrimSpace(*l.Name) == "" {
+			continue
+		}
+		out[strings.ToLower(mac.String())] = strings.TrimSpace(*l.Name)
+	}
+	return out
 }
 
 // buildSSIDs reports the household's Wi-Fi networks.

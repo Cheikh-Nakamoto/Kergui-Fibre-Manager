@@ -101,3 +101,41 @@ test("through the relay, the hub alone: the phone's core is not the box's", asyn
   expect(d.core.approve).not.toHaveBeenCalled();
   expect(d.core.withdraw).not.toHaveBeenCalled();
 });
+
+// #141: what this phone's core approved at home (the owner rule, the Android
+// watch, a rename) and had not sent yet is the household's too. Away, the
+// owner's phone sends it before reading the hub's list, or the relay's
+// alerts and this list would call those devices « à vérifier ».
+test('away, the owner’s phone first sends what its core approved at home', async () => {
+  const { d, hubSet, local, setLocal } = deps();
+  hubSet.add('bb:00');
+  setLocal({ macs: ['aa:00', 'bb:00'], unsynced: ['aa:00'] });
+  const set = await createApprovals(d).sync({ remote: true, push: true });
+  expect(d.hub.approveMany).toHaveBeenCalledWith(['aa:00']);
+  expect([...set].sort()).toEqual(['aa:00', 'bb:00']);
+  expect([...hubSet].sort()).toEqual(['aa:00', 'bb:00']);
+  // Sent: the core holds the household's list, nothing left to send.
+  expect(local()).toEqual({ macs: expect.arrayContaining(['aa:00', 'bb:00']), unsynced: [] });
+});
+
+test('away, nothing to send: the hub is read alone', async () => {
+  const { d, hubSet, setLocal } = deps();
+  hubSet.add('bb:00');
+  setLocal({ macs: ['bb:00'], unsynced: [] });
+  expect([...(await createApprovals(d).sync({ remote: true, push: true }))]).toEqual(['bb:00']);
+  expect(d.hub.approveMany).not.toHaveBeenCalled();
+  expect(d.core.replace).not.toHaveBeenCalled();
+});
+
+test('away, a send that fails still shows them authorised, and is tried again', async () => {
+  const { d, hubSet, local, setLocal } = deps();
+  hubSet.add('bb:00');
+  d.hub.approveMany.mockRejectedValueOnce(new HubError(0, 'NETWORK', 'offline'));
+  setLocal({ macs: ['aa:00', 'bb:00'], unsynced: ['aa:00'] });
+  const a = createApprovals(d);
+  expect([...(await a.sync({ remote: true, push: true }))].sort()).toEqual(['aa:00', 'bb:00']);
+  expect(local().unsynced).toEqual(['aa:00']);
+  expect([...(await a.sync({ remote: true, push: true }))].sort()).toEqual(['aa:00', 'bb:00']);
+  expect(hubSet.has('aa:00')).toBe(true);
+  expect(local().unsynced).toEqual([]);
+});

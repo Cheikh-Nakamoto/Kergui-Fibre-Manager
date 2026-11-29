@@ -39,6 +39,7 @@ const mockHub = {
   command: jest.fn(),
   inventory: jest.fn(),
   declareOwnerDevice: jest.fn(),
+  approveDevices: jest.fn(),
 };
 jest.mock('../licensing/hub', () => ({
   get hub() {
@@ -149,6 +150,7 @@ const LOCK = {
 // The core's answers: the box's routes need the box, the rest is the core's own.
 let labels: unknown[] = [];
 let approvedOnCore: string[] = [];
+let unsyncedOnCore: string[] = [];
 let relayList: unknown[] = [];
 
 // Each test an hour after the last: what the app's modules cached for a
@@ -162,6 +164,7 @@ beforeEach(() => {
   calls = [];
   labels = [];
   approvedOnCore = [];
+  unsyncedOnCore = [];
   relayList = [device(RELAY_PC)];
   for (const m of Object.values(mockHub)) m.mockReset();
   for (const k of ['request', 'certificateFingerprint', 'remoteRelays', 'openDeviceSnapshot', 'signRemoteRequest', 'verifyCommandResult']) core[k].mockReset();
@@ -183,7 +186,7 @@ beforeEach(() => {
     if (method === 'GET' && path === '/api/wifi/lock') return { status: 200, body: JSON.stringify(LOCK) };
     if (method === 'GET' && path === '/api/labels') return { status: 200, body: JSON.stringify({ labels }) };
     if (method === 'POST' && path === '/api/labels') return { status: 200, body: '{"changed":[]}' };
-    if (method === 'GET' && path === '/api/approvals') return { status: 200, body: JSON.stringify({ macs: approvedOnCore, unsynced: [] }) };
+    if (method === 'GET' && path === '/api/approvals') return { status: 200, body: JSON.stringify({ macs: approvedOnCore, unsynced: unsyncedOnCore }) };
     if (path === '/api/approvals' || path === '/api/owner-devices') return { status: 200, body: '{}' };
     return { status: 501, body: '{"error":"not implemented"}' };
   });
@@ -364,5 +367,31 @@ describe('the household’s data through the relay is the data of home', () => {
     expect(byId(r, 'devices-hidden')).toBeDefined();
     expect(text(r)).toContain(t('devices.hiddenSelfAndOwners', { count: 1 }));
     expect(calls).toContain('GET /api/labels');
+  });
+});
+
+describe('the authorisations made at home reach the hub (#141)', () => {
+  test('away, the owner’s phone sends what its core authorised at home and never sent, and marks it authorised', async () => {
+    // Authorised at home by the owner rule (or the Android watch, a rename)
+    // while the app was closed: on the core, not yet on the hub.
+    approvedOnCore = [PC];
+    unsyncedOnCore = [PC];
+    const onHub: string[] = [];
+    mockHub.inventory.mockImplementation(async () => ({ approved: onHub.map((mac) => ({ mac })), owner_devices: [] }));
+    mockHub.approveDevices.mockImplementation(async (_tok: string, _id: string, macs: string[]) => {
+      onHub.push(...macs);
+      // The core's list replaced by the hub's: everything sent.
+      unsyncedOnCore = [];
+    });
+    home = false;
+    const r = await render();
+    await until(() => shows(r, RELAY_PC), 30_000);
+    expect(mockHub.approveDevices).toHaveBeenCalledWith('tok', 'T1', [PC]);
+    expect(onHub).toEqual([PC]);
+    // The list through the relay marks it as at home.
+    const shown = qc!
+      .getQueriesData<{ devices: { MAC: string; Approved?: boolean }[] }>({ queryKey: ['devices'] })
+      .flatMap(([, v]) => v?.devices ?? []);
+    expect(shown.find((d) => d.MAC === PC)?.Approved).toBe(true);
   });
 });

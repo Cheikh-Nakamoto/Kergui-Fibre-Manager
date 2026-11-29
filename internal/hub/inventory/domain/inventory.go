@@ -52,23 +52,28 @@ type MACRecord struct {
 	TenantID string `json:"-"`
 	// MAC is normalised (lowercase, colon-separated) by the domain's own
 	// parser before it gets here.
-	MAC       string          `json:"mac"`
-	DeviceID  string          `json:"device_id"`
-	State     State           `json:"state"`
-	Hostname  string          `json:"hostname,omitempty"`
+	MAC      string `json:"mac"`
+	DeviceID string `json:"device_id"`
+	State    State  `json:"state"`
+	Hostname string `json:"hostname,omitempty"`
+	// Name is what the household called the device (#141), as the relay
+	// keeps it (#95): the alerts call it by that name. "" when nobody named it.
+	Name      string          `json:"name,omitempty"`
 	IP        string          `json:"ip,omitempty"`
 	SSID      string          `json:"ssid,omitempty"`
 	LastObs   json.RawMessage `json:"-"` // the observation as the relay signed it
 	FirstSeen time.Time       `json:"first_seen"`
 	LastSeen  time.Time       `json:"last_seen"`
-	// Present is whether the last snapshot showed it on the Wi-Fi. An
-	// arrival is the step from absent to present (issue #58): that, not
-	// the first sighting alone, is what alerts for a device nobody approved.
+	// Present is whether the last snapshot showed it on the Wi-Fi. Since
+	// #141 an arrival of a known address alerts nobody (issue #58 alerted on
+	// every arrival of a device nobody approved): only the first sighting of
+	// an address does.
 	Present bool `json:"present"`
 	// Approved is the household's own word that it knows this address
 	// (issue #58): « Approuver », or a name given in the app. An approved
-	// address never alerts again. It is read from the approvals table, not
-	// stored on the record, so it survives the record being rewritten.
+	// address never alerts, not even on its first sighting. It is read from
+	// the approvals table, not stored on the record, so it survives the
+	// record being rewritten.
 	Approved bool `json:"approved"`
 }
 
@@ -112,10 +117,13 @@ type Window struct {
 // the app can ask the hub for that snapshot and check the relay's signature,
 // so an alert the hub invented has nothing to show.
 type WindowItem struct {
-	No             int       `json:"no"`
-	MAC            string    `json:"mac"`
-	DeviceID       string    `json:"device_id"`
-	Hostname       string    `json:"hostname,omitempty"`
+	No       int    `json:"no"`
+	MAC      string `json:"mac"`
+	DeviceID string `json:"device_id"`
+	Hostname string `json:"hostname,omitempty"`
+	// Name is the household's name for the device (#141), "" when it has
+	// none: the alert then guesses from the host name.
+	Name           string    `json:"name,omitempty"`
 	IP             string    `json:"ip,omitempty"`
 	SSID           string    `json:"ssid,omitempty"`
 	SnapshotSHA256 string    `json:"snapshot_sha256"`

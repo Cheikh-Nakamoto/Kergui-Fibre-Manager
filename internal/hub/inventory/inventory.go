@@ -86,6 +86,7 @@ func New(cfg Config) *Module {
 		Handler: &handler.Handler{Guard: cfg.Guard, Repo: repo, Now: now, OwnerKey: cfg.OwnerKey},
 		Ingest: usecase.Ingest{
 			Repo: repo, Now: usecase.Clock(now), Rules: cfg.Rules, Window: cfg.Window, Log: logger{log},
+			OwnerKey: cfg.OwnerKey,
 		},
 		windows: usecase.Windows{
 			Repo: repo, Announcer: outbox{cfg.Publisher, now}, Now: usecase.Clock(now), Log: logger{log},
@@ -140,7 +141,7 @@ func (o outbox) Announce(ctx context.Context, w domain.Window) error {
 	for _, it := range w.Items {
 		devices = append(devices, map[string]any{
 			"no": it.No, "mac": it.MAC, "device_id": it.DeviceID,
-			"hostname": it.Hostname, "ip": it.IP, "ssid": it.SSID,
+			"hostname": it.Hostname, "name": it.Name, "ip": it.IP, "ssid": it.SSID,
 			"snapshot_sha256": it.SnapshotSHA256, "as_of": it.AsOf,
 		})
 	}

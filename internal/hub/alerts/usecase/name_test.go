@@ -245,3 +245,52 @@ func TestNameOf_SharedWithTheApp(t *testing.T) {
 		}
 	}
 }
+
+// TestHouseholdTexts_UseTheOwnersName is issue #141: a device the household
+// named is called by that name in every text it reads — WhatsApp, the push,
+// the replies — never by a guess from its host name (nor its MAC, #133).
+func TestHouseholdTexts_UseTheOwnersName(t *testing.T) {
+	console := domain.AlertDevice{No: 1, MAC: "aa:11:22:33:44:55", Hostname: "TECNO-POP-10", Name: "Console de Moussa", AsOf: arrived}
+	tv := domain.AlertDevice{No: 2, MAC: "aa:11:22:33:44:66", Hostname: "Samsung-TV", AsOf: arrived}
+	one := domain.Alert{ID: "a1", TenantID: tenantA, Devices: []domain.AlertDevice{console}}
+	two := domain.Alert{ID: "a2", TenantID: tenantA, Devices: []domain.AlertDevice{console, tv}}
+	for got, want := range map[string]string{
+		DeviceLabel(console):         "Console de Moussa, à 21 h 05",
+		ComposePush(one):             "Console de Moussa, à 21 h 05, vient de rejoindre votre Wi-Fi. Ouvrez pour l'autoriser ou le bloquer.",
+		ComposePush(two):             "2 appareils viennent de rejoindre votre Wi-Fi : Console de Moussa, une télévision Samsung. Ouvrez pour les autoriser ou les bloquer.",
+		ComposeBlocked(console):      "✅ L'appareil « Console de Moussa » arrivé à 21 h 05 est bloqué.",
+		ComposeApproved(console):     "👍 L'appareil « Console de Moussa » arrivé à 21 h 05 est autorisé : Kergui ne vous le signalera plus.",
+		ComposeBlockPending(console): "⏳ L'appareil « Console de Moussa » arrivé à 21 h 05 : demande envoyée, en attente de la box. Vous verrez le résultat dans l'application Kergui.",
+	} {
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	text := ComposeAlert(two)
+	for _, want := range []string{"1. Console de Moussa, à 21 h 05", "2. Une télévision Samsung, arrivée à 21 h 05"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in %q", want, text)
+		}
+	}
+	if strings.Contains(text, "Tecno") || strings.Contains(text, "TECNO") {
+		t.Errorf("the named device is still called by its host name: %q", text)
+	}
+	// A name of blanks is no name.
+	if got := DeviceLabel(domain.AlertDevice{No: 1, Hostname: "Galaxy-A12", Name: "  ", AsOf: arrived}); got != "Un téléphone Samsung, arrivé à 21 h 05" {
+		t.Errorf("a blank name: %q", got)
+	}
+}
+
+// TestAlerts_TheEventCarriesTheOwnersName: the inventory's event names the
+// device as the household did, and the WhatsApp message says so.
+func TestAlerts_TheEventCarriesTheOwnersName(t *testing.T) {
+	_, n, _, _, uc := bench()
+	ev := firstSeen("w11", map[string]any{"no": 1, "mac": "aa:11:22:33:44:55", "device_id": "d1",
+		"hostname": "Galaxy-A12", "name": "Tablette de Awa", "as_of": arrived})
+	if err := uc.HandleFirstSeen(t.Context(), ev); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.texts) != 1 || !strings.Contains(n.texts[0], "1. Tablette de Awa, à 21 h 05") {
+		t.Fatalf("sent %q, want the owner's name", n.texts)
+	}
+}
