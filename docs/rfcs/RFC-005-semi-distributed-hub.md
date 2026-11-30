@@ -200,7 +200,8 @@ no new RPC surface.
 
 The app's side, under `/api/v1/tenants/{tenantId}/` with a kernel JWT:
 `agents/pairing`, `agents`, `agents/{id}/credentials`, `network`, `trust-bundle`,
-`router/devices`, `router/snapshots/{kind}` (#151), `router/devices/{mac}/block|unblock`, `router/commands/{id}`, `router/relay` (is the
+`router/devices`, `router/snapshots/{kind}` (#151), `router/devices/{mac}/block|unblock`, `router/commands/{id}` (`?wait=25`:
+the app's long poll on one command, #153), `router/relay` (is the
 relay on the box, #46), `members/me/key` (a member phone's key, #47), `relay-policy` and
 `router/auto-reject` (who enforces auto-reject, RFC-006), and from H2
 `router/inventory`, `router/alerts/{id}`, `whatsapp`, `whatsapp/optin`, `hub-key`, and from H3
@@ -1197,6 +1198,62 @@ while the owner is home, the delegation rules), `internal/hub/relay/handler/carr
 (`TestMayCarryBatch`), `mobilecore/batch_test.go` (signing, `VerifyCommandResult` read by read, a
 relay core on the mock); jest `readLot.test.ts` (three reads in one window leave as one command, an
 old hub or relay, each read judged on its own answer).
+
+### The app waits for a command's result in one request (#153)
+
+The app followed a queued command with `GET router/commands/{id}` every 1.5 s (`pollMs`): on
+average 0.75 s between the relay's answer and the app hearing it, and a request every 1.5 s for up
+to a minute per command (battery, mobile data). The relay already long-polls for its commands.
+
+- **The hub** (`internal/hub/relay/handler`, `commandStatus`): `GET router/commands/{id}?wait=25`
+  holds the request until the relay's result is in or the wait runs out, through
+  `Queue.AwaitResult`, the wait `POST router/commands` has always used: in-memory waiters
+  (`usecase.Waiters`) wake it the moment `POST /relay/v1/commands/{id}/result` stores the result,
+  and a 2 s re-read of the row is the safety net. `wait` is whole seconds (`25`) or a Go duration
+  (`25s`, as the relay sends it), capped at the relay's long poll (`domain.LongPollWait`, 25 s);
+  `0`, a negative or an unreadable value answer at once, as before. An unknown command is a 404
+  without waiting. A phone that hangs up ends the wait (the request's context): no goroutine and no
+  waiter stay behind.
+- **The explicit signal: `waited: true`** in the answer, only when `wait` was asked and the hub
+  held the request (until the result, or the end of the wait, `status` then still `queued` or
+  `delivered`). A hub older than #153 ignores `?wait`, answers at once and never sets `waited`.
+- **The app** (`mobile/src/features/remote.ts`, `answered`, which follows single commands and the
+  lots of #152 alike): after the `POST` (which keeps its own 20 s wait), it asks `?wait=` with
+  `LONG_POLL_S` (25), never more than the signed command has left to live, and asks again at once
+  while the hub says `waited`. An answer without `waited` (an older hub), or a 502 / 504 from a
+  gateway that cuts the long request, sends that command back to the 1.5 s poll, without `wait`.
+  The request's own timeout is the wait plus 10 s (`LONG_POLL_GRACE_MS`), above the client's 15 s.
+- **The proxy.** The hub's `http.Server` has no `WriteTimeout` (only `ReadHeaderTimeout` 10 s and
+  `IdleTimeout` 2 min) and mounts no request-timeout middleware; Dokploy's Traefik answers on
+  `hub.kergui.click` with no Cloudflare proxy, and its defaults (read timeout 60 s, no write or
+  response-header timeout) already carry the relay's 25 s long poll in production. The app's wait
+  is the same 25 s.
+- **One hub instance.** The waiters are in memory, like the relay's long poll: a second instance
+  would hear a result stored by the first only at the 2 s re-read. The hub runs one replica (the
+  WhatsApp session requires it, `docs/hub-production.md`), so there is no `LISTEN/NOTIFY`; it
+  would serve the relay's long poll and this one together, if the hub ever ran several.
+- **No WebSocket.** Only if the measurement below shows the long poll is not enough.
+
+| # | Departure | Why |
+|---|---|---|
+| 88 | The signal is a field of the answer (`waited`), not a header | The app's hub client returns the body; a field travels through every proxy and is typed with the rest of the answer. |
+| 89 | The app trusts the long poll per command, from the hub's own answer, and remembers nothing | One extra immediate request per command against an older hub, which is gone once the hub is deployed first; nothing to forget when it is. |
+| 90 | Several waits on one command hold it together (`Waiters` counts its holders) | The POST's wait and the app's long poll, or two phones, may wait on one command: the first to give up no longer unhooks the others from the result's wake-up (they fell back to the 2 s re-read). |
+
+To measure (an owner action): the delay between « answered by relay » in the relay's log and the
+result on the phone, before and after, through the relay away from home.
+
+**Deploy the hub before the app tag.** Any order works (an older app never sends `wait`; a new app
+polls an older hub), but the gain comes only with both.
+
+Tests: `internal/hub/relay/usecase/await_test.go` (the result ends the wait at once, the wait
+asked for is kept whatever the queue's clock, nothing left behind whether the result comes, the
+wait runs out or the phone hangs up, one wait ending does not deafen another),
+`internal/hub/relay/handler/wait_test.go` (`callerWait`), `internal/hub/app/relay_integration_test.go`
+(`TestRelay_TheAppLongPollsACommand`, Postgres: at once without `wait`, the relay's result ends the
+wait, the wait runs out, an unknown command); jest `commandLongPoll.test.ts` (one request per
+command, a lot too, the wait capped by the command's life, an older hub polled every 1.5 s, a 504,
+the client's own timeout).
 
 ## Milestones
 

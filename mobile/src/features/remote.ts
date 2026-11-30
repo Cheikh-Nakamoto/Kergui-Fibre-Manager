@@ -232,7 +232,22 @@ async function follow(
   return judge(await answered(tok, tenantId, bundle, cmdId, expiresAt, first, opts));
 }
 
-/** Waits for the relay's answer to a queued command, believed once its signature checks. */
+/**
+ * How long the hub is asked to hold GET router/commands/{id} for the relay's
+ * answer (#153): the relay's own long poll, which the proxy in front of the
+ * hub already lets through.
+ */
+export const LONG_POLL_S = 25;
+
+/**
+ * Waits for the relay's answer to a queued command, believed once its
+ * signature checks.
+ *
+ * The hub is asked to wait for it (#153): one request per command, answered
+ * the moment the relay's result is in. A hub that does not say it waited
+ * (`waited`, older than #153), or a gateway that cuts the long request, is
+ * polled every pollMs instead, as before.
+ */
 async function answered(
   tok: string,
   tenantId: string,
@@ -246,11 +261,26 @@ async function answered(
   const sleep = opts.sleep ?? defaultSleep;
   const pollMs = opts.pollMs ?? 1500;
   const deadline = Date.parse(expiresAt);
+  let longPoll = true;
   let cmd = first;
   while (cmd.status !== 'done') {
     // The hub marks it expired within half a minute; the phone's own clock
     // does not wait for that.
     if (cmd.status === 'expired' || now() > deadline) throw new RemoteCommandError('expired');
+    if (longPoll) {
+      // Never longer than the command has left to live.
+      const waitS = Math.max(1, Math.min(LONG_POLL_S, Math.ceil((deadline - now()) / 1000)));
+      try {
+        cmd = await hub.command(tok, tenantId, cmdId, { waitS });
+      } catch (e) {
+        // A gateway that gives up on a long request first: poll instead.
+        if (!(e instanceof HubError && (e.status === 502 || e.status === 504))) throw e;
+        longPoll = false;
+        continue;
+      }
+      if (cmd.waited !== true) longPoll = false;
+      continue;
+    }
     await sleep(pollMs);
     cmd = await hub.command(tok, tenantId, cmdId);
   }

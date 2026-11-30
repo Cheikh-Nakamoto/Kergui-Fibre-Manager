@@ -229,6 +229,12 @@ export type HubCommand = {
   status: string;
   /** The relay's signed result, once done: the core verifies it. */
   result?: unknown;
+  /**
+   * GET router/commands/{id}?wait= (#153): true when the hub held the request
+   * until the result or the end of the wait. A hub older than #153 ignores
+   * wait and never says so: the app polls it instead.
+   */
+  waited?: boolean;
 };
 
 /**
@@ -301,6 +307,9 @@ export type WhatsAppStatus = {
 /** POST whatsapp/optin: the wa.me link that pre-fills "KERGUI <code>". */
 export type WhatsAppInvite = { waLink: string; qrPayload: string; number: string; expiresAt: string; provider: WhatsAppProvider };
 
+/** How much longer than the hub's long poll the phone waits for its answer (#153). */
+const LONG_POLL_GRACE_MS = 10_000;
+
 function tenantPath(tenantId: string, suffix: string): string {
   return `/api/v1/tenants/${encodeURIComponent(tenantId)}/${suffix}`;
 }
@@ -315,7 +324,7 @@ export function createHubClient(opts: HubClientOptions) {
 
   // auth: true = the kgs_ session, false = none, a string = that bearer (a
   // kernel access token, for the household's routes).
-  async function call<T>(method: string, path: string, body?: unknown, auth: boolean | string = true): Promise<T> {
+  async function call<T>(method: string, path: string, body?: unknown, auth: boolean | string = true, limitMs = timeoutMs): Promise<T> {
     if (!base) throw new HubError(0, 'NOT_CONFIGURED', 'no hub configured in this build');
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -328,7 +337,7 @@ export function createHubClient(opts: HubClientOptions) {
     }
     const doFetch = opts.fetch ?? fetch;
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), limitMs) : null;
     let res: Response;
     try {
       // A path from the root is a kernel route; the others are licensing ones.
@@ -480,8 +489,21 @@ export function createHubClient(opts: HubClientOptions) {
     /** Carries any request the core signed for the relay (issue #50); 202 = not answered yet. */
     routerCommand: (token: string, tenantId: string, signed: { payload: string; sig: string; body?: string }) =>
       call<HubCommand>('POST', tenantPath(tenantId, 'router/commands'), signed, token),
-    command: (token: string, tenantId: string, commandId: string) =>
-      call<HubCommand>('GET', tenantPath(tenantId, `router/commands/${encodeURIComponent(commandId)}`), undefined, token),
+    /**
+     * One command as the hub has it. With waitS (#153) the hub holds the
+     * request until the relay's result is in or waitS runs out, so this
+     * request waits that long and some more (the box, the network).
+     */
+    command: (token: string, tenantId: string, commandId: string, poll?: { waitS: number }) =>
+      poll
+        ? call<HubCommand>(
+            'GET',
+            tenantPath(tenantId, `router/commands/${encodeURIComponent(commandId)}?wait=${poll.waitS}`),
+            undefined,
+            token,
+            Math.max(timeoutMs, poll.waitS * 1000 + LONG_POLL_GRACE_MS),
+          )
+        : call<HubCommand>('GET', tenantPath(tenantId, `router/commands/${encodeURIComponent(commandId)}`), undefined, token),
 
     // Alerts (issue #49, internal/hub/alerts): WhatsApp opt-in, the hub
     // key behind "1 = bloquer", and this phone's push token.

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -296,6 +297,11 @@ type submitResponse struct {
 	CommandID string          `json:"commandId"`
 	Status    string          `json:"status"`
 	Result    json.RawMessage `json:"result,omitempty"`
+	// Waited is the long poll's explicit signal (#153): true when GET
+	// router/commands/{id} was asked to wait and held the request until the
+	// result or the end of the wait. A hub older than #153 ignores ?wait and
+	// never sets it, which is how the app knows to poll it instead.
+	Waited bool `json:"waited,omitempty"`
 }
 
 func (h *Handler) block(w http.ResponseWriter, r *http.Request)   { h.deviceAction(w, r, "block") }
@@ -484,18 +490,53 @@ func (h *Handler) genericCommand(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, submitResponse{CommandID: cmdID, Status: string(done.Status), Result: done.Result})
 }
 
+// commandStatus is the app's look at one command. With ?wait= it is the
+// app's long poll on it (#153): the request is held until the relay's result
+// is in or the wait runs out, capped at the relay's own long poll, so a
+// phone asks once per command instead of every 1.5 s.
 func (h *Handler) commandStatus(w http.ResponseWriter, r *http.Request) {
 	caller, err := h.Guard.Require(r)
 	if err != nil {
 		response.Error(w, err)
 		return
 	}
-	cmd, err := h.Queue.Status(r.Context(), caller.TenantID, r.PathValue("commandId"))
+	cmdID := r.PathValue("commandId")
+	wait := callerWait(r.URL.Query().Get("wait"), h.LongPoll)
+	var cmd *domain.Command
+	if wait > 0 {
+		cmd, err = h.Queue.AwaitResult(r.Context(), caller.TenantID, cmdID, wait)
+	} else {
+		cmd, err = h.Queue.Status(r.Context(), caller.TenantID, cmdID)
+	}
 	if err != nil {
+		if r.Context().Err() != nil {
+			return // the phone hung up: nobody to answer
+		}
 		response.Error(w, mapErr(err))
 		return
 	}
-	response.JSON(w, http.StatusOK, submitResponse{CommandID: cmd.ID, Status: string(cmd.Status), Result: cmd.Result})
+	response.JSON(w, http.StatusOK, submitResponse{CommandID: cmd.ID, Status: string(cmd.Status), Result: cmd.Result, Waited: wait > 0})
+}
+
+// callerWait reads ?wait= on GET router/commands/{id}: whole seconds, as the
+// app sends it (wait=25), or a Go duration, as the relay's long poll takes
+// it (wait=25s). Never above ceiling (the relay's long poll, 25 s, which the
+// proxy in front of the hub already lets through); nothing for what it
+// cannot read.
+func callerWait(raw string, ceiling time.Duration) time.Duration {
+	if raw == "" {
+		return 0
+	}
+	var d time.Duration
+	if n, err := strconv.Atoi(raw); err == nil {
+		d = time.Duration(n) * time.Second
+	} else if p, err := time.ParseDuration(raw); err == nil {
+		d = p
+	}
+	if d <= 0 {
+		return 0
+	}
+	return min(d, ceiling)
 }
 
 type enforcerResponse struct {

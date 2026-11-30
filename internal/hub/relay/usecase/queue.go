@@ -25,43 +25,64 @@ const (
 
 // Waiters wakes the goroutines blocked on something: a relay long-polling
 // for the next command of its household, or an app request waiting for a
-// result. It is in-memory on purpose — it is an optimisation, and every
-// waiter also polls.
+// result (POST router/commands, GET router/commands/{id}?wait=, #153). It is
+// in-memory on purpose — it is an optimisation, and every waiter also polls.
+//
+// Several requests may wait on one key at once (the POST still open while
+// the app long-polls, two phones on one command): each holds the key, and it
+// is dropped only when the last one lets go or a signal closes it.
 type Waiters struct {
 	mu sync.Mutex
-	ch map[string]chan struct{}
+	ch map[string]*waitKey
+}
+
+type waitKey struct {
+	c     chan struct{}
+	holds int
 }
 
 // NewWaiters builds an empty set.
-func NewWaiters() *Waiters { return &Waiters{ch: map[string]chan struct{}{}} }
+func NewWaiters() *Waiters { return &Waiters{ch: map[string]*waitKey{}} }
 
 // Wait returns a channel closed when key is signalled, and a function to
-// release it. The caller must always call the release function.
+// release it. The caller must always call the release function, once.
 func (w *Waiters) Wait(key string) (<-chan struct{}, func()) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	c, ok := w.ch[key]
+	k, ok := w.ch[key]
 	if !ok {
-		c = make(chan struct{})
-		w.ch[key] = c
+		k = &waitKey{c: make(chan struct{})}
+		w.ch[key] = k
 	}
-	return c, func() {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		// Only drop the entry if it is still the one we waited on: a
-		// signal in between replaced it.
-		if cur, ok := w.ch[key]; ok && cur == c {
-			delete(w.ch, key)
-		}
+	k.holds++
+	var once sync.Once
+	return k.c, func() {
+		once.Do(func() {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			k.holds--
+			// Only drop the entry if it is still the one we waited on (a
+			// signal in between replaced it) and nobody else holds it.
+			if cur, ok := w.ch[key]; ok && cur == k && k.holds == 0 {
+				delete(w.ch, key)
+			}
+		})
 	}
+}
+
+// pending is how many keys someone waits on (tests).
+func (w *Waiters) pending() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.ch)
 }
 
 // Signal wakes everyone waiting on key.
 func (w *Waiters) Signal(key string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if c, ok := w.ch[key]; ok {
-		close(c)
+	if k, ok := w.ch[key]; ok {
+		close(k.c)
 		delete(w.ch, key)
 	}
 }
@@ -203,10 +224,16 @@ func (q Queue) Complete(ctx context.Context, agent *agentsdomain.Agent, cmdID st
 	return nil
 }
 
-// AwaitResult blocks until the command is finished or wait runs out. A
-// caller that times out is given the command id instead, and polls.
+// AwaitResult blocks until the command is finished or wait runs out, and
+// returns it as it then stands. The POST that queued it waits CallerWait;
+// GET router/commands/{id}?wait= is the app's long poll on it (#153), and
+// either returns the moment the relay's result is in.
+//
+// The wait is real time, whatever clock judges the command (as in NextFor).
+// It ends with the caller's context too: a phone that hangs up leaves no
+// goroutine and no waiter behind.
 func (q Queue) AwaitResult(ctx context.Context, tenantID, cmdID string, wait time.Duration) (*domain.Command, error) {
-	deadline := q.Now().Add(wait)
+	deadline := time.Now().Add(wait)
 	key := commandKey(cmdID)
 	for {
 		c, err := q.Commands.ByID(ctx, tenantID, cmdID)

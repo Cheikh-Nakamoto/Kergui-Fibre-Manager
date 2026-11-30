@@ -57,6 +57,18 @@ Served by `mobilecore` on top of the routes above (the app, the phone relay), no
 | `POST /api/usage/others` | `{usage}` or `{archive}` | `{months,days}` | What another Kergui measured on this box (#149): the relay's answer to `GET /api/usage` read through the hub (its `days` included), or the hub's backup of the box (its consumption only, nothing else is applied). Kept apart from this phone's own figures, each month and day its larger figure; `GET /api/usage` then merges the two day by day (`domain.MergeUsage`, the hub's rule) and adds `days`, `split_since` (the first day `sent`/`received` cover, when they cover less than `bytes`) and `others` (another core's figures count). Never writes the box. `400 bad_backup` |
 | `POST /api/import` | `{archive}` | `{devices,named,usage,days,approved,wifi_reserved}` | Applies a backup to this box: names and notes win, its consumption is kept as another core's (#149: `GET /api/usage` shows per day the larger figure, the month at least the sum of its days, never added to by this phone's samples), the devices marked authorised (or named, in a backup that does not say) are authorised, the « déconnecté du Wi-Fi » flags set, the reservation taken when later than this phone's. **Never writes the box**: `wifi_reserved:true` means the backup says reserved; if the box is open, `GET /api/wifi/lock` says `found_open`. `400 bad_backup` |
 
+## Through the hub: one command's result
+
+Away from home the app reaches these routes through the hub and the household's relay
+([RFC-005](rfcs/RFC-005-semi-distributed-hub.md)): it posts a command the owner's key signed
+(`POST /api/v1/tenants/{tenantId}/router/commands`, which waits up to 20 s for the relay, then
+answers `202 {commandId,status}`), and follows it on the hub:
+
+| Method & path | Success | Notes |
+|---|---|---|
+| `GET /api/v1/tenants/{tenantId}/router/commands/{id}` | `{commandId,status,result?}` | At once. `status`: `queued`, `delivered`, `done` (with the relay's signed `result`) or `expired` |
+| `GET …/router/commands/{id}?wait=25` | `{commandId,status,result?,waited:true}` | The app's long poll (#153): the hub holds the request until the relay's result is in or the wait runs out, then answers the command as it stands. `wait` in whole seconds (`25`) or a Go duration (`25s`), at most 25 s; `0` or unreadable: at once, without `waited`. **`waited: true` is the signal** that the hub waited: a hub older than #153 ignores `wait`, answers at once without it, and the app then polls every 1.5 s. `404` for an unknown command, without waiting |
+
 ## Status codes
 
 | Code | When |

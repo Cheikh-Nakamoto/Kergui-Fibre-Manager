@@ -758,3 +758,95 @@ func TestRelay_EachScreensSnapshotIsServed(t *testing.T) {
 		t.Errorf("another household's GET router/snapshots/usage = %d, want 403", code)
 	}
 }
+
+// TestRelay_TheAppLongPollsACommand (#153): GET router/commands/{id}?wait=
+// holds the request until the relay's result is in, or the wait runs out,
+// and says it waited (waited: true) so the app knows it need not poll.
+// Without wait it answers at once, as an older hub always did.
+func TestRelay_TheAppLongPollsACommand(t *testing.T) {
+	srv := newTestHub(t, WithCallerWait(100*time.Millisecond))
+	h := signupHousehold(t, srv)
+	h.registerNetwork([]string{"MonWiFi-2G"})
+	r := h.enroll(h.pairingCode("pc"))
+	h.publishBundle(r.trustRelay("pc"))
+	if lease, body := r.heartbeat(routerPin, "MonWiFi-2G"); lease != "active" {
+		t.Fatalf("lease = %q (%v)", lease, body)
+	}
+
+	queue := func(mac string) string {
+		t.Helper()
+		code, out := h.owner.do("POST", h.path("router/devices/"+mac+"/block"), h.blockCommand(mac))
+		if code != http.StatusAccepted {
+			t.Fatalf("POST block = %d %v, want 202 (nobody polls yet)", code, out)
+		}
+		return str(out, "commandId")
+	}
+
+	t.Run("without wait, at once", func(t *testing.T) {
+		cmdID := queue("ac:bb:cc:00:00:21")
+		start := time.Now()
+		code, out := h.owner.do("GET", h.path("router/commands/"+cmdID), nil)
+		if code != http.StatusOK || str(out, "status") != "queued" {
+			t.Fatalf("GET command = %d %v, want the queued command", code, out)
+		}
+		if _, said := out["waited"]; said {
+			t.Errorf("a GET without wait says it waited: %v", out)
+		}
+		if took := time.Since(start); took > time.Second {
+			t.Errorf("a GET without wait took %v", took)
+		}
+		r.serveOnce(5*time.Second, 200, `{"status":"blocked"}`) // empty the queue
+	})
+
+	t.Run("the result ends the wait", func(t *testing.T) {
+		cmdID := queue("ac:bb:cc:00:00:22")
+		served := make(chan time.Time, 1)
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			r.serveOnce(5*time.Second, 200, `{"status":"blocked"}`)
+			served <- time.Now()
+		}()
+		start := time.Now()
+		code, out := h.owner.do("GET", h.path("router/commands/"+cmdID+"?wait=20"), nil)
+		got := time.Now()
+		if code != http.StatusOK || str(out, "status") != "done" || out["result"] == nil {
+			t.Fatalf("GET command?wait = %d %v, want the done command and its result", code, out)
+		}
+		if out["waited"] != true {
+			t.Errorf("the long poll does not say it waited: %v", out)
+		}
+		at := <-served
+		if got.Sub(start) < 250*time.Millisecond {
+			t.Errorf("answered after %v, before the relay did", got.Sub(start))
+		}
+		// Woken by the result, not by the 2 s safety poll.
+		if late := got.Sub(at); late > time.Second {
+			t.Errorf("the app heard the result %v after the relay posted it", late)
+		}
+	})
+
+	t.Run("the wait runs out", func(t *testing.T) {
+		cmdID := queue("ac:bb:cc:00:00:23")
+		start := time.Now()
+		code, out := h.owner.do("GET", h.path("router/commands/"+cmdID+"?wait=1"), nil)
+		took := time.Since(start)
+		if code != http.StatusOK || str(out, "status") != "queued" || out["waited"] != true {
+			t.Fatalf("GET command?wait=1 = %d %v, want the queued command, waited", code, out)
+		}
+		if took < time.Second || took > 3*time.Second {
+			t.Errorf("a 1 s long poll took %v", took)
+		}
+		r.serveOnce(5*time.Second, 200, `{"status":"blocked"}`)
+	})
+
+	t.Run("an unknown command is not waited on", func(t *testing.T) {
+		start := time.Now()
+		code, _ := h.owner.do("GET", h.path("router/commands/00000000-0000-4000-8000-000000000000?wait=20"), nil)
+		if code != http.StatusNotFound {
+			t.Fatalf("GET unknown command = %d, want 404", code)
+		}
+		if took := time.Since(start); took > time.Second {
+			t.Errorf("404 after %v", took)
+		}
+	})
+}
