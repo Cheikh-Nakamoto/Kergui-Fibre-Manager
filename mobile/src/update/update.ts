@@ -8,6 +8,9 @@ import { useInbox } from '../alerts/inbox';
 import type { ReleaseUpdate } from '../licensing/api';
 import { config } from '../licensing/config';
 import { hub } from '../licensing/hub';
+import { siteApk } from './siteApk';
+
+export { PLAY_STORE } from './siteApk';
 
 // Self-update of the website APK (#65, #74). The hub says whether a newer
 // published version exists and the minimum build; this module fetches it and
@@ -27,7 +30,6 @@ import { hub } from '../licensing/hub';
 
 export const CHECK_EVERY = 6 * 60 * 60 * 1000;
 export const RETRY_AFTER = 30 * 60 * 1000;
-export const PLAY_STORE = 'com.android.vending';
 export const DOWNLOAD_PAGE = 'https://kergui.click/telecharger';
 const ID_KEY = 'kergui.installationId';
 const APK_NAME = 'kergui-update.apk';
@@ -66,10 +68,8 @@ type UpdateState = {
 
 /** Whether this build may update itself, and its build number; null when not. */
 export function selfUpdateTarget(): { build: number } | null {
-  if (!config.hubUrl) return null;
-  const info = KerguiCore.selfUpdateInfo?.();
-  if (!info?.allowed || info.installer === PLAY_STORE) return null;
-  const build = Math.trunc(Number(info.build));
+  if (!config.hubUrl || !siteApk()) return null;
+  const build = Math.trunc(Number(KerguiCore.selfUpdateInfo?.()?.build));
   return build > 0 ? { build } : null;
 }
 

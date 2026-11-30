@@ -1,0 +1,42 @@
+# « Gérer mon compte » (#164): the customer area on kergui.click, a row in
+# Réglages under « Compte » and the same action on the Compte screen. Only
+# the website APK has it (native self-update flag, installer not the Play
+# Store); the demo never does. These flows run in the demo: the row is
+# absent from both screens. Presence or absence only, the browser is never
+# opened. No clearState. Starts on any tab (or on a screen above the tabs),
+# ends back in Réglages.
+appId: org.kergui.app
+---
+- runFlow:
+    when:
+      notVisible:
+        id: tab-settings
+    commands:
+      - back
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: settings-account
+    direction: UP
+    timeout: 20000
+# The demo: nothing under « Compte ».
+- assertNotVisible:
+    id: settings-manage-account
+- assertNotVisible: "Gérer mon compte"
+- tapOn:
+    id: settings-account
+- scrollUntilVisible:
+    element: "Démo : tout est ouvert sur la box simulée."
+    direction: DOWN
+    timeout: 10000
+    label: "The Compte screen, in the demo"
+- assertNotVisible:
+    id: account-manage
+- assertNotVisible: "Gérer mon compte"
+- back
+- extendedWaitUntil:
+    visible:
+      id: settings-account
+    timeout: 10000
+    label: "Back in Réglages"

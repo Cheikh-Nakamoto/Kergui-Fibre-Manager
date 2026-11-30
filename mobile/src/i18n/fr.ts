@@ -859,6 +859,10 @@ export const fr = {
   'pro.transferConfirm': 'Déplacer les droits {tier} de la box {from} vers cette box ({to}) ?',
   'pro.transferDone': 'Droits déplacés sur cette box.',
   'pro.legal': 'À l’échéance, les blocages déjà en place restent en place, et débloquer reste toujours possible.',
+  // The customer area on kergui.click, in the website APK only (#164). No
+  // payment wording: scripts/check-play-bundle.sh reads these strings.
+  'account.manage': 'Gérer mon compte',
+  'account.manageHint': 'Votre pass et votre espace client sur kergui.click',
   'account.delete': 'Supprimer mon compte',
   'account.deleteHint': 'Efface votre compte Kergui et ce que Kergui garde pour lui, puis vide ce téléphone.',
   'account.deleteTitle': 'Supprimer votre compte Kergui ?',

@@ -62,6 +62,8 @@
 # #156: « Alerter à chaque nouvel appareil » with the battery restricted
 # says about 15 minutes and offers « Autoriser Kergui en arrière-plan pour
 # être alerté en 30 secondes »; with the exemption, every 30 seconds.
+# #164: « Gérer mon compte » (the website APK only) is absent in the demo,
+# from Réglages and from Compte.
 appId: org.kergui.app
 ---
 - launchApp:
@@ -126,3 +128,4 @@ appId: org.kergui.app
 - runFlow: relay-remove-steps.yaml
 - runFlow: filter-tabs-steps.yaml
 - runFlow: battery-alerts-steps.yaml
+- runFlow: manage-account-steps.yaml

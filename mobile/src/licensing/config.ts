@@ -13,7 +13,15 @@ export type LicensingConfig = {
    * (several during a signing key rotation); empty when the build has none.
    */
   publicKeys: TrustedKey[];
+  /**
+   * The customer area on the website (pass, history, renewal), opened by
+   * « Gérer mon compte » in the website APK only (#164, licensing/manageAccount).
+   */
+  accountUrl: string;
 };
+
+/** The customer area on kergui.click. */
+export const SITE_ACCOUNT_URL = 'https://kergui.click/compte';
 
 type Extra = { licensing?: { hubUrl?: string; publicKeys?: TrustedKey[] } };
 
@@ -22,6 +30,7 @@ export function licensingConfig(extra: Extra | undefined = Constants.expoConfig?
   return {
     hubUrl: (l.hubUrl ?? '').replace(/\/+$/, ''),
     publicKeys: makeRing(Array.isArray(l.publicKeys) ? l.publicKeys : []).keys,
+    accountUrl: SITE_ACCOUNT_URL,
   };
 }
 

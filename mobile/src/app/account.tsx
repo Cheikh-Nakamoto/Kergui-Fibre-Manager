@@ -19,12 +19,14 @@ import { confirm } from '../ui/confirm';
 import { ErrorText } from '../ui/ErrorText';
 import { KCard } from '../ui/KCard';
 import { Muted } from '../ui/Muted';
+import { ManageAccountRow } from '../ui/ManageAccount';
 import { LinesSkeleton } from '../ui/Skeleton';
 import { fontStyles } from '../ui/theme';
 
 // The Account screen. The Google Play app has no payment surface (RFC-006,
 // decision of 2026-11-21): it shows what the account holds on this box and
-// nothing about how to get more. No price, offer, trial or link.
+// nothing about how to get more. No price, offer, trial or link. Only the
+// website APK, which Play does not distribute, has « Gérer mon compte » (#164).
 
 const tierName = (tier: Tier) => t(tier === 'max' ? 'pro.max' : tier === 'basic' ? 'pro.basic' : 'pro.freeTier');
 
@@ -279,6 +281,9 @@ export default function AccountScreen() {
     >
       <Stack.Screen options={{ headerShown: true, title: t('pro.title') }} />
       {body()}
+      {/* Under the pass: the customer area on kergui.click, in the website
+          APK only (#164); the Play app shows nothing more. */}
+      <ManageAccountRow demo={demo} testID="account-manage" />
       {showError ? <ErrorText type={error.offline ? 'info' : 'error'} message={hubErrorMessage(error)} /> : null}
       {demo || (config.hubUrl && signedIn) ? <DeleteAccount demo={demo} /> : null}
       {!demo ? (

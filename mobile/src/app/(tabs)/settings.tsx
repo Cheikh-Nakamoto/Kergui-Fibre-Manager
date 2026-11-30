@@ -29,6 +29,7 @@ import { privacyUrl } from '../../licensing/privacy';
 import { useGate } from '../../licensing/useGate';
 import { useSession } from '../../session/store';
 import { MoreFeaturesTile } from '../../ui/FeatureTile';
+import { ManageAccountRow } from '../../ui/ManageAccount';
 import { BoxPasswordSetting } from '../../ui/BoxPasswordSetting';
 import { confirm } from '../../ui/confirm';
 import { Fold } from '../../ui/Fold';
@@ -154,6 +155,8 @@ export default function Settings() {
         onPress={() => router.push('/account')}
         testID="settings-account"
       />
+      {/* The customer area on kergui.click (#164): the website APK only. */}
+      <ManageAccountRow demo={demo} testID="settings-manage-account" />
       <List.Item
         title={t('recovery.title')}
         description={t('recovery.settingsHint')}
