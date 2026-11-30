@@ -22,6 +22,9 @@ allow rules, from **both** a web dashboard and a CLI, over one shared core.
 - [Hub in production](hub-production.md) — Dokploy: environment variables,
   deploy by `hub-v*` tag, rollback, backups and restore test, WhatsApp
   linking, key rotation, human steps.
+- [Moving to a new server](hub-migration.md) — saving the deployment
+  settings, then moving the hub, its database and the site to a new VPS in
+  a ~5 minute window, without touching phones, relays or providers.
 - [Rotating the entitlement signing key](licensing-key-rotation.md) — the
   hub's key rotation runbook: next, active, retiring, revoked.
 - [Licence, en clair](licence.md) — ce que la BSL 1.1 autorise chez soi, ce
