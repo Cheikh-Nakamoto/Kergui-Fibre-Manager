@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/adapter/router/httpkit"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/domain"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/entitlement"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/usecase"
@@ -212,7 +213,8 @@ func (r *statusRecorder) WriteHeader(code int) {
 }
 
 // logRequests records every API call except the dashboard's own log polling
-// and static assets, which would drown the journal.
+// and static assets, which would drown the journal. Each line says how many
+// HTTP requests the call sent to the box (#154): what a screen costs it.
 func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api/logs" {
@@ -220,18 +222,25 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 			return
 		}
 		start := time.Now()
+		ctx, box := httpkit.CountRequests(r.Context())
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(rec, r)
+		next.ServeHTTP(rec, r.WithContext(ctx))
 		d := time.Since(start).Round(time.Millisecond)
 		switch {
 		case rec.status >= 500:
-			s.svc.Logger.Errorf("HTTP %s %s -> %d (%s)", r.Method, r.URL.Path, rec.status, d)
-		case rec.status >= 400:
-			s.svc.Logger.Infof("HTTP %s %s -> %d (%s)", r.Method, r.URL.Path, rec.status, d)
+			s.svc.Logger.Errorf("HTTP %s %s -> %d (%s, %s)", r.Method, r.URL.Path, rec.status, d, BoxRequests(box.N()))
 		default:
-			s.svc.Logger.Infof("HTTP %s %s -> %d (%s)", r.Method, r.URL.Path, rec.status, d)
+			s.svc.Logger.Infof("HTTP %s %s -> %d (%s, %s)", r.Method, r.URL.Path, rec.status, d, BoxRequests(box.N()))
 		}
 	})
+}
+
+// BoxRequests is how a journal line says what a call cost the box (#154).
+func BoxRequests(n int64) string {
+	if n == 1 {
+		return "1 box request"
+	}
+	return fmt.Sprintf("%d box requests", n)
 }
 
 func (s *Server) envVars(w http.ResponseWriter, _ *http.Request) {

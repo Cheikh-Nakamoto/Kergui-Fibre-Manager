@@ -150,6 +150,7 @@ func (s *Session) PostRawWithHeaders(ctx context.Context, rel string, body strin
 }
 
 func (s *Session) do(req *http.Request) ([]byte, int, error) {
+	counted(req.Context())
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return nil, 0, err
@@ -178,6 +179,7 @@ func Probe(ctx context.Context, baseURL, rel string, opts port.RouterOptions) (s
 	if err != nil {
 		return 0, nil, nil, err
 	}
+	counted(ctx)
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return 0, nil, nil, err

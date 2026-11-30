@@ -45,6 +45,46 @@ type RouterOptions struct {
 	// fails with domain.ErrSessionHeld. Nil always evicts: the owner's app
 	// wins the box. A relay sets it to yield to the owner at home (#94).
 	Preempt func(holder string) bool
+	// PageCache keeps each page the gateway read from the box for this
+	// long (#154): two reads of the same page this close are one, whoever
+	// asks (the app, its watch service, the phone relay share one core).
+	// Any write through the gateway, and any login, drops every page at
+	// once, and a write always reads the box itself. Zero reads the box
+	// every time, as before. Only the mobile core sets it; an adapter that
+	// keeps no pages ignores it.
+	PageCache time.Duration
+	// Now dates the cached pages; nil is time.Now. The tests move it.
+	Now func() time.Time
+}
+
+// onePassKey carries the pass OnePass marks a context with.
+type onePassKey struct{}
+
+// pass is one pass over the box; only its address matters.
+type pass struct{ _ byte }
+
+// OnePass marks ctx as one pass over the box's pages (#154, the mobile core's
+// GET /api/home): a gateway keeping pages (RouterOptions.PageCache) does
+// not read a page again before the pass ends, however long the box takes to
+// answer; a write still drops every page.
+func OnePass(ctx context.Context) context.Context {
+	return context.WithValue(ctx, onePassKey{}, &pass{})
+}
+
+// PassOf returns the pass ctx belongs to, nil outside one. Two contexts of the
+// same pass return the same value.
+func PassOf(ctx context.Context) any {
+	if p, ok := ctx.Value(onePassKey{}).(*pass); ok {
+		return p
+	}
+	return nil
+}
+
+// PageForgetter is a gateway keeping the box's pages (RouterOptions.PageCache)
+// that can be told to drop them: the box changed in a way it did not see
+// (the demo's box, changed by the core itself).
+type PageForgetter interface {
+	ForgetPages()
 }
 
 // RouterPort is the contract every router adapter implements (project brief §9,

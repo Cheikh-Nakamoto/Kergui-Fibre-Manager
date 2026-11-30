@@ -123,13 +123,19 @@ export class ApiError extends Error {
   }
 }
 
-export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  let res;
+/** What the native core answers one request: a status and a JSON body. */
+type Answer = { status: number; body: string };
+
+async function ask(method: string, path: string, body: string): Promise<Answer> {
   try {
-    res = await KerguiCore.request(method, path, body === undefined ? '' : JSON.stringify(body));
+    return await KerguiCore.request(method, path, body);
   } catch (e) {
     throw new ApiError(0, e instanceof Error ? e.message : String(e));
   }
+}
+
+/** An answer as the API's callers want it: the body, or an ApiError. */
+function decode<T>(res: Answer): T {
   let data: unknown = null;
   if (res.body) {
     try {
@@ -148,6 +154,117 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
     throw new ApiError(res.status, err?.error ?? `HTTP ${res.status}`, typeof err?.code === 'string' ? err.code : undefined, details);
   }
   return data as T;
+}
+
+// One call for a screen's reads (#154). At home a read of the box takes 1.5
+// to 3.5 s, and Appareils and Wi-Fi open on five of them, which go through
+// the same pages of the box: GET /api/home answers the five in one call to
+// the core, which reads each page once for them. The first display after
+// the app starts (or points at a box, or is back home) and a pull-to-refresh
+// go that way (home.arm); after it, each read goes on its own, at its own
+// pace (features/cadence.ts). Each read still asks for its own part, through
+// the same path as before (readBox: a part that answered counts as a read
+// that reached the box, #143), and takes it once. Never the consumption
+// sample (#155).
+
+/** The reads GET /api/home answers (mobilecore/home.go). */
+const HOME_PARTS = ['/api/devices', '/api/blocked', '/api/wifi/blocked', '/api/wifi/lock', '/api/wifi/ssids'];
+/** How long after its answer a part not taken yet still answers its read. */
+export const HOME_KEEP_MS = 10_000;
+
+type HomeRun = { parts: Map<string, Answer>; at: number; writes: number; done: Promise<void> };
+let homeWanted = true;
+let homeRun: HomeRun | null = null;
+// Calls other than GET since the app started: a part read before one of
+// them may show what it changed (a block, a network, the reserved Wi-Fi, a
+// name) the old way, and is not used.
+let writes = 0;
+
+/**
+ * Calls other than GET that the parts of GET /api/home survive. The device
+ * list hands the core the household's approvals and the owner's phones (as
+ * the hub has them) just before it reads the list: those are the core's own
+ * records, already the same nearly always, the box is not touched, and the
+ * next read of the list (30 s) has them anyway. Without this, the first
+ * display's list would be read a second time. The consumption sample and the
+ * enforcer's word touch none of the parts.
+ */
+const KEEPS_HOME = new Set([
+  'PUT /api/approvals',
+  'PUT /api/owner-devices',
+  'PUT /api/relay-devices',
+  'POST /api/usage/sample',
+  'POST /api/usage/others',
+  'PUT /api/autoreject/enforcer',
+]);
+
+function startHome(): HomeRun {
+  const run: HomeRun = { parts: new Map(), at: 0, writes, done: Promise.resolve() };
+  run.done = (async () => {
+    let res: Answer;
+    try {
+      res = await ask('GET', '/api/home', '');
+    } catch {
+      return; // each read asks on its own
+    } finally {
+      run.at = Date.now();
+    }
+    if (!res) return;
+    if (res.status === 502 || res.status === 504) {
+      // The core answered for all of them: the box was found gone by the
+      // call before (#136); each would only wait as long.
+      for (const p of HOME_PARTS) run.parts.set(p, res);
+      return;
+    }
+    // Anything else (a core from before #154 has no such route): each read
+    // asks on its own.
+    if (res.status !== 200) return;
+    let parsed: { parts?: Record<string, { status?: unknown; body?: unknown }> } | null = null;
+    try {
+      parsed = JSON.parse(res.body);
+    } catch {
+      return;
+    }
+    for (const p of HOME_PARTS) {
+      const part = parsed?.parts?.[p];
+      if (part && typeof part.status === 'number') run.parts.set(p, { status: part.status, body: JSON.stringify(part.body ?? null) });
+    }
+  })();
+  return run;
+}
+
+/** The part of GET /api/home that answers this read, once; null: the read asks on its own. */
+async function homePart(path: string): Promise<Answer | null> {
+  if (homeWanted) {
+    homeWanted = false;
+    homeRun = startHome();
+  }
+  const run = homeRun;
+  if (!run) return null;
+  await run.done;
+  if (run !== homeRun || run.writes !== writes || Date.now() - run.at > HOME_KEEP_MS) return null;
+  const part = run.parts.get(path);
+  if (!part) return null;
+  run.parts.delete(path);
+  return part;
+}
+
+/** GET /api/home for the next reads of the box's lists (#154). */
+export const home = {
+  /** The next read of one of them goes as one GET /api/home: a first display, a pull-to-refresh. */
+  arm: () => {
+    homeWanted = true;
+  },
+};
+
+export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (method !== 'GET') {
+    if (!KEEPS_HOME.has(`${method} ${path}`)) writes++;
+  } else if (HOME_PARTS.includes(path)) {
+    const part = await homePart(path);
+    if (part) return decode<T>(part);
+  }
+  return decode<T>(await ask(method, path, body === undefined ? '' : JSON.stringify(body)));
 }
 
 const mac = (m: string) => encodeURIComponent(m);
@@ -362,8 +479,15 @@ export const core = {
   setPublicKeys: (keys: string) => KerguiCore.setPublicKeys(keys),
   /** The entitlement token the core's gate checks ('' for none). */
   setEntitlement: (token: string) => KerguiCore.setEntitlement(token),
-  configure: (url: string, pin: string) => KerguiCore.configure(url, '', pin),
+  configure: (url: string, pin: string) => {
+    // Another box, or the same one again: its first display in one call.
+    home.arm();
+    return KerguiCore.configure(url, '', pin);
+  },
   fingerprint: (url: string) => KerguiCore.certificateFingerprint(url),
-  startDemo: () => KerguiCore.startDemo(),
+  startDemo: () => {
+    home.arm();
+    return KerguiCore.startDemo();
+  },
   stopDemo: () => KerguiCore.stopDemo(),
 };

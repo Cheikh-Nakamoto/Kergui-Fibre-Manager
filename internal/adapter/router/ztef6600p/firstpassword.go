@@ -113,6 +113,7 @@ func changePwdForm(fp *forcedPassword, username, newPassword string) (string, er
 
 // ChangeAdminPassword implements port.AdminPasswordChanger.
 func (g *Gateway) ChangeAdminPassword(ctx context.Context, current domain.Credentials, newPassword string) error {
+	defer g.cache.write()()
 	if err := domain.ValidateBoxPassword(newPassword); err != nil {
 		return err
 	}

@@ -77,6 +77,32 @@ func parseWLANRules(data string) ([]wlanRule, bool) {
 	return out, true
 }
 
+// cachedWLAN reads a Wi-Fi data page of view: from the page cache while it
+// is fresh, else from the box after the view (pagecache.go).
+func (g *Gateway) cachedWLAN(ctx context.Context, view, tag string) (string, error) {
+	if p, ok := g.cache.get(ctx, tag); ok {
+		return p.body, nil
+	}
+	if err := g.readView(ctx, view); err != nil {
+		return "", err
+	}
+	return g.fetchWLAN(ctx, tag)
+}
+
+// fetchWLAN reads a Wi-Fi data page from the box, its view loaded, and keeps
+// it in the page cache. Only a page that parses is kept: an error page means
+// the session went.
+func (g *Gateway) fetchWLAN(ctx context.Context, tag string) (string, error) {
+	data, err := g.wlanData(ctx, tag)
+	if err != nil {
+		return "", err
+	}
+	if root, perr := parseAjaxXML(data); perr == nil && isSuccess(root) {
+		g.cache.put(ctx, tag, data, g.sessionToken)
+	}
+	return data, nil
+}
+
 func (g *Gateway) wlanData(ctx context.Context, tag string) (string, error) {
 	body, _, err := g.sess.Get(ctx, "/?_type=menuData&_tag="+tag)
 	if err != nil {
@@ -121,13 +147,13 @@ func (g *Gateway) activeAPs(ctx context.Context) ([]string, error) {
 // wlanStatus reads the Wi-Fi status page: every AP (Enable, ESSID, its radio
 // in WLANViewName) and the band of each radio.
 func (g *Gateway) wlanStatus(ctx context.Context) (aps []map[string]string, bandOf map[string]string, err error) {
-	if err := g.loadView(ctx, wlanStatusView); err != nil {
-		return nil, nil, err
-	}
-	data, err := g.wlanData(ctx, wlanStatusTag)
-	// Back to the access-control view: the writes that follow need it.
-	if verr := g.loadView(ctx, wlanAdvancedView); verr != nil && err == nil {
-		err = verr
+	data, err := g.cachedWLAN(ctx, wlanStatusView, wlanStatusTag)
+	// Back to the access-control view: the writes that follow need it. A
+	// read that follows loads it itself (readACL).
+	if !g.cache.reading() {
+		if verr := g.loadView(ctx, wlanAdvancedView); verr != nil && err == nil {
+			err = verr
+		}
 	}
 	if err != nil {
 		return nil, nil, err
@@ -206,6 +232,7 @@ func (g *Gateway) wifiRefusals(ctx context.Context) ([]wlanRule, error) {
 
 // WiFiBlock implements port.WiFiAccessControl.
 func (g *Gateway) WiFiBlock(ctx context.Context, mac domain.MAC) error {
+	defer g.cache.write()()
 	if err := g.withSessionRetry(ctx, "Wi-Fi block", func() error { return g.wifiBlockOnce(ctx, mac) }); err != nil {
 		return err
 	}
@@ -214,6 +241,7 @@ func (g *Gateway) WiFiBlock(ctx context.Context, mac domain.MAC) error {
 
 // WiFiUnblock implements port.WiFiAccessControl.
 func (g *Gateway) WiFiUnblock(ctx context.Context, mac domain.MAC) error {
+	defer g.cache.write()()
 	if err := g.withSessionRetry(ctx, "Wi-Fi unblock", func() error { return g.wifiUnblockOnce(ctx, mac) }); err != nil {
 		return err
 	}
@@ -509,21 +537,34 @@ func (a wlanACL) on(ap string) []domain.MAC {
 }
 
 // readACL reads the policies and the table, from the access-control view.
+// In a read they come from the page cache while fresh; a write reads the
+// box, both pages after one view, as always.
 func (g *Gateway) readACL(ctx context.Context) (wlanACL, error) {
-	if err := g.loadView(ctx, wlanAdvancedView); err != nil {
-		return wlanACL{}, err
+	policy, okP := g.cache.get(ctx, wlanPolicyTag)
+	table, okR := g.cache.get(ctx, wlanRuleTag)
+	if !okP || !okR {
+		if err := g.readView(ctx, wlanAdvancedView); err != nil {
+			return wlanACL{}, err
+		}
 	}
-	data, err := g.wlanData(ctx, wlanPolicyTag)
-	if err != nil {
-		return wlanACL{}, err
+	var err error
+	if !okP {
+		if policy.body, err = g.fetchWLAN(ctx, wlanPolicyTag); err != nil {
+			return wlanACL{}, err
+		}
 	}
-	policies, ok := parseInstances(data, "WLANAP")
+	policies, ok := parseInstances(policy.body, "WLANAP")
 	if !ok || len(policies) == 0 {
-		return wlanACL{}, fmt.Errorf("%w: Wi-Fi policy: %s", domain.ErrSessionExpired, truncate(data, 300))
+		return wlanACL{}, fmt.Errorf("%w: Wi-Fi policy: %s", domain.ErrSessionExpired, truncate(policy.body, 300))
 	}
-	rules, err := g.wlanRules(ctx)
-	if err != nil {
-		return wlanACL{}, err
+	if !okR {
+		if table.body, err = g.fetchWLAN(ctx, wlanRuleTag); err != nil {
+			return wlanACL{}, err
+		}
+	}
+	rules, ok := parseWLANRules(table.body)
+	if !ok {
+		return wlanACL{}, fmt.Errorf("%w: Wi-Fi rules: %s", domain.ErrSessionExpired, truncate(table.body, 300))
 	}
 	return wlanACL{policies: policies, rules: rules}, nil
 }
@@ -580,6 +621,7 @@ func (g *Gateway) ApplyWiFiLock(ctx context.Context, t domain.WiFiLockTarget) er
 	if err := t.Validate(); err != nil {
 		return err
 	}
+	defer g.cache.write()()
 	var snap wlanACL
 	err := g.withSessionRetry(ctx, "Wi-Fi lock snapshot", func() error {
 		var err error
@@ -878,6 +920,7 @@ func (g *Gateway) fullError(ctx context.Context, aps []string, used int) error {
 // Allow, which would read every rule the other way (ApplyWiFiLock rewrites
 // the rules for that).
 func (g *Gateway) SetWiFiMode(ctx context.Context, aps []string, mode string) error {
+	defer g.cache.write()()
 	return g.withSessionRetry(ctx, "Wi-Fi mode", func() error {
 		acl, err := g.readACL(ctx)
 		if err != nil {

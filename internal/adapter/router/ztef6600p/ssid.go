@@ -164,15 +164,24 @@ func parseSSIDPage(data, token string) (*ssidPage, error) {
 
 // ssidPage loads the wlanBasic view (for its token, which also decrypts the
 // page's secrets) and reads the SSID page.
+// In a read it comes from the page cache while fresh, with the token it was
+// read under; a write reads the box.
 func (g *Gateway) ssidPage(ctx context.Context) (*ssidPage, error) {
-	if err := g.loadView(ctx, wlanBasicView); err != nil {
+	if p, ok := g.cache.get(ctx, wlanSSIDTag); ok {
+		return parseSSIDPage(p.body, p.token)
+	}
+	if err := g.readView(ctx, wlanBasicView); err != nil {
 		return nil, err
 	}
 	data, err := g.wlanData(ctx, wlanSSIDTag)
 	if err != nil {
 		return nil, err
 	}
-	return parseSSIDPage(data, g.sessionToken)
+	page, err := parseSSIDPage(data, g.sessionToken)
+	if err == nil {
+		g.cache.put(ctx, wlanSSIDTag, data, g.sessionToken)
+	}
+	return page, err
 }
 
 // WiFiSSIDs implements port.WiFiSSIDManager.
@@ -191,6 +200,7 @@ func (g *Gateway) WiFiSSIDs(ctx context.Context) ([]domain.WiFiSSID, error) {
 
 // SetWiFiSSID implements port.WiFiSSIDManager.
 func (g *Gateway) SetWiFiSSID(ctx context.Context, id string, change domain.WiFiSSIDChange) error {
+	defer g.cache.write()()
 	if err := g.withSessionRetry(ctx, "Wi-Fi SSID change", func() error { return g.setSSIDOnce(ctx, id, change) }); err != nil {
 		return err
 	}

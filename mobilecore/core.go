@@ -88,6 +88,16 @@ const (
 	appProbeTimeout = 3 * time.Second
 )
 
+// The core's short page cache (#154): a page of the box read this close to
+// the last read of it is that read, whoever asks (the app, its watch
+// service, the phone relay). A write drops every page (ztef6600p/pagecache.go).
+// The model found at the box's address is kept for adapterKeep: each use
+// case would otherwise ask the box's home page on a new connection first
+// (discovery.Remembered). defaultPageCache is a variable for the tests.
+var defaultPageCache = 4 * time.Second
+
+const adapterKeep = time.Minute
+
 // journalLimit is how many entries Journal returns when the app asks for no
 // limit: enough to see a connection attempt and what led to it.
 const journalLimit = 500
@@ -227,6 +237,13 @@ type Core struct {
 	// relays are the household's relays per box, always in the closed
 	// Wi-Fi's allow list (wifilock.go).
 	relays *ownerStore
+	// factory holds the one session per box, and its pages (#154).
+	factory *router.SharedFactory
+	// pageCache is how long a page of the box is kept (defaultPageCache);
+	// pageNow dates them, nil for real time. Swapped by the tests, before
+	// Configure.
+	pageCache time.Duration
+	pageNow   func() time.Time
 	relayFields
 }
 
@@ -276,6 +293,9 @@ func Open(dataDir, vaultKey string, logger Logger) (*Core, error) {
 	factory := router.NewSharedFactory(catalog.New())
 	clk := clock.Real{}
 	disco := discovery.New(factory, clk)
+	// The use cases ask which model answers once a minute, not before each
+	// read (#154); « Rechercher » and the inspection ask every time.
+	known := discovery.Remember(disco, adapterKeep)
 	vlt := vault.New(sqlite.NewCredentialStore(db), vaultKey)
 	devices := sqlite.NewDeviceRepo(db)
 
@@ -287,36 +307,37 @@ func Open(dataDir, vaultKey string, logger Logger) (*Core, error) {
 	// #113: the core never cuts this phone off the box — neither a block,
 	// a Wi-Fi refusal, the network it is on turned off, nor the purge. The
 	// relay this phone may run goes through the same use cases.
-	purge := usecase.NewPurgeStaleRules(factory, vlt, disco, devices, sqlite.NewRulePurgeRepo(db), meterClock, log).WithSelf(self)
+	purge := usecase.NewPurgeStaleRules(factory, vlt, known, devices, sqlite.NewRulePurgeRepo(db), meterClock, log).WithSelf(self)
 	c := &Core{db: db, log: log, journal: journal, clock: meterClock, usage: usage, self: self, vault: vlt,
-		approvals: openApprovals(dataDir), owners: openOwners(dataDir), relays: openRelays(dataDir), wifiLock: sqlite.NewWiFiLockRepo(db)}
+		approvals: openApprovals(dataDir), owners: openOwners(dataDir), relays: openRelays(dataDir), wifiLock: sqlite.NewWiFiLockRepo(db),
+		factory: factory, pageCache: defaultPageCache}
 	// The closed Wi-Fi (RFC-007): this phone, the relays the app marked and
 	// the owner's phones always in the allow list, built from the approvals.
 	// Its clock dates the add window, so the tests can move it.
-	c.wifiLockUC = usecase.NewWiFiLock(factory, vlt, disco, c.wifiLock, meterClock, log).
+	c.wifiLockUC = usecase.NewWiFiLock(factory, vlt, known, c.wifiLock, meterClock, log).
 		WithSelf(self).WithApprovals(c.coreApprovals()).WithHousehold(coreHousehold{c}).WithPurge(purge).
 		WithBackground(c.spawnLocked)
 	c.svc = httpapi.Services{
 		Discover: usecase.NewDiscoverRouter(disco),
-		Auth:     usecase.NewAuthenticate(factory, vlt, sqlite.NewRouterRepo(db), disco, clk, log),
-		List:     usecase.NewListDevices(factory, vlt, devices, vendor.New(nil), disco, clk, log),
+		Auth:     usecase.NewAuthenticate(factory, vlt, sqlite.NewRouterRepo(db), known, clk, log),
+		List:     usecase.NewListDevices(factory, vlt, devices, vendor.New(nil), known, clk, log),
 		Inspect:  usecase.NewInspectRouter(factory, disco, vlt, clk, log),
-		Block:    usecase.NewBlockDevice(factory, vlt, disco, clk, log).WithPurge(purge).WithSelf(self),
-		Unblock:  usecase.NewUnblockDevice(factory, vlt, disco, clk, log),
+		Block:    usecase.NewBlockDevice(factory, vlt, known, clk, log).WithPurge(purge).WithSelf(self),
+		Unblock:  usecase.NewUnblockDevice(factory, vlt, known, clk, log),
 		Rename:   usecase.NewRenameDevice(devices),
 		Labels:   usecase.NewLabels(devices),
-		Filter:   usecase.NewMACFilter(factory, vlt, disco, log).WithClock(meterClock),
-		WiFi:     usecase.NewWiFiAccess(factory, vlt, disco).WithSelf(self).WithPurge(purge),
-		Observe:  usecase.NewObserveHosts(factory, vlt, disco, log),
+		Filter:   usecase.NewMACFilter(factory, vlt, known, log).WithClock(meterClock),
+		WiFi:     usecase.NewWiFiAccess(factory, vlt, known).WithSelf(self).WithPurge(purge),
+		Observe:  usecase.NewObserveHosts(factory, vlt, known, log),
 		// Free: the current month's consumption, measured only while the
 		// app or its watch service runs (the phone is the only sampler).
-		Meter: usecase.NewMetering(factory, vlt, disco, usage, meterClock, log),
+		Meter: usecase.NewMetering(factory, vlt, known, usage, meterClock, log),
 		// Max: cut the internet (a firewall rule, RFC-007 D5) of the
 		// devices nobody accepted within 15 min, sparing the phone itself;
 		// paused while the household's Wi-Fi is closed. The watch service
 		// runs it; the setting is kept here for both.
 		// Its accepted set is fed from the approvals (RFC-007 D1).
-		AutoReject: usecase.NewAutoReject(factory, vlt, disco, devices, sqlite.NewAutoRejectRepo(db), self, meterClock, log).WithApprovals(c.coreApprovals()).WithPurge(purge).WithWiFiLock(c.wifiLock),
+		AutoReject: usecase.NewAutoReject(factory, vlt, known, devices, sqlite.NewAutoRejectRepo(db), self, meterClock, log).WithApprovals(c.coreApprovals()).WithPurge(purge).WithWiFiLock(c.wifiLock),
 		Purge:      purge,
 		WiFiLock:   c.wifiLockUC,
 		Logger:     log,
@@ -342,7 +363,9 @@ func (c *Core) Configure(routerURL, adapterID, pinSHA256 string) error {
 	// Preempt is the relay's « proprio prioritaire » (#94): while this phone
 	// relays, it leaves the owner's session at home alone; otherwise the
 	// app evicts whatever holds the box, as it always did.
-	opts := port.RouterOptions{Timeout: routerTimeout, DialTimeout: routerDialTimeout, Logger: c.log, DialControl: c.dialControl, Preempt: c.allowPreempt}
+	// PageCache: the box's pages are kept a few seconds (#154).
+	opts := port.RouterOptions{Timeout: routerTimeout, DialTimeout: routerDialTimeout, Logger: c.log, DialControl: c.dialControl, Preempt: c.allowPreempt,
+		PageCache: c.pageCache, Now: c.pageNow}
 	if u.Scheme == "https" {
 		// Home routers ship self-signed certificates: accept it, but only the
 		// one recorded on first use.
@@ -411,7 +434,7 @@ func (c *Core) Request(method, path, body string) (*Response, error) {
 		// The call in front found the box gone while this one waited: it
 		// would only wait as long again (#136).
 		c.io.Unlock()
-		return &Response{Status: http.StatusBadGateway, Body: `{"error":"router unreachable: the box did not answer the call before this one"}`}, nil
+		return &Response{Status: http.StatusBadGateway, Body: boxGoneBefore}, nil
 	}
 	h.ServeHTTP(rec, req)
 	if rec.status == http.StatusBadGateway && boxGone(rec.body.String()) {
@@ -432,12 +455,17 @@ var boxReads = map[string]bool{
 	"GET /api/blocked":         true,
 	"GET /api/wifi/ssids":      true,
 	"GET /api/wifi/lock":       true,
+	"GET /api/home":            true,
 	"GET /api/filter":          true,
 	"POST /api/usage/sample":   true,
 	"POST /api/autoreject/run": true,
 }
 
 func boxRead(method, path string) bool { return boxReads[method+" "+path] }
+
+// boxGoneBefore answers a read that waited behind a call that found the box
+// gone (#136).
+const boxGoneBefore = `{"error":"router unreachable: the box did not answer the call before this one"}`
 
 // boxGone tells a box that could not be reached from one that answered
 // with another certificate, which is not a box gone.

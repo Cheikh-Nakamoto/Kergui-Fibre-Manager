@@ -307,6 +307,9 @@ func (c *Core) withApprovals(inner http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", inner)
 	mux.HandleFunc("GET /api/devices", func(w http.ResponseWriter, r *http.Request) { c.markedDevices(w, r, inner) })
+	// A screen's reads in one call (#154, home.go), each as its own route
+	// answers it here, the core's marks included.
+	mux.HandleFunc("GET /api/home", func(w http.ResponseWriter, r *http.Request) { c.home(w, r, mux) })
 	mux.HandleFunc("GET /api/approvals", func(w http.ResponseWriter, _ *http.Request) {
 		b, _ := c.approvals.get(c.boxID())
 		writeJSONResponse(w, http.StatusOK, b)
@@ -559,6 +562,8 @@ func (c *Core) demoVisitor(w http.ResponseWriter, r *http.Request) {
 	} else {
 		box.Forget(DemoVisitorMAC)
 	}
+	// The core changed the box behind its gateway: the next list reads it.
+	c.factory.ForgetPages()
 	writeJSONResponse(w, http.StatusOK, map[string]bool{"present": req.Present})
 }
 

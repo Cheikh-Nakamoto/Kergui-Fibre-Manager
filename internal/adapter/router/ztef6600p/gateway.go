@@ -54,6 +54,7 @@ type Gateway struct {
 	rsaPubKey    *rsa.PublicKey     // extracted from the main page JS
 	forced       *forcedPassword    // set while the router demands a new password (firstpassword.go)
 	log          port.Logger
+	cache        *pageCache // the box's pages, a few seconds (pagecache.go)
 }
 
 var (
@@ -61,6 +62,7 @@ var (
 	_ port.MACFilterSwitch     = (*Gateway)(nil)
 	_ port.MACFilterModeReader = (*Gateway)(nil)
 	_ port.TrafficMeter        = (*Gateway)(nil)
+	_ port.PageForgetter       = (*Gateway)(nil)
 )
 
 func New(baseURL string, opts port.RouterOptions) (*Gateway, error) {
@@ -72,7 +74,7 @@ func New(baseURL string, opts port.RouterOptions) (*Gateway, error) {
 	if log == nil {
 		log = nopLogger{}
 	}
-	return &Gateway{sess: s, opts: opts, log: log}, nil
+	return &Gateway{sess: s, opts: opts, log: log, cache: newPageCache(opts.PageCache, opts.Now)}, nil
 }
 
 func Register(f *router.Factory) {
@@ -116,6 +118,9 @@ func (g *Gateway) Meta() domain.AdapterMeta { return Meta() }
 
 func (g *Gateway) Login(ctx context.Context, creds domain.Credentials) error {
 	g.forced = nil
+	// A new session: what was read under the last one may have changed
+	// meanwhile, and the box forgets its views (pagecache.go).
+	g.cache.loggedIn()
 	// Step 1: get session token
 	body, status, err := g.sess.Get(ctx, "/?_type=loginData&_tag=login_entry")
 	if err != nil {
@@ -217,24 +222,34 @@ func (g *Gateway) Login(ctx context.Context, creds domain.Credentials) error {
 	return nil
 }
 
-// menuData loads a data page, preloading the menuView if needed.
+// menuData loads a data page, preloading the menuView if needed, or takes
+// it from the page cache while it is fresh (pagecache.go).
 // If the session has expired and credentials are available, it automatically
 // re-logs in and retries once.
 func (g *Gateway) menuData(ctx context.Context, viewTag, dataTag string) ([]byte, error) {
+	if p, ok := g.cache.get(ctx, dataTag); ok {
+		return []byte(p.body), nil
+	}
 	body, err := g.menuDataOnce(ctx, viewTag, dataTag)
 	if err != nil && errors.Is(err, domain.ErrSessionExpired) && g.creds.Username != "" {
 		g.log.Infof("f6600p: session expired reading %s, logging in again", dataTag)
 		if loginErr := g.Login(ctx, g.creds); loginErr != nil {
 			return nil, fmt.Errorf("%w: session refresh failed: %w", domain.ErrSessionExpired, loginErr)
 		}
-		return g.menuDataOnce(ctx, viewTag, dataTag)
+		body, err = g.menuDataOnce(ctx, viewTag, dataTag)
+	}
+	if err == nil {
+		g.cache.put(ctx, dataTag, string(body), "")
 	}
 	return body, err
 }
 
 func (g *Gateway) menuDataOnce(ctx context.Context, viewTag, dataTag string) ([]byte, error) {
-	if _, _, err := g.sess.Get(ctx, "/?_type=menuView&_tag="+viewTag); err != nil {
-		return nil, fmt.Errorf("%w: %v", domain.ErrRouterUnreachable, err)
+	if !g.cache.viewCurrent(viewTag, false) {
+		if _, _, err := g.sess.Get(ctx, "/?_type=menuView&_tag="+viewTag); err != nil {
+			return nil, fmt.Errorf("%w: %v", domain.ErrRouterUnreachable, err)
+		}
+		g.cache.viewed(viewTag, false)
 	}
 
 	body, status, err := g.sess.Get(ctx, "/?_type=menuData&_tag="+dataTag)
@@ -335,10 +350,12 @@ func (g *Gateway) AccessRules(ctx context.Context) ([]domain.AccessRule, error) 
 }
 
 func (g *Gateway) Block(ctx context.Context, mac domain.MAC) error {
+	defer g.cache.write()()
 	return g.changeACL(ctx, mac, true)
 }
 
 func (g *Gateway) Unblock(ctx context.Context, mac domain.MAC) error {
+	defer g.cache.write()()
 	return g.changeACL(ctx, mac, false)
 }
 
@@ -475,7 +492,17 @@ func (g *Gateway) loadView(ctx context.Context, viewTag string) error {
 	} else {
 		g.log.Warnf("f6600p: no _sessionTmpToken in %s view, reusing previous token (len %d)", viewTag, len(g.sessionToken))
 	}
+	g.cache.viewed(viewTag, true)
 	return nil
+}
+
+// readView makes viewTag the box's current view for a read: loaded, unless
+// it is the one loadView loaded last, a moment ago (pagecache.go).
+func (g *Gateway) readView(ctx context.Context, viewTag string) error {
+	if g.cache.viewCurrent(viewTag, true) {
+		return nil
+	}
+	return g.loadView(ctx, viewTag)
 }
 
 // withSessionRetry runs op, and if the session expired, logs in again and runs
@@ -553,6 +580,7 @@ func (g *Gateway) MACFilterMode(ctx context.Context) (bool, string, error) {
 // blocklist mode ("Discard"): allowlist mode would cut every unlisted device,
 // including the machine running kergui.
 func (g *Gateway) SetMACFilterEnabled(ctx context.Context, enabled bool) error {
+	defer g.cache.write()()
 	err := g.setFilterGlobalOnce(ctx, enabled)
 	if errors.Is(err, domain.ErrSessionExpired) && g.creds.Username != "" {
 		g.log.Warnf("f6600p: session expired while switching MAC filter, logging in again and retrying once")

@@ -35,7 +35,7 @@ func (f *SharedFactory) New(adapterID, baseURL string, opts port.RouterOptions) 
 	// The pin belongs in the key: it is enforced by the session's TLS
 	// transport, so reusing a session built for another pin would silently
 	// keep checking the old one.
-	key := fmt.Sprintf("%s|%s|%t|%t|%s|%s", adapterID, baseURL, opts.InsecureTLS, opts.SkipWriteVerify, opts.Timeout, opts.PinSHA256)
+	key := fmt.Sprintf("%s|%s|%t|%t|%s|%s|%s", adapterID, baseURL, opts.InsecureTLS, opts.SkipWriteVerify, opts.Timeout, opts.PinSHA256, opts.PageCache)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if g, ok := f.sessions[key]; ok {
@@ -48,6 +48,20 @@ func (f *SharedFactory) New(adapterID, baseURL string, opts port.RouterOptions) 
 	g := &SharedGateway{inner: gw, sem: make(chan struct{}, 1)}
 	f.sessions[key] = g
 	return g, nil
+}
+
+// ForgetPages drops the pages every session keeps (port.PageForgetter,
+// RouterOptions.PageCache): the box changed in a way no gateway saw.
+func (f *SharedFactory) ForgetPages() {
+	f.mu.Lock()
+	sessions := make([]*SharedGateway, 0, len(f.sessions))
+	for _, g := range f.sessions {
+		sessions = append(sessions, g)
+	}
+	f.mu.Unlock()
+	for _, g := range sessions {
+		g.ForgetPages()
+	}
 }
 
 // Available implements port.RouterFactory.
@@ -78,6 +92,7 @@ var (
 	_ port.TrafficMeter         = (*SharedGateway)(nil)
 	_ port.HostObserver         = (*SharedGateway)(nil)
 	_ port.AdminPasswordChanger = (*SharedGateway)(nil)
+	_ port.PageForgetter        = (*SharedGateway)(nil)
 )
 
 func (g *SharedGateway) lock(ctx context.Context) error {
@@ -147,6 +162,14 @@ func (g *SharedGateway) ChangeAdminPassword(ctx context.Context, current domain.
 	g.creds = domain.Credentials{Username: current.Username, Password: newPassword}
 	g.loggedIn = true
 	return nil
+}
+
+// ForgetPages implements port.PageForgetter. The pages have their own lock:
+// a call running on the session does not hold it up.
+func (g *SharedGateway) ForgetPages() {
+	if f, ok := g.inner.(port.PageForgetter); ok {
+		f.ForgetPages()
+	}
 }
 
 // Meta implements port.RouterPort.

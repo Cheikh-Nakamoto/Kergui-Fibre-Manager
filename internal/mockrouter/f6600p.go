@@ -155,6 +155,10 @@ type F6600P struct {
 	holder   string
 	parked   map[string]string
 	preempts int
+	// requests counts every HTTP request received, pageReads the data
+	// pages read (GET menuData) by tag: what a refresh costs the box (#154).
+	requests  int
+	pageReads map[string]int
 }
 
 // NewF6600P builds a mock accepting the given credentials (default
@@ -171,6 +175,7 @@ func NewF6600P(user, pass string) *F6600P {
 		user:      user,
 		pass:      pass,
 		views:     map[string]bool{},
+		pageReads: map[string]int{},
 		filterOn:  strings.Contains(fixtures.ZTEF6600PFilterGlobal, "<ParaName>MacFilterEnable</ParaName><ParaValue>1</ParaValue>"),
 		filterTgt: "Discard",
 		wifiACL:   map[string]string{"DEV.WIFI.AP1": "Disabled", "DEV.WIFI.AP2": "Disabled", "DEV.WIFI.AP5": "Disabled"},
@@ -267,6 +272,38 @@ func (s *F6600P) MACFilterMode() string {
 	return s.filterTgt
 }
 
+// Requests counts the HTTP requests the mock received since it started or
+// since ResetCounts: logins, views, data pages and writes alike (#154).
+func (s *F6600P) Requests() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.requests
+}
+
+// PageReads counts the reads (GET menuData) of one data page by its tag, e.g.
+// "wlan_client_stat_lua.lua", since the mock started or since ResetCounts.
+func (s *F6600P) PageReads(tag string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pageReads[tag]
+}
+
+// PagesRead returns every data page read at least once, by tag, with its
+// count, since the mock started or since ResetCounts.
+func (s *F6600P) PagesRead() map[string]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.pageReads)
+}
+
+// ResetCounts sets Requests and PageReads back to zero.
+func (s *F6600P) ResetCounts() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.requests = 0
+	s.pageReads = map[string]int{}
+}
+
 // Logins counts the successful logins since the mock started. The failover
 // test asserts that taking over the lease costs exactly one more login.
 func (s *F6600P) Logins() int {
@@ -328,6 +365,12 @@ func (s *F6600P) Handler() http.Handler {
 func (s *F6600P) serve(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	typ, tag := q.Get("_type"), q.Get("_tag")
+	s.mu.Lock()
+	s.requests++
+	if typ == "menuData" && r.Method == http.MethodGet {
+		s.pageReads[tag]++
+	}
+	s.mu.Unlock()
 
 	switch {
 	case typ == "loginData" && tag == "login_entry" && r.Method == http.MethodGet:

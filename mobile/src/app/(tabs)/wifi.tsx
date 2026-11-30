@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Keyboard, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Card, HelperText, Icon, Switch, Text, TextInput, useTheme } from 'react-native-paper';
 
+import { home } from '../../core/client';
 import { RemoteCommandError } from '../../core/remote';
 import type { WiFiSSID } from '../../core/types';
 import { useDemoRemote } from '../../features/demoRemote';
@@ -310,6 +311,8 @@ export default function WiFi() {
   const lock = useWiFiLock();
   const qc = useQueryClient();
   const refresh = () => {
+    // At home, the box's lists in one call to the core (#154).
+    if (!remote) home.arm();
     void ssids.refetch();
     if (!remote) {
       void held.refetch();

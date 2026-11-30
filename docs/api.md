@@ -48,6 +48,7 @@ Served by `mobilecore` on top of the routes above (the app, the phone relay), no
 
 | Method & path | Body | Success | Notes |
 |---|---|---|---|
+| `GET /api/home` | — | `{parts:{"/api/devices":{status,body},…}}` | A screen's reads in one call (#154): `/api/devices`, `/api/blocked`, `/api/wifi/blocked`, `/api/wifi/lock`, `/api/wifi/ssids`, each `{status, body}` as the route alone answers it (the core's marks on the devices included), in one pass over the box: a page of the box read for one part serves the others, however long the box takes. Always `200`; a part may be `501`, `502`… A box found gone answers the parts after it at once (`502`). Not the consumption sample (#155). The app asks it at the first display and on a pull-to-refresh; the routes stay for the reads that follow. Not on the relay's allow-list (the relay's lots, #152) |
 | `GET /api/approvals` | — | `{macs,unsynced}` | The devices the household authorised on this box (« Autorisé », #58) |
 | `PUT /api/approvals/{mac}` · `DELETE` | — | `{mac,approved}` | « Autoriser » / « À vérifier »; while the Wi-Fi is reserved they write the allow list (Autoriser free, « À vérifier » Basic); never « À vérifier » on this phone then (`409 self_lockout`) |
 | `PUT /api/approvals` | `{macs}` | `{macs,unsynced}` | The hub's list replaces this one, all synced |
@@ -56,6 +57,15 @@ Served by `mobilecore` on top of the routes above (the app, the phone relay), no
 | `GET /api/export` | — | `{archive,name,boxId}` | The household's backup, a zip in base64: `appareils.csv` (with `autorise`, `deconnecte_wifi`), `conso.csv`, `conso_jour.csv` (each device's consumption day by day: `mac, jour, octets, envoyes, recus`, #139), and `wifi.csv` once the Wi-Fi was ever reserved (RFC-007 D10). Never the box's password |
 | `POST /api/usage/others` | `{usage}` or `{archive}` | `{months,days}` | What another Kergui measured on this box (#149): the relay's answer to `GET /api/usage` read through the hub (its `days` included), or the hub's backup of the box (its consumption only, nothing else is applied). Kept apart from this phone's own figures, each month and day its larger figure; `GET /api/usage` then merges the two day by day (`domain.MergeUsage`, the hub's rule) and adds `days`, `split_since` (the first day `sent`/`received` cover, when they cover less than `bytes`) and `others` (another core's figures count). Never writes the box. `400 bad_backup` |
 | `POST /api/import` | `{archive}` | `{devices,named,usage,days,approved,wifi_reserved}` | Applies a backup to this box: names and notes win, its consumption is kept as another core's (#149: `GET /api/usage` shows per day the larger figure, the month at least the sum of its days, never added to by this phone's samples), the devices marked authorised (or named, in a backup that does not say) are authorised, the « déconnecté du Wi-Fi » flags set, the reservation taken when later than this phone's. **Never writes the box**: `wifi_reserved:true` means the backup says reserved; if the box is open, `GET /api/wifi/lock` says `found_open`. `400 bad_backup` |
+
+The phone's core keeps each page it reads from the box for 4 s (#154): two reads of the same page
+this close are one, whoever asks (the app, the Android watch service, the phone relay: one core).
+Any write through the core (a block, a Wi-Fi refusal, a network changed, the reserved Wi-Fi, the
+MAC filter, the first password) reads the box itself and drops every page; so does a new login. It
+keeps the box's own pages, never the names, approvals or marks, which come from the core's
+database each time. The model at the box's address is asked once a minute, not before each use
+case. `kergui serve` and the PC relay keep no pages: they read the box every time, as before. Each
+call's journal line says what it cost the box: `HTTP GET /api/devices -> 200 (1.2s, 5 box requests)`.
 
 ## Through the hub: one command's result
 

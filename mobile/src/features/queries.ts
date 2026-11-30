@@ -7,7 +7,7 @@ import { approvals } from "./approvals";
 import { hubBackup } from "./hubBackup";
 import { labelSync, onLabelsChange } from "./labels";
 import { ownerDevices } from "./ownerDevices";
-import { ApiError, api, core } from "../core/client";
+import { ApiError, api, core, home } from "../core/client";
 import type { BlockedDevice, Device, Usage, WiFiSSID, WiFiSSIDChange } from "../core/types";
 import { demoHouseTargets } from "./demoHouse";
 import { useAccount } from "../licensing/account";
@@ -169,6 +169,8 @@ const local = readBox;
 
 /** Everything read from the box, read again now: the phone is back home (#136). */
 function rereadBox(qc: QueryClient) {
+  // In one call to the core (#154).
+  home.arm();
   // A read already on its way is not started over.
   const now = { cancelRefetch: false };
   return Promise.all(

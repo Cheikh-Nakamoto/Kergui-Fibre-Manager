@@ -22,7 +22,7 @@ import {
 } from '../../features/queries';
 import { usePublishStatus } from '../../features/status';
 import { useRelayDevices, useWiFiLock } from '../../features/wifiLock';
-import { api } from '../../core/client';
+import { api, home } from '../../core/client';
 import { t } from '../../i18n';
 import { deviceIcon, deviceSubline, listLine, seenLine } from '../../lib/deviceName';
 import { lockView, placesLine } from '../../lib/trust';
@@ -338,6 +338,8 @@ export default function Devices() {
   const [pulled, setPulled] = useState(false);
   const refresh = () => {
     setPulled(true);
+    // At home, the box's lists in one call to the core (#154).
+    if (!remote) home.arm();
     void Promise.allSettled([
       refetch(),
       denied.refetch(),

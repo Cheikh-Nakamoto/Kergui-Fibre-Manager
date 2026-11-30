@@ -266,3 +266,32 @@ func TestShared_WiFiAllowList(t *testing.T) {
 		t.Errorf("SetWiFiMode without it: %v, want ErrNotImplemented", err)
 	}
 }
+
+type forgetfulGateway struct {
+	countingGateway
+	forgotten atomic.Int32
+}
+
+func (g *forgetfulGateway) ForgetPages() { g.forgotten.Add(1) }
+
+// TestShared_ForgetPagesReachesEverySession: the core drops the pages of its
+// sessions (#154) when it changed the box behind them (the demo's box).
+func TestShared_ForgetPagesReachesEverySession(t *testing.T) {
+	inner := &forgetfulGateway{}
+	f := sharedWith(inner)
+	gw, err := f.New("fake", "http://box", port.RouterOptions{PageCache: 4 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.ForgetPages()
+	gw.(port.PageForgetter).ForgetPages()
+	if n := inner.forgotten.Load(); n != 2 {
+		t.Fatalf("pages forgotten %d times, want 2", n)
+	}
+	// A gateway that keeps no pages is left alone.
+	plain := sharedWith(&countingGateway{})
+	if _, err := plain.New("fake", "http://box", port.RouterOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	plain.ForgetPages()
+}
