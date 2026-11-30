@@ -198,7 +198,9 @@ export async function remoteSetBlocked(h: RemoteHousehold, mac: string, blocked:
     const signed = h.member
       ? await remoteCore.signMember(tenantId, bundle, mac, action, opts.boxId)
       : await remoteCore.sign(tenantId, mac, action, opts.boxId);
-    const cmd = await hub.deviceCommand(tok, tenantId, signed.mac, action, { payload: signed.payload, sig: signed.sig });
+    const cmd = await carried(tok, tenantId, signed.cmdId, signed.expiresAt, opts, () =>
+      hub.deviceCommand(tok, tenantId, signed.mac, action, { payload: signed.payload, sig: signed.sig }),
+    );
     return follow(tok, tenantId, bundle, signed.cmdId, signed.expiresAt, cmd, opts);
   });
 }
@@ -214,6 +216,44 @@ async function requireRelay(tok: string, tenantId: string, member: boolean, whil
   if (relay.state === 'offline') throw new RemoteCommandError('relay_offline', relay.lastSeenAt);
   if (relay.state === 'paused' && member && !whilePaused) throw new RemoteCommandError('relay_paused');
   return relay;
+}
+
+/**
+ * Posts a signed command once (#157). A POST cut after it left (the network
+ * dropped, the phone's own timeout, a gateway's 502 / 504) is no failure:
+ * the command may be on the hub, applied even. Its id was signed in the core
+ * before it left, and the hub keeps a command under that id (a second POST
+ * of it would be the same row), so the app looks for it there, by the long
+ * poll, instead of posting it again. A hub that does not have it (404) never
+ * got it: the POST's own error stands, nothing was applied.
+ */
+async function carried(
+  tok: string,
+  tenantId: string,
+  cmdId: string,
+  expiresAt: string,
+  opts: CommandOptions,
+  post: () => Promise<HubCommand>,
+): Promise<HubCommand> {
+  try {
+    return await post();
+  } catch (e) {
+    if (!(e instanceof HubError && (e.code === 'NETWORK' || e.status === 502 || e.status === 504))) throw e;
+    try {
+      return await hub.command(tok, tenantId, cmdId, { waitS: longPollWaitS(Date.parse(expiresAt), opts.now ?? Date.now) });
+    } catch (again) {
+      if (again instanceof HubError && again.status === 404) throw e;
+      // A gateway that cuts the long poll: followed by the plain poll, as in
+      // answered, never posted again.
+      if (again instanceof HubError && (again.status === 502 || again.status === 504)) return { commandId: cmdId, status: 'queued' };
+      throw again;
+    }
+  }
+}
+
+/** The long poll's wait: LONG_POLL_S, never longer than the command has left to live. */
+function longPollWaitS(deadline: number, now: () => number): number {
+  return Math.max(1, Math.min(LONG_POLL_S, Math.ceil((deadline - now()) / 1000)));
 }
 
 /**
@@ -269,7 +309,7 @@ async function answered(
     if (cmd.status === 'expired' || now() > deadline) throw new RemoteCommandError('expired');
     if (longPoll) {
       // Never longer than the command has left to live.
-      const waitS = Math.max(1, Math.min(LONG_POLL_S, Math.ceil((deadline - now()) / 1000)));
+      const waitS = longPollWaitS(deadline, now);
       try {
         cmd = await hub.command(tok, tenantId, cmdId, { waitS });
       } catch (e) {
@@ -334,7 +374,9 @@ async function sendOne(
   return withHousehold(async (tok, tenantId) => {
     await requireRelay(tok, tenantId, !!h.member, opts.whilePaused);
     const signed = await remoteCore.request(tenantId, bundle, method, path, body, opts.boxId);
-    const cmd = await hub.routerCommand(tok, tenantId, { payload: signed.payload, sig: signed.sig, body: signed.body });
+    const cmd = await carried(tok, tenantId, signed.cmdId, signed.expiresAt, opts, () =>
+      hub.routerCommand(tok, tenantId, { payload: signed.payload, sig: signed.sig, body: signed.body }),
+    );
     return follow(tok, tenantId, bundle, signed.cmdId, signed.expiresAt, cmd, opts);
   });
 }
@@ -445,7 +487,9 @@ async function askLot(h: RemoteHousehold, paths: string[], opts: CommandOptions)
     const signed = await remoteCore.request(tenantId, bundle, 'GET', '/api/batch', body, opts.boxId);
     let cmd: HubCommand;
     try {
-      cmd = await hub.routerCommand(tok, tenantId, { payload: signed.payload, sig: signed.sig, body: signed.body });
+      cmd = await carried(tok, tenantId, signed.cmdId, signed.expiresAt, opts, () =>
+        hub.routerCommand(tok, tenantId, { payload: signed.payload, sig: signed.sig, body: signed.body }),
+      );
     } catch (e) {
       // A hub older than #152 refuses to carry it.
       if (e instanceof HubError && e.status === 403) throw new NoLot();

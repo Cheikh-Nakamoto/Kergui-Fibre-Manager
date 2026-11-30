@@ -310,6 +310,14 @@ export type WhatsAppInvite = { waLink: string; qrPayload: string; number: string
 /** How much longer than the hub's long poll the phone waits for its answer (#153). */
 const LONG_POLL_GRACE_MS = 10_000;
 
+/**
+ * How long the hub holds a POST that carries a command for the relay's
+ * answer before it answers 202 (usecase.CallerWait, RFC-005). The POST waits
+ * that long and the same margin as the long poll (#157): a relay answering
+ * after the client's usual 15 s is a success, not a network error.
+ */
+export const HUB_COMMAND_WAIT_S = 20;
+
 function tenantPath(tenantId: string, suffix: string): string {
   return `/api/v1/tenants/${encodeURIComponent(tenantId)}/${suffix}`;
 }
@@ -321,6 +329,8 @@ function membersPath(tenantId: string, suffix = ''): string {
 export function createHubClient(opts: HubClientOptions) {
   const base = opts.baseUrl.trim().replace(/\/+$/, '');
   const timeoutMs = opts.timeoutMs ?? 15_000;
+  // A command's POST waits as long as the hub holds it, and some more (#157).
+  const commandPostMs = Math.max(timeoutMs, HUB_COMMAND_WAIT_S * 1000 + LONG_POLL_GRACE_MS);
 
   // auth: true = the kgs_ session, false = none, a string = that bearer (a
   // kernel access token, for the household's routes).
@@ -483,12 +493,15 @@ export function createHubClient(opts: HubClientOptions) {
       }),
     relayStatus: (token: string, tenantId: string) =>
       call<HubRelayStatus>('GET', tenantPath(tenantId, 'router/relay'), undefined, token),
-    /** Carries a command the owner's core signed; 202 = not answered yet. */
+    /**
+     * Carries a command the owner's core signed; 202 = not answered yet. The
+     * request waits as long as the hub holds it (HUB_COMMAND_WAIT_S, #157).
+     */
     deviceCommand: (token: string, tenantId: string, mac: string, action: 'block' | 'unblock', signed: { payload: string; sig: string }) =>
-      call<HubCommand>('POST', tenantPath(tenantId, `router/devices/${encodeURIComponent(mac)}/${action}`), signed, token),
-    /** Carries any request the core signed for the relay (issue #50); 202 = not answered yet. */
+      call<HubCommand>('POST', tenantPath(tenantId, `router/devices/${encodeURIComponent(mac)}/${action}`), signed, token, commandPostMs),
+    /** Carries any request the core signed for the relay (issue #50); 202 = not answered yet. Waits like deviceCommand. */
     routerCommand: (token: string, tenantId: string, signed: { payload: string; sig: string; body?: string }) =>
-      call<HubCommand>('POST', tenantPath(tenantId, 'router/commands'), signed, token),
+      call<HubCommand>('POST', tenantPath(tenantId, 'router/commands'), signed, token, commandPostMs),
     /**
      * One command as the hub has it. With waitS (#153) the hub holds the
      * request until the relay's result is in or waitS runs out, so this

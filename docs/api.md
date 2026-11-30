@@ -72,7 +72,9 @@ call's journal line says what it cost the box: `HTTP GET /api/devices -> 200 (1.
 Away from home the app reaches these routes through the hub and the household's relay
 ([RFC-005](rfcs/RFC-005-semi-distributed-hub.md)): it posts a command the owner's key signed
 (`POST /api/v1/tenants/{tenantId}/router/commands`, which waits up to 20 s for the relay, then
-answers `202 {commandId,status}`), and follows it on the hub:
+answers `202 {commandId,status}`), and follows it on the hub. The app's POST waits 20 s plus a 10 s
+margin; a POST cut after it left is looked for by its signed id on the long poll below, never posted
+twice (#157):
 
 | Method & path | Success | Notes |
 |---|---|---|

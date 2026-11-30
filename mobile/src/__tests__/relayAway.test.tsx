@@ -227,6 +227,13 @@ beforeEach(() => {
     JSON.stringify({ payload: 'UA==', sig: 'Uw==', body: body ? 'Yg==' : '', cmdId: `${method} ${path}`, method, path, expiresAt: new Date(Date.now() + 60_000).toISOString() }),
   );
   mockHub.routerCommand.mockImplementation(async () => ({ commandId: 'x', status: 'done', result: { payload: 'cg==', sig: 'cw==' } }));
+  // A command whose POST lost its answer is on the hub, answered (#157).
+  mockHub.command.mockImplementation(async (_tok: string, _t: string, cmdId: string) => ({
+    commandId: cmdId,
+    status: 'done',
+    result: { payload: 'cg==', sig: 'cw==' },
+    waited: true,
+  }));
   // The relay reads the box when asked: its answer is of this moment.
   core.verifyCommandResult.mockImplementation(async (_t: string, cmdId: string) => {
     const path = cmdId.replace(/^GET /, '');

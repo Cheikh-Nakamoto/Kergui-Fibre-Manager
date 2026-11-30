@@ -1255,6 +1255,28 @@ wait, the wait runs out, an unknown command); jest `commandLongPoll.test.ts` (on
 command, a lot too, the wait capped by the command's life, an older hub polled every 1.5 s, a 504,
 the client's own timeout).
 
+### The command's POST waits as long as the hub, and is never posted twice (#157)
+
+The hub holds `POST router/devices/{mac}/block|unblock` and `POST router/commands` up to 20 s
+(`usecase.CallerWait`) for the relay's answer; the app's hub client gave up at 15 s. A relay that
+answered between 15 and 20 s gave a network error on a command that may well have been applied.
+
+- **The wait.** Those two POSTs wait `HUB_COMMAND_WAIT_S` (20 s) plus `LONG_POLL_GRACE_MS` (10 s),
+  as the long poll of #153 does (`mobile/src/licensing/api.ts`). Every other call keeps 15 s.
+- **A POST cut after it left is not a failure** (`mobile/src/features/remote.ts`, `carried`, for
+  block / unblock, any command of #50 and the lots of #152). The command's id is signed in the core
+  before the POST leaves, it is the hub's row id, and the hub stores it with `ON CONFLICT (id) DO
+  NOTHING`. On a network error (the phone's own timeout included) or a gateway's 502 / 504, the app
+  asks `GET router/commands/{id}?wait=25` with that id and follows it as after any `202`; it never
+  posts it again. A `404` means the hub never got it: the POST's own error stands, nothing was
+  applied. A 502 / 504 on that long poll sends it to the 1.5 s poll, as in `answered`.
+- **The hub does not move.** It already took the client's id and kept a resent one as one row.
+
+Tests: jest `commandPost.test.ts` (a relay answering in 18 s is a success for both POSTs, the POST
+still gives up past 30 s, other calls keep 15 s; a block, a write, a lot cut after they left are
+followed by the long poll with one POST; a 504 on the POST; a 404: the network error; a refusal is
+not looked for).
+
 ## Milestones
 
 | | Content |
