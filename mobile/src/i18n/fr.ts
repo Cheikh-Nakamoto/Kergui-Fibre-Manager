@@ -456,6 +456,9 @@ export const fr = {
     'Une notification quand un appareil à vérifier se connecte. Android peut arrêter la surveillance pour économiser la batterie : la vérification peut alors attendre environ 15 minutes.',
   'settings.alertsHintPeriodic':
     'Une notification quand un appareil à vérifier se connecte. En arrière-plan, la vérification se fait environ toutes les 15 minutes, sur le Wi-Fi de la box.',
+  // The battery restricted (#156): the way to the watch's 30 s, Android's
+  // battery optimisation setting (owner's wording, 2026-11-30).
+  'settings.alertsBattery': 'Autoriser Kergui en arrière-plan pour être alerté en {sec} {sec|seconde|secondes}',
   'settings.alertsDenied': 'Notifications refusées : activez-les dans les réglages du téléphone.',
   'settings.autoReject': 'Rejet automatique',
   'settings.autoRejectHint':
@@ -799,6 +802,10 @@ export const fr = {
   // The tile for a box that has every feature (#148): what the screen
   // holds, not a promise. Never a price nor a way to buy (V1 rule).
   'features.tileAll': 'Relais, WhatsApp, rejet automatique',
+  // A box without Wi-Fi access control (D11) has no auto-reject (#156):
+  // the tile names only what this box can do.
+  'features.tileAllNoReject': 'Relais, WhatsApp',
+  'features.tileHintNoReject': 'Gérer la box à distance, recevoir les alertes sur WhatsApp.',
   'features.remote': 'Contrôle à distance',
   'features.household': 'Foyer et membres',
   'features.householdHint': 'Invitez les membres du foyer et choisissez qui peut voir ou contrôler la box.',

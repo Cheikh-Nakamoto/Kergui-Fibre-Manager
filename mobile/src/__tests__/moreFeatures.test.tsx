@@ -22,9 +22,10 @@ jest.mock('expo-secure-store', () => ({
   deleteItemAsync: async () => undefined,
 }));
 let mockWatch = { native: true, restricted: false };
+const mockAskBattery = jest.fn(async () => undefined);
 jest.mock('../alerts/alerts', () => ({
   alertsEnabled: async () => false,
-  askBatteryUnrestricted: async () => undefined,
+  askBatteryUnrestricted: () => mockAskBattery(),
   batteryRestricted: () => mockWatch.native && mockWatch.restricted,
   nativeWatchAvailable: () => mockWatch.native,
   disableAlerts: async () => undefined,
@@ -46,6 +47,7 @@ jest.mock('../licensing/useGate', () => {
 });
 
 import { router } from 'expo-router';
+import { AppState } from 'react-native';
 
 import Settings from '../app/(tabs)/settings';
 import FeaturesScreen from '../app/features';
@@ -100,6 +102,7 @@ beforeEach(() => {
   mockGate = { tier: 'basic', demo: false };
   mockWatch = { native: true, restricted: false };
   mockAutoReject.mockReset().mockResolvedValue({ enabled: false, devices: [] });
+  mockAskBattery.mockClear();
   (router.push as jest.Mock).mockReset();
   useSession.setState({ session: { mode: 'demo' } });
 });
@@ -231,6 +234,45 @@ test('the demo opens everything: the same tile as Max', async () => {
   expect(tile()).toContain('Relais, WhatsApp, rejet automatique');
 });
 
+// Issue #156: the tile names only what this box can do. A box without
+// Wi-Fi access control (D11, the auto-reject setting answers 501) has no
+// auto-reject: neither the title nor the sentence speaks of refusing.
+test('Max, a box that can refuse a device: « Relais, WhatsApp, rejet automatique »', async () => {
+  mockGate = { tier: 'max', demo: false };
+  await render(Settings);
+  expect(tile()).toContain('Relais, WhatsApp, rejet automatique');
+  expect(tile()).toContain('refuser les appareils non autorisés');
+});
+
+test('Max, a box without Wi-Fi access control: « Relais, WhatsApp », no auto-reject, no offer', async () => {
+  mockGate = { tier: 'max', demo: false };
+  mockAutoReject.mockResolvedValue(null);
+  await render(Settings);
+  expect(tile()).toContain('Relais, WhatsApp');
+  expect(tile()).not.toMatch(/rejet automatique|refuser/i);
+  expect(tile()).toContain('Gérer la box à distance, recevoir les alertes sur WhatsApp.');
+  expect(tile()).not.toContain('Plus de fonctionnalités');
+  expect(tile()).not.toMatch(NO_OFFER);
+});
+
+test('the demo on a box without Wi-Fi access control: « Relais, WhatsApp »', async () => {
+  mockGate = { tier: 'free', demo: true };
+  mockAutoReject.mockResolvedValue(null);
+  await render(Settings);
+  expect(tile()).toContain('Relais, WhatsApp');
+  expect(tile()).not.toMatch(/rejet automatique|refuser/i);
+});
+
+test('not Max, a box without Wi-Fi access control: the sentence does not promise refusing', async () => {
+  mockGate = { tier: 'basic', demo: false };
+  mockAutoReject.mockResolvedValue(null);
+  await render(Settings);
+  expect(tile()).toContain('Plus de fonctionnalités');
+  expect(tile()).toContain('Gérer la box à distance, recevoir les alertes sur WhatsApp.');
+  expect(tile()).not.toMatch(/rejet automatique|refuser/i);
+  expect(tile()).not.toMatch(NO_OFFER);
+});
+
 test('not Max: « Plus de fonctionnalités » and what is inside, never an offer', async () => {
   for (const tier of ['free', 'basic'] as const) {
     mockGate = { tier, demo: false };
@@ -254,8 +296,64 @@ test('Réglages: with the Android watch, the alerts row says every 30 seconds, n
 test('Réglages: the battery restricted, the alerts row warns of about 15 minutes', async () => {
   mockWatch = { native: true, restricted: true };
   await render(Settings);
-  expect(text()).toContain('15 minutes');
-  expect(text()).not.toContain('30 secondes');
+  expect(alertsRow()).toContain('15 minutes');
+  expect(alertsRow()).not.toContain('30 secondes');
+});
+
+// Issue #156: the battery restricted, the alerts row keeps its true
+// sentence (about 15 minutes) and offers the way to 30 seconds: Android's
+// battery optimisation setting. Back from it with the exemption, the row
+// says 30 seconds at once, without restarting the app.
+const BATTERY_ACTION = 'Autoriser Kergui en arrière-plan pour être alerté en 30 secondes';
+const alertsRow = () => texts(all('settings-alerts-row')[0]).join('\n');
+
+test('battery restricted: the true 15 minutes, and the action to be alerted in 30 seconds', async () => {
+  mockWatch = { native: true, restricted: true };
+  await render(Settings);
+  expect(alertsRow()).toContain('environ 15 minutes');
+  expect(all('settings-battery').length).toBeGreaterThan(0);
+  expect(texts(all('settings-battery')[0]).join('\n')).toContain(BATTERY_ACTION);
+  await press('settings-battery');
+  expect(mockAskBattery).toHaveBeenCalledTimes(1);
+});
+
+test('the exemption granted in Android’s setting: back in the app, 30 seconds and no action, without a restart', async () => {
+  // Android's setting is another screen: the app goes to the background and
+  // comes back « active ».
+  const listeners: ((s: string) => void)[] = [];
+  const original = AppState.addEventListener;
+  AppState.addEventListener = ((_: string, cb: (s: string) => void) => {
+    listeners.push(cb);
+    return { remove: () => listeners.splice(listeners.indexOf(cb), 1) };
+  }) as unknown as typeof AppState.addEventListener;
+  mockWatch = { native: true, restricted: true };
+  await render(Settings);
+  await press('settings-battery');
+  // The person allows Kergui in Android's setting, then comes back.
+  mockWatch = { native: true, restricted: false };
+  await act(async () => listeners.forEach((cb) => cb('active')));
+  await settle();
+  expect(alertsRow()).toContain('toutes les 30 secondes');
+  expect(alertsRow()).not.toContain('15 minutes');
+  expect(all('settings-battery')).toHaveLength(0);
+  expect(text()).not.toContain(BATTERY_ACTION);
+  await act(async () => root?.unmount());
+  root = null;
+  AppState.addEventListener = original;
+});
+
+test('with the exemption: 30 seconds and no battery action', async () => {
+  mockWatch = { native: true, restricted: false };
+  await render(Settings);
+  expect(alertsRow()).toContain('toutes les 30 secondes');
+  expect(all('settings-battery')).toHaveLength(0);
+  expect(text()).not.toContain(BATTERY_ACTION);
+});
+
+test('no watch on this phone: no battery action (there is no watch to keep running)', async () => {
+  mockWatch = { native: false, restricted: false };
+  await render(Settings);
+  expect(all('settings-battery')).toHaveLength(0);
 });
 
 test('Réglages: no watch on this phone, the background check every 15 minutes', async () => {

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Icon, List, Text, useTheme } from 'react-native-paper';
 
+import { useAutoRejectSupported } from '../features/queries';
 import { t } from '../i18n';
 import type { MessageKey } from '../i18n/fr';
 import { requiredTier, type Feature, type Tier } from '../licensing/gate';
@@ -86,13 +87,17 @@ export function FeatureTile({
  * fonctionnalités ». A box that has every feature (Max, or the demo) reads
  * what the screen holds, « Relais, WhatsApp, rejet automatique », in the
  * colour of what is on (#148): « Plus de fonctionnalités » under a star read
- * as an offer there. Information only, for every level: no price, no way to
- * buy (RFC-006, V1 rule).
+ * as an offer there. It names only what this box can do (#156): a box
+ * without Wi-Fi access control (D11) has no auto-reject, so neither the
+ * title nor the sentence speaks of refusing. Information only, for every
+ * level: no price, no way to buy (RFC-006, V1 rule).
  */
 export function MoreFeaturesTile({ onPress }: { onPress: () => void }) {
   const { can } = useGate();
+  const reject = useAutoRejectSupported();
   const plan = planCount(can);
   const all = plan.active === plan.total;
+  const title: MessageKey = all ? (reject ? 'features.tileAll' : 'features.tileAllNoReject') : 'features.title';
   const semantic = useSemantic();
   const tone = all ? semantic.connected : semantic.attention;
   return (
@@ -101,10 +106,10 @@ export function MoreFeaturesTile({ onPress }: { onPress: () => void }) {
         <StateBadge role={all ? 'connected' : 'attention'} icon={all ? 'view-grid-outline' : 'star-four-points'} size={44} />
         <View style={styles.moreText}>
           <Text variant="titleMedium" style={{ color: tone.onContainer }}>
-            {t(all ? 'features.tileAll' : 'features.title')}
+            {t(title)}
           </Text>
           <Text variant="bodyMedium" style={{ color: tone.onContainer }}>
-            {t('features.tileHint')}
+            {t(reject ? 'features.tileHint' : 'features.tileHintNoReject')}
           </Text>
         </View>
         <Icon source="chevron-right" size={24} color={tone.onContainer} />

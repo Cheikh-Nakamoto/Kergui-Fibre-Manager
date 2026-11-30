@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { Linking, ScrollView } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { AppState, Linking, ScrollView } from 'react-native';
 import { Button, HelperText, List, Switch } from 'react-native-paper';
 
 import {
@@ -13,7 +13,7 @@ import {
   forgetKnown,
   nativeWatchAvailable,
 } from '../../alerts/alerts';
-import { alertsHint } from '../../alerts/hint';
+import { alertsHint, WATCH_INTERVAL_SEC } from '../../alerts/hint';
 import { pushToken } from '../../alerts/push';
 import { switchAlertsOn } from '../../alerts/switchOn';
 
@@ -73,6 +73,15 @@ export default function Settings() {
       setRestricted(batteryRestricted());
     }, []),
   );
+  // Android's battery setting is a screen of its own (#156): back from it,
+  // the app is active again but this tab never lost its focus. Read the
+  // exemption again then, so the row says 30 seconds without a restart.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setRestricted(batteryRestricted());
+    });
+    return () => sub.remove();
+  }, []);
 
   // The real interval of the check (#148): 15 minutes only when Android
   // may stop the watch, or the phone has none.
@@ -162,16 +171,20 @@ export default function Settings() {
         right={() => (
           <Switch value={alerts} onValueChange={toggleAlerts} accessibilityLabel={t('settings.alerts')} testID="settings-alerts" />
         )}
+        testID="settings-alerts-row"
       />
       {denied ? <HelperText type="error">{t('settings.alertsDenied')}</HelperText> : null}
-      {alerts && restricted ? (
+      {/* The battery restricted (#156): the row above says the true 15
+          minutes, this one opens Android's battery optimisation setting.
+          The exemption granted, the AppState listener reads it again. */}
+      {restricted ? (
         <List.Item
-          title={t('watch.battery')}
-          description={t('watch.batteryHint')}
-          descriptionNumberOfLines={4}
+          title={t('settings.alertsBattery', { sec: WATCH_INTERVAL_SEC })}
+          titleNumberOfLines={3}
           left={(p) => <List.Icon {...p} icon="battery-alert-variant-outline" />}
+          right={(p) => <List.Icon {...p} icon="chevron-right" />}
           onPress={async () => {
-            await askBatteryUnrestricted();
+            await askBatteryUnrestricted().catch(() => undefined);
             setRestricted(batteryRestricted());
           }}
           testID="settings-battery"

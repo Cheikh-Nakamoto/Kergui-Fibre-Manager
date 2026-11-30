@@ -59,6 +59,9 @@
 # #148: the Appareils filter tabs whole, the line above them counting the
 # blocked devices as « Bloqués (N) » does, and in Réglages the tile of a
 # box that has every feature: « Relais, WhatsApp, rejet automatique ».
+# #156: « Alerter à chaque nouvel appareil » with the battery restricted
+# says about 15 minutes and offers « Autoriser Kergui en arrière-plan pour
+# être alerté en 30 secondes »; with the exemption, every 30 seconds.
 appId: org.kergui.app
 ---
 - launchApp:
@@ -122,3 +125,4 @@ appId: org.kergui.app
 - runFlow: notifications-a11y-steps.yaml
 - runFlow: relay-remove-steps.yaml
 - runFlow: filter-tabs-steps.yaml
+- runFlow: battery-alerts-steps.yaml

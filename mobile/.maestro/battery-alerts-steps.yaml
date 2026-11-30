@@ -1,0 +1,59 @@
+# Réglages › « Alerter à chaque nouvel appareil » and the battery (#156).
+# While Android's battery optimisation holds Kergui, the row keeps its true
+# sentence (the check may wait about 15 minutes) and the row under it,
+# « Autoriser Kergui en arrière-plan pour être alerté en 30 secondes »,
+# opens Android's battery setting. With the exemption, the row says every
+# 30 seconds and the action is gone. Whichever the phone is in is checked;
+# the action itself opens a system dialog and is not tapped. Screenshot
+# design-battery-alerts.png, picked up by the CI with the design-*.png shots.
+# The tile at the top names what the demo box can do (it can refuse a
+# device): « Relais, WhatsApp, rejet automatique ».
+# No clearState. Starts on any tab (or on a screen above the tabs), ends at
+# the top of Réglages.
+appId: org.kergui.app
+---
+- runFlow:
+    when:
+      notVisible:
+        id: tab-settings
+    commands:
+      - back
+- tapOn:
+    id: tab-settings
+# Réglages is long and keeps its scroll position from earlier flows.
+- scrollUntilVisible:
+    element:
+      id: settings-more-features
+    direction: UP
+    timeout: 20000
+- assertVisible: "Relais, WhatsApp, rejet automatique"
+- scrollUntilVisible:
+    element:
+      id: settings-alerts
+    direction: DOWN
+    timeout: 20000
+# The battery restricted: the true 15 minutes, and the way to 30 seconds.
+- runFlow:
+    when:
+      visible: ".*la vérification peut alors attendre environ 15 minutes.*"
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: settings-battery
+          direction: DOWN
+          timeout: 20000
+      - assertVisible: "Autoriser Kergui en arrière-plan pour être alerté en 30 secondes"
+# The exemption granted: every 30 seconds, no action.
+- runFlow:
+    when:
+      visible: ".*Kergui vérifie la box toutes les 30 secondes.*"
+    commands:
+      - assertNotVisible:
+          id: settings-battery
+- waitForAnimationToEnd
+- takeScreenshot: design-battery-alerts
+- scrollUntilVisible:
+    element:
+      id: settings-more-features
+    direction: UP
+    timeout: 20000

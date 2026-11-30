@@ -718,16 +718,30 @@ export function useRename() {
 export function useAutoReject() {
   return useQuery({
     queryKey: keys.autoReject,
-    queryFn: async () => {
-      try {
-        return await api.autoReject();
-      } catch (e) {
-        if (e instanceof ApiError && e.notSupported) return null;
-        throw e;
-      }
-    },
+    queryFn: readAutoReject,
     refetchInterval: 30_000,
   });
+}
+
+async function readAutoReject() {
+  try {
+    return await api.autoReject();
+  } catch (e) {
+    if (e instanceof ApiError && e.notSupported) return null;
+    throw e;
+  }
+}
+
+/**
+ * Whether the box can refuse a device at the Wi-Fi (D11, the auto-reject
+ * setting answers 501 otherwise), for what only names it (Réglages' tile,
+ * #156). The same answer as useAutoReject, read once: a box model does not
+ * change, and a tab kept behind another reads nothing (#155). Not known yet,
+ * or no answer, counts as able, as « Plus de fonctionnalités » does.
+ */
+export function useAutoRejectSupported(): boolean {
+  const q = useQuery({ queryKey: keys.autoReject, queryFn: readAutoReject, staleTime: Infinity, refetchOnWindowFocus: false });
+  return q.data !== null;
 }
 
 /** Turns auto-reject on (Max, accepting every device present) or off (free). */

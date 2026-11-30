@@ -78,3 +78,4 @@ appId: org.kergui.app
 - runFlow: notifications-a11y-steps.yaml
 - runFlow: relay-remove-steps.yaml
 - runFlow: filter-tabs-steps.yaml
+- runFlow: battery-alerts-steps.yaml
