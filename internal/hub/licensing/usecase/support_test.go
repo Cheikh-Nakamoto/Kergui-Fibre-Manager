@@ -212,3 +212,88 @@ func TestLifetimePass(t *testing.T) {
 		t.Fatalf("grant to no account: %v", err)
 	}
 }
+
+// TestAdjustPass is the household page's correction (issue #163): a running
+// pass gets a new end, a new tier or is stopped, with no payment written;
+// the next token says what the pass is now.
+func TestAdjustPass(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	acc := f.signIn(t)
+	if _, _, err := f.svc.CreditPass(ctx, usecase.CreditInput{Account: acc.ID, BoxID: box, PassCode: "max_1m", Provider: usecase.ProviderNabooPay, Reference: "r1"}); err != nil {
+		t.Fatal(err)
+	}
+	paid, _ := f.svc.Payments(ctx, acc.ID)
+	day := 24 * time.Hour
+
+	// 1. The end, earlier then later; the past is refused.
+	before, after, err := f.svc.AdjustPass(ctx, acc.ID, "zteg00000001", domain.Adjustment{End: t0.Add(5 * day)})
+	if err != nil || !before.ExpiresAt.Equal(t0.Add(30*day)) || !after.ExpiresAt.Equal(t0.Add(5*day)) || after.Tier != domain.TierMax {
+		t.Fatalf("end earlier = %+v → %+v, %v", before, after, err)
+	}
+	if _, after, err = f.svc.AdjustPass(ctx, acc.ID, box, domain.Adjustment{End: t0.Add(45 * day)}); err != nil || !after.ExpiresAt.Equal(t0.Add(45*day)) {
+		t.Fatalf("end later = %+v, %v", after, err)
+	}
+	if stored, _ := f.store.Subscription(ctx, acc.ID, box); !stored.ExpiresAt.Equal(t0.Add(45 * day)) {
+		t.Fatalf("stored end %v", stored.ExpiresAt)
+	}
+	if _, _, err := f.svc.AdjustPass(ctx, acc.ID, box, domain.Adjustment{End: t0.Add(-time.Hour)}); !errors.Is(err, domain.ErrEndNotAhead) {
+		t.Fatalf("an end in the past: %v", err)
+	}
+
+	// 2. The tier, kept end or converted at the catalogue's ratio, which
+	// follows its edited prices (issue #162).
+	if _, after, err = f.svc.AdjustPass(ctx, acc.ID, box, domain.Adjustment{Tier: domain.TierBasic}); err != nil || after.Tier != domain.TierBasic || !after.ExpiresAt.Equal(t0.Add(45*day)) {
+		t.Fatalf("Max → Basic = %+v, %v", after, err)
+	}
+	if _, after, err = f.svc.AdjustPass(ctx, acc.ID, box, domain.Adjustment{Tier: domain.TierMax, Convert: true}); err != nil || after.Tier != domain.TierMax ||
+		!after.ExpiresAt.Equal(t0.Add(domain.ConvertBasicToMax(45*day, domain.DefaultCatalogue().Rate()))) {
+		t.Fatalf("Basic → Max converted = %+v, %v", after, err)
+	}
+	if _, _, err := f.svc.EditPass(ctx, "basic_1m", domain.PassEdit{PriceXOF: 1000, Days: 30, OnSale: true}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	maxLeft := after.ExpiresAt.Sub(t0)
+	if _, after, err = f.svc.AdjustPass(ctx, acc.ID, box, domain.Adjustment{Tier: domain.TierBasic, Convert: true}); err != nil || after.Tier != domain.TierBasic ||
+		!after.ExpiresAt.Equal(t0.Add(domain.ConvertMaxToBasic(maxLeft, domain.Rate{Basic: 1000, Max: 2000}))) {
+		t.Fatalf("Max → Basic converted at 1000/2000 = %+v, %v (Max left %v)", after, err, maxLeft)
+	}
+	if !after.ExpiresAt.Equal(t0.Add(maxLeft * 2)) {
+		t.Fatalf("Max → Basic at 1000/2000 = %v, want twice %v", after.ExpiresAt.Sub(t0), maxLeft)
+	}
+	ent, err := f.svc.IssueToken(ctx, acc.ID, box)
+	if err != nil || ent.Tier != domain.TierBasic {
+		t.Fatalf("token after the tier change = %+v, %v", ent, err)
+	}
+
+	// 3. Stop: Free at once, and the next token says so.
+	f.advance(time.Hour)
+	if before, after, err = f.svc.AdjustPass(ctx, acc.ID, box, domain.Adjustment{Stop: true}); err != nil || after.Active(f.now) || !after.ExpiresAt.Equal(f.now) || !before.Active(f.now) {
+		t.Fatalf("stop = %+v → %+v, %v", before, after, err)
+	}
+	if ent, err := f.svc.IssueToken(ctx, acc.ID, box); err != nil || ent.Tier != domain.TierFree || ent.Token != "" {
+		t.Fatalf("token after the stop = %+v, %v", ent, err)
+	}
+	if _, _, err := f.svc.AdjustPass(ctx, acc.ID, box, domain.Adjustment{Stop: true}); !errors.Is(err, domain.ErrNoActivePass) {
+		t.Fatalf("stop twice: %v", err)
+	}
+
+	// No payment written by any of it: the revenue does not move.
+	if now, _ := f.svc.Payments(ctx, acc.ID); len(now) != len(paid) {
+		t.Fatalf("%d payments after the corrections, want %d", len(now), len(paid))
+	}
+
+	// A lifetime pass has its own gesture; an unknown account is not found.
+	if _, err := f.svc.GrantLifetime(ctx, acc.ID, box2, domain.TierMax); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.svc.AdjustPass(ctx, acc.ID, box2, domain.Adjustment{Stop: true}); !errors.Is(err, domain.ErrLifetimePass) {
+		t.Fatalf("stop a lifetime pass: %v", err)
+	}
+	if _, _, err := f.svc.AdjustPass(ctx, "00000000-0000-0000-0000-000000000000", box, domain.Adjustment{Stop: true}); !errors.Is(err, usecase.ErrNotFound) {
+		t.Fatalf("no account: %v", err)
+	}
+	if _, _, err := f.svc.AdjustPass(ctx, acc.ID, "not a box!", domain.Adjustment{Stop: true}); err == nil {
+		t.Fatal("a bad serial was accepted")
+	}
+}

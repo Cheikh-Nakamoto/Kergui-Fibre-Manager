@@ -73,6 +73,9 @@ const (
 	// « Catalogue » page (issue #162): its price, days or « en vente »,
 	// before and after.
 	KindCatalogueEdited auditdomain.AuditAction = "CATALOGUE_PASS_EDITED"
+	// KindPassAdjusted is a running pass corrected from a household's page
+	// (issue #163): its end, its tier or a stop, before and after.
+	KindPassAdjusted auditdomain.AuditAction = "PASS_ADJUSTED_BY_ADMIN"
 )
 
 // Kinds is every admin gesture kind: the log's read side shows these and
@@ -89,6 +92,7 @@ var Kinds = []auditdomain.AuditAction{
 	KindAccountDeleted,
 	KindRemindersSet,
 	KindCatalogueEdited,
+	KindPassAdjusted,
 }
 
 // IsKind reports whether s is an admin gesture kind.

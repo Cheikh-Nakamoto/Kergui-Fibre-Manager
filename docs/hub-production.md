@@ -182,6 +182,16 @@ payment, lower one pass (say Max 1 mois to 100 F), pay it, then put the
 price back: both edits are in the journal. Google Play's prices are set in
 the Play Console.
 
+A running pass is corrected from the household's page (« Corriger un pass
+en cours », issue #163; hub `POST /api/v1/admin/households/{tenantId}/passes/adjust`
+`{boxId, expiresAt? | tier?, convert? | stop?, reason}`): a new end, Basic ↔
+Max (the time left converted or not), or a stop. No payment is written and
+the renewal ledger skips it (the licensing migration `0010_corrections`
+makes its trigger honour the transaction's `hub_licensing.correction`
+setting); each correction is in the journal (`PASS_ADJUSTED_BY_ADMIN`, admin
+migration `0011_pass_adjusted`) with the pass before and after. A refund
+itself is paid back outside the hub.
+
 ### Google Play Billing (play flavor)
 
 Off without a package name (`/licensing/v1/play` answers 404). Needs the

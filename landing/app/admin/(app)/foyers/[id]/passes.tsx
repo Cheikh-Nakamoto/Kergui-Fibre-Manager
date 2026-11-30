@@ -1,11 +1,19 @@
 'use client';
 
 import { useActionState, useState } from 'react';
-import { grantLifetimePass, renewHouseholdPass, revokeLifetimePass, type FormState } from '../../../actions';
+import {
+  adjustHouseholdPass,
+  grantLifetimePass,
+  renewHouseholdPass,
+  revokeLifetimePass,
+  type FormState,
+} from '../../../actions';
 import { reloadOnStale } from '../../../../../lib/fresh';
+import { dayTime } from '../../../../../lib/format';
+import { basicToMaxHours, dakarInput, fromDakarInput, maxToBasicHours } from '../../../../../lib/passes';
 
-// The pass gestures of a household's page (issue #98). Each asks for a reason,
-// which the action log keeps, and the household is told by push.
+// The pass gestures of a household's page (issues #98 and #163). Each asks for
+// a reason, which the action log keeps, and the household is told by push.
 
 function Feedback({ state }: { state: FormState }) {
   if (state.error) {
@@ -159,5 +167,144 @@ export function RevokeLifetimeForm({ tenantId, boxId, tier }: { tenantId: string
         </button>
       </div>
     </form>
+  );
+}
+
+// --- correcting a running pass (issue #163) ---------------------------------------
+
+type RunningPass = { boxId: string; tier: string; expiresAt: string };
+type Rate = { basicXof: number; maxXof: number };
+
+const tierWord = (t: string) => (t === 'basic' ? 'Basic' : t === 'max' ? 'Max' : t);
+const NO_PAYMENT = 'Aucun paiement n’est enregistré ni modifié ; le foyer est prévenu par notification.';
+
+function useAdjust() {
+  return useActionState<FormState, FormData>(reloadOnStale(adjustHouseholdPass), {});
+}
+
+function Hidden({ tenantId, boxId, gesture }: { tenantId: string; boxId: string; gesture: string }) {
+  return (
+    <>
+      <input type="hidden" name="tenantId" value={tenantId} />
+      <input type="hidden" name="boxId" value={boxId} />
+      <input type="hidden" name="gesture" value={gesture} />
+    </>
+  );
+}
+
+/** A new end, earlier or later, typed in Dakar's time. A past one is refused: stop the pass instead. */
+function EndForm({ tenantId, pass }: { tenantId: string; pass: RunningPass }) {
+  const [state, action, pending] = useAdjust();
+  return (
+    <form
+      action={action}
+      className="bo-form compact"
+      onSubmit={(e) => {
+        const value = String(new FormData(e.currentTarget).get('expiresAt') ?? '');
+        const next = fromDakarInput(value);
+        const ask = `Fin du pass ${tierWord(pass.tier)} de la box ${pass.boxId} : ${dayTime(pass.expiresAt)} → ${next ? dayTime(next) : value} ? ${NO_PAYMENT}`;
+        if (!confirm(ask)) e.preventDefault();
+      }}
+    >
+      <Hidden tenantId={tenantId} boxId={pass.boxId} gesture="end" />
+      <h3>Changer la date de fin</h3>
+      <label>
+        Nouvelle fin (heure de Dakar)
+        <input name="expiresAt" type="datetime-local" required defaultValue={dakarInput(pass.expiresAt)} />
+      </label>
+      <Reason placeholder="ex. erreur de saisie au renouvellement" />
+      <Feedback state={state} />
+      <div className="bo-row">
+        <button type="submit" className="bo-btn small" disabled={pending}>
+          {pending ? 'Envoi…' : 'Changer la fin'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** Basic ↔ Max: the end kept, or the time left converted at the catalogue's ratio. */
+function TierForm({ tenantId, pass, rate }: { tenantId: string; pass: RunningPass; rate?: Rate }) {
+  const [state, action, pending] = useAdjust();
+  const to = pass.tier === 'max' ? 'basic' : 'max';
+  return (
+    <form
+      action={action}
+      className="bo-form compact"
+      onSubmit={(e) => {
+        const convert = new FormData(e.currentTarget).get('convert') === 'on';
+        let end = `fin inchangée (${dayTime(pass.expiresAt)})`;
+        if (convert) {
+          const hours = rate
+            ? to === 'max'
+              ? basicToMaxHours(pass.expiresAt, rate)
+              : maxToBasicHours(pass.expiresAt, rate)
+            : 0;
+          const next = hours > 0 ? `environ ${dayTime(new Date(Date.now() + hours * 3_600_000).toISOString())}` : 'recalculée';
+          end = `temps restant converti, fin ${dayTime(pass.expiresAt)} → ${next}`;
+        }
+        const ask = `Pass de la box ${pass.boxId} : ${tierWord(pass.tier)} → ${tierWord(to)}, ${end} ? ${NO_PAYMENT}`;
+        if (!confirm(ask)) e.preventDefault();
+      }}
+    >
+      <Hidden tenantId={tenantId} boxId={pass.boxId} gesture="tier" />
+      <input type="hidden" name="tier" value={to} />
+      <h3>Passer en {tierWord(to)}</h3>
+      <fieldset className="bo-choices">
+        <label>
+          <input type="checkbox" name="convert" />
+          Convertir le temps restant
+        </label>
+        <small className="bo-muted">
+          {rate && rate.basicXof > 0 && rate.maxXof > 0
+            ? `Au rapport des prix « 1 mois » (Basic ${rate.basicXof} F, Max ${rate.maxXof} F), comme un achat Max par-dessus un Basic. Sinon la date de fin reste la même.`
+            : 'Au rapport des prix « 1 mois » du catalogue. Sinon la date de fin reste la même.'}
+        </small>
+      </fieldset>
+      <Reason placeholder="ex. pass attribué au mauvais niveau" />
+      <Feedback state={state} />
+      <div className="bo-row">
+        <button type="submit" className="bo-btn small" disabled={pending}>
+          {pending ? 'Envoi…' : `Passer en ${tierWord(to)}`}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** Ends the pass now: the box is Free. A lifetime pass keeps its own « Retirer ». */
+function StopForm({ tenantId, pass }: { tenantId: string; pass: RunningPass }) {
+  const [state, action, pending] = useAdjust();
+  return (
+    <form
+      action={action}
+      className="bo-form compact"
+      onSubmit={(e) => {
+        const ask = `Arrêter maintenant le pass ${tierWord(pass.tier)} de la box ${pass.boxId} (fin prévue ${dayTime(pass.expiresAt)}) ? La box repasse en Gratuit. ${NO_PAYMENT}`;
+        if (!confirm(ask)) e.preventDefault();
+      }}
+    >
+      <Hidden tenantId={tenantId} boxId={pass.boxId} gesture="stop" />
+      <h3>Arrêter le pass</h3>
+      <p className="bo-muted">La box repasse en Gratuit tout de suite. Un remboursement se fait hors du site.</p>
+      <Reason placeholder="ex. remboursé, pass donné par erreur" />
+      <Feedback state={state} />
+      <div className="bo-row">
+        <button type="submit" className="bo-btn small danger" disabled={pending}>
+          {pending ? 'Envoi…' : 'Arrêter le pass'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** The three corrections of one box's running pass. */
+export function AdjustPass({ tenantId, pass, rate }: { tenantId: string; pass: RunningPass; rate?: Rate }) {
+  return (
+    <div className="bo-adjust">
+      <EndForm tenantId={tenantId} pass={pass} />
+      <TierForm tenantId={tenantId} pass={pass} rate={rate} />
+      <StopForm tenantId={tenantId} pass={pass} />
+    </div>
   );
 }

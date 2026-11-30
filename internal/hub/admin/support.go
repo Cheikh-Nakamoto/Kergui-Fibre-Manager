@@ -50,6 +50,8 @@ type Support interface {
 	RenewPass(ctx context.Context, in licusecase.RenewInput) (licdomain.Subscription, error)
 	GrantLifetime(ctx context.Context, a licdomain.AccountID, rawBox string, t licdomain.Tier) (licdomain.Subscription, error)
 	RevokeLifetime(ctx context.Context, a licdomain.AccountID, rawBox string) (licdomain.Subscription, error)
+	// The correction of a running pass (issue #163).
+	AdjustPass(ctx context.Context, a licdomain.AccountID, rawBox string, adj licdomain.Adjustment) (before, after licdomain.Subscription, err error)
 }
 
 var _ Support = (*licusecase.Service)(nil)

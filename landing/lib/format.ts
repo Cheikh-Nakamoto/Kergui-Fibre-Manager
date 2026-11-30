@@ -16,6 +16,19 @@ export function dateTime(iso?: string | null): string {
   });
 }
 
+/** A day with its year and an hour, Dakar's time: « 05 déc. 2026, 18:00 ». */
+export function dayTime(iso?: string | null): string {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleString('fr-FR', {
+    timeZone: TZ,
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 /** "il y a 3 min", for a last-seen time. */
 export function ago(iso?: string | null): string {
   if (!iso) return 'jamais';
@@ -89,6 +102,7 @@ export const actionLabel: Record<string, string> = {
   ACCOUNT_DELETED: 'Compte supprimé par son titulaire',
   RENEWAL_REMINDERS_SET: 'Rappels de renouvellement activés ou désactivés',
   CATALOGUE_PASS_EDITED: 'Catalogue des passes modifié',
+  PASS_ADJUSTED_BY_ADMIN: 'Pass corrigé (fin, niveau ou arrêt)',
 };
 
 /** A renewal reminder's step (issue #99). */

@@ -98,6 +98,8 @@ export type HouseholdDetail = {
   passes?: BoxPass[];
   /** The longest renewal in days. */
   maxDays?: number;
+  /** Basic 1 month / Max 1 month: the ratio a correction converts the time left at (issue #163). */
+  upgradeRate?: { basicXof: number; maxXof: number };
 };
 
 /** POST /api/v1/admin/households/{id}/passes/… — who the push reached. */

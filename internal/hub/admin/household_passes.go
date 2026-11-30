@@ -25,6 +25,7 @@ import (
 //	POST /api/v1/admin/households/{tenantId}/passes/renew           {boxId, tier, days?, reason, amountXof?}
 //	POST /api/v1/admin/households/{tenantId}/passes/lifetime        {boxId, tier, reason}
 //	POST /api/v1/admin/households/{tenantId}/passes/lifetime/revoke {boxId, reason}
+//	POST /api/v1/admin/households/{tenantId}/passes/adjust          {boxId, expiresAt? | tier?, convert? | stop?, reason}
 //
 // The pass is the one of the account that owns the household (its phone
 // number). How they relate to the gestures already there:
@@ -39,6 +40,11 @@ import (
 //     the revenue like a NabooPay one; given, a "support" one at 0 F like the
 //     gesture. Either way the renewal ledger (#97) records it through its
 //     trigger, as for every other write path.
+//
+//   - « Corriger » (adjust, issue #163) sets a running pass right: a new
+//     end, a new tier (the time left converted or the end kept), or a stop.
+//     It writes no payment and the renewal ledger skips it: the revenue and
+//     the renewal figures stay as they were.
 //
 // Each gesture lands in the action log with its reason, and the household
 // is told by push, filed in the app's notifications (Notifier).
@@ -138,9 +144,12 @@ func parseBox(w http.ResponseWriter, raw string) (licdomain.BoxID, bool) {
 // supportError's.
 func passError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, licdomain.ErrNotLifetime):
+	case errors.Is(err, licdomain.ErrNotLifetime), errors.Is(err, licdomain.ErrPlayPass):
 		response.Error(w, kernelerrors.Conflict(err.Error()))
-	case errors.Is(err, licdomain.ErrManualPass), errors.Is(err, licdomain.ErrUnknownPass):
+	case errors.Is(err, licdomain.ErrManualPass), errors.Is(err, licdomain.ErrUnknownPass),
+		errors.Is(err, licdomain.ErrAdjustment), errors.Is(err, licdomain.ErrEndNotAhead),
+		errors.Is(err, licdomain.ErrEndTooFar), errors.Is(err, licdomain.ErrNoChange),
+		errors.Is(err, licdomain.ErrTooLittleToConvert), errors.Is(err, licdomain.ErrRate):
 		response.Error(w, kernelerrors.BadRequest(err.Error()))
 	default:
 		supportError(w, err, "no such account")
@@ -149,6 +158,12 @@ func passError(w http.ResponseWriter, err error) {
 
 // frDay is a day as the household reads it; Dakar is UTC all year.
 func frDay(t time.Time) string { return t.UTC().Format("02/01/2006") }
+
+// frTime is a day and an hour as the household reads them, Dakar's time.
+func frTime(t time.Time) string { return t.UTC().Format("02/01/2006 à 15h04") }
+
+// minute is a day and an hour as the log shows them, Dakar's time.
+func minute(t time.Time) string { return t.UTC().Format("2006-01-02 15:04") }
 
 // --- renew ------------------------------------------------------------------------
 
@@ -338,5 +353,104 @@ func (m *Module) revokeLifetime(w http.ResponseWriter, r *http.Request) {
 	notified := m.notify(ctx, tenant, "Pass à vie retiré", body)
 	response.JSON(w, http.StatusOK, map[string]any{
 		"boxId": sub.BoxID, "tier": sub.EffectiveTier(now), "expiresAt": sub.ExpiresAt, "active": active, "notified": notified,
+	})
+}
+
+// --- adjust -----------------------------------------------------------------------
+
+type adjustRequest struct {
+	BoxID string `json:"boxId"`
+	// ExpiresAt is the new end, RFC 3339 (the page sends Dakar's time, UTC).
+	ExpiresAt string `json:"expiresAt"`
+	Tier      string `json:"tier"`
+	Convert   bool   `json:"convert"`
+	Stop      bool   `json:"stop"`
+	Reason    string `json:"reason"`
+}
+
+// adjustPass corrects a box's running pass (issue #163): exactly one of a
+// new end, a new tier (convert: the time left converted at the catalogue's
+// ratio) or a stop. No payment is written and the renewal figures do not
+// move; the app's next token says what the pass is now.
+func (m *Module) adjustPass(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tenant, acc, ok := m.householdAccount(w, r)
+	if !ok {
+		return
+	}
+	var req adjustRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	reason, ok := reasonOf(w, req.Reason)
+	if !ok {
+		return
+	}
+	box, ok := parseBox(w, req.BoxID)
+	if !ok {
+		return
+	}
+	adj := licdomain.Adjustment{Convert: req.Convert, Stop: req.Stop}
+	if raw := strings.TrimSpace(req.Tier); raw != "" {
+		if adj.Tier, ok = parseTier(raw); !ok {
+			response.Error(w, kernelerrors.BadRequest("tier: basic or max"))
+			return
+		}
+	}
+	if raw := strings.TrimSpace(req.ExpiresAt); raw != "" {
+		end, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			response.Error(w, kernelerrors.BadRequest("expiresAt: an RFC 3339 time, e.g. 2026-12-05T18:00:00Z"))
+			return
+		}
+		adj.End = end
+	}
+	if adj.Kind() == "" {
+		response.Error(w, kernelerrors.BadRequest("one correction at a time: expiresAt, tier (and convert) or stop"))
+		return
+	}
+	before, after, err := m.cfg.Support.AdjustPass(ctx, acc.ID, string(box), adj)
+	if err != nil {
+		passError(w, err)
+		return
+	}
+	now := m.cfg.Now()
+	was, is := tierName(before.Tier), tierName(after.Tier)
+	var summary, title, body string
+	switch adj.Kind() {
+	case licdomain.AdjustEnd:
+		summary = fmt.Sprintf("Fin du pass %s de la box %s corrigée : %s → %s", is, box, minute(before.ExpiresAt), minute(after.ExpiresAt))
+		title = "Pass modifié"
+		body = fmt.Sprintf("Votre pass %s sur la box %s se termine maintenant le %s.", is, box, frTime(after.ExpiresAt))
+	case licdomain.AdjustTier:
+		summary = fmt.Sprintf("Pass de la box %s corrigé : %s → %s", box, was, is)
+		if adj.Convert {
+			summary += fmt.Sprintf(", temps restant converti, fin %s → %s", minute(before.ExpiresAt), minute(after.ExpiresAt))
+		} else {
+			summary += fmt.Sprintf(", fin inchangée (%s)", minute(after.ExpiresAt))
+		}
+		title = "Pass modifié"
+		body = fmt.Sprintf("Votre pass sur la box %s est maintenant un pass %s, jusqu’au %s.", box, is, frTime(after.ExpiresAt))
+	case licdomain.AdjustStop:
+		summary = fmt.Sprintf("Pass %s de la box %s arrêté (fin prévue %s) : la box repasse en Gratuit", was, box, minute(before.ExpiresAt))
+		title = "Pass arrêté"
+		body = fmt.Sprintf("Votre pass %s sur la box %s a été arrêté. La box repasse en Gratuit ; vous pouvez reprendre un pass quand vous le souhaitez.", was, box)
+	}
+	details := map[string]any{"box": string(box), "phone": string(acc.Phone), "kind": adj.Kind(),
+		"fromTier": string(before.Tier), "toTier": string(after.Tier),
+		"from": before.ExpiresAt.UTC().Format(time.RFC3339), "to": after.ExpiresAt.UTC().Format(time.RFC3339)}
+	if adj.Kind() == licdomain.AdjustTier {
+		details["convert"] = adj.Convert
+	}
+	actionlog.Record(ctx, m.cfg.Audit, actionlog.Gesture{
+		Kind: actionlog.KindPassAdjusted, TenantID: tenant,
+		TargetType: actionlog.TargetAccount, TargetID: string(acc.ID),
+		Reason: reason, Summary: summary, Details: details,
+	})
+	notified := m.notify(ctx, tenant, title, body)
+	response.JSON(w, http.StatusOK, map[string]any{
+		"boxId": after.BoxID, "kind": adj.Kind(), "convert": adj.Convert,
+		"tier": after.EffectiveTier(now), "expiresAt": after.ExpiresAt, "active": after.Active(now),
+		"previousTier": before.Tier, "previousExpiresAt": before.ExpiresAt, "notified": notified,
 	})
 }

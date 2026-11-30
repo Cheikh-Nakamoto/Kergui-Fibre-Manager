@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { hub, HubError, type HouseholdDetail } from '../../../../../lib/hub';
 import { ago, date, dateTime, passEnd, roleLabel, tierLabel } from '../../../../../lib/format';
-import { LifetimeForm, RenewForm, RevokeLifetimeForm } from './passes';
+import { AdjustPass, LifetimeForm, RenewForm, RevokeLifetimeForm } from './passes';
 
 export const metadata = { title: 'Foyer' };
 
@@ -20,6 +20,9 @@ export default async function HouseholdPage({ params }: { params: Promise<{ id: 
   // A lifetime pass has no end to renew: only a revocation applies to it.
   const renewable = passes.filter((p) => !p.lifetime).map((p) => p.boxId);
   const lifetime = passes.filter((p) => p.lifetime);
+  // A running pass can be corrected (issue #163); a lifetime one has its own
+  // « Retirer », a Google Play one is Play's to change.
+  const running = passes.filter((p) => p.active && !p.lifetime);
   return (
     <>
       <p>
@@ -88,6 +91,39 @@ export default async function HouseholdPage({ params }: { params: Promise<{ id: 
                   </tbody>
                 </table>
               </div>
+            )}
+          </section>
+
+          <section className="bo-card" id="corriger">
+            <h2>Corriger un pass en cours</h2>
+            <p className="bo-muted">
+              Pour une erreur de saisie, un pass mal attribué ou un remboursement : changer la date de fin (plus tôt ou
+              plus tard), le niveau, ou arrêter le pass. Aucun paiement n’est créé ni modifié, et une correction ne compte
+              pas comme un renouvellement. L’app voit le changement à sa prochaine lecture du pass.
+            </p>
+            {running.length === 0 ? (
+              <p className="bo-muted">Aucun pass en cours à corriger (un pass à vie se retire plus bas).</p>
+            ) : (
+              running.map((p) => (
+                <div key={p.boxId} className="bo-card">
+                  <p>
+                    <strong>
+                      Box <span className="bo-mono">{p.boxId}</span> : {tierLabel[p.tier] ?? p.tier} {passEnd(p)}
+                    </strong>
+                  </p>
+                  {p.channel === 'play' ? (
+                    <p className="bo-muted">
+                      Abonnement Google Play : il suit Google Play et se corrige dans la Play Console.
+                    </p>
+                  ) : (
+                    <AdjustPass
+                      tenantId={h.tenantId}
+                      pass={{ boxId: p.boxId, tier: p.tier, expiresAt: p.expiresAt }}
+                      rate={d.upgradeRate}
+                    />
+                  )}
+                </div>
+              ))
             )}
           </section>
 

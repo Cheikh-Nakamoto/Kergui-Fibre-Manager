@@ -241,6 +241,11 @@ func (s *Store) Subscription(_ context.Context, a domain.AccountID, b domain.Box
 	return sub, nil
 }
 
+// SaveCorrection is SaveSubscription: this store keeps no renewal ledger.
+func (s *Store) SaveCorrection(ctx context.Context, sub domain.Subscription) error {
+	return s.SaveSubscription(ctx, sub)
+}
+
 func (s *Store) SaveSubscription(_ context.Context, sub domain.Subscription) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

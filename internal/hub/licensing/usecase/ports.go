@@ -215,6 +215,10 @@ type Store interface {
 	// Subscription returns ErrNotFound when the account has none on the box.
 	Subscription(ctx context.Context, a domain.AccountID, b domain.BoxID) (domain.Subscription, error)
 	SaveSubscription(ctx context.Context, s domain.Subscription) error
+	// SaveCorrection saves a pass corrected from the back-office (issue
+	// #163) as SaveSubscription does, but the renewal ledger does not
+	// record it: a corrected end is no renewal.
+	SaveCorrection(ctx context.Context, s domain.Subscription) error
 	DeleteSubscription(ctx context.Context, a domain.AccountID, b domain.BoxID) error
 	ListSubscriptions(ctx context.Context, a domain.AccountID) ([]domain.Subscription, error)
 

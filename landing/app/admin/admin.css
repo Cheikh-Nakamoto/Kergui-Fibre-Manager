@@ -365,10 +365,24 @@
   font-weight: 500;
 }
 
-.bo-form .bo-choices input[type='radio'] {
+.bo-form .bo-choices input[type='radio'],
+.bo-form .bo-choices input[type='checkbox'] {
   width: auto;
   min-height: 0;
   flex: none;
+}
+
+/* a household's page: the three corrections of a running pass, side by side when there is room */
+.bo-adjust {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  align-items: start;
+}
+
+.bo-adjust h3 {
+  margin: 0;
+  font-size: 0.95rem;
 }
 
 /* the action log's filters, on one line when there is room */

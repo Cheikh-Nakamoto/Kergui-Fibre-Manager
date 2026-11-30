@@ -65,6 +65,33 @@ export function basicToMaxHours(expiresAt: string, rate: UpgradeRate, now = Date
 }
 
 /**
+ * The Basic hours a Max pass ending at expiresAt is worth at now, as a
+ * correction from the back-office converts it (issue #163,
+ * domain.ConvertMaxToBasic): what is left times the Max monthly price over
+ * the Basic one, rounded down to the hour.
+ */
+export function maxToBasicHours(expiresAt: string, rate: UpgradeRate, now = Date.now()): number {
+  if (!(rate.basicXof > 0 && rate.maxXof > 0)) return 0;
+  const secs = Math.max(0, Math.floor((new Date(expiresAt).getTime() - now) / 1000));
+  return Math.floor(Math.floor((secs * rate.maxXof) / rate.basicXof) / 3600);
+}
+
+/** A time as a datetime-local field holds it, in Dakar's time (UTC all year): 2026-12-05T18:00. */
+export function dakarInput(iso: string): string {
+  return new Date(iso).toISOString().slice(0, 16);
+}
+
+/** A datetime-local value typed in Dakar's time, as an RFC 3339 time; '' when it is no date. */
+export function fromDakarInput(value: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value.trim());
+  if (!m) return '';
+  const [y, mo, d, h, mi] = m.slice(1).map(Number);
+  const t = new Date(Date.UTC(y, mo - 1, d, h, mi));
+  const same = t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d && t.getUTCHours() === h;
+  return same ? t.toISOString().replace('.000Z', 'Z') : '';
+}
+
+/**
  * The price an offer card shows for a tier: its 1-month pass when it is on
  * sale, else its cheapest pass on sale; null when the hub listed none (or did
  * not answer), and the card then shows no price.

@@ -46,6 +46,22 @@ One Next.js app (App Router, `output: 'standalone'`):
   - `POST /api/v1/admin/households/{tenantId}/passes/lifetime/revoke`
     `{boxId, reason}`: the pass kept aside comes back if it still runs,
     otherwise the box is Free from now.
+  - `POST /api/v1/admin/households/{tenantId}/passes/adjust`
+    `{boxId, expiresAt? | tier?: basic|max, convert? | stop?: true, reason}`
+    (issue #163, « Corriger un pass en cours »): exactly one correction of a
+    running pass. `expiresAt` is a new end, earlier or later, ahead of now
+    (the page takes a date and an hour in Dakar's time; a past one is
+    refused: stop the pass instead); `tier` changes Basic ↔ Max keeping the
+    end, or with `convert` turns the time left into the other tier at the
+    « 1 mois » prices' ratio (`upgradeRate` on the household's detail, for
+    the confirmation); `stop` ends it now, the box Free. No payment is
+    written, the renewal ledger skips it (the « Renouvellement » figures do
+    not move), and the app's next token says what the pass is now. A
+    lifetime pass (its own « Retirer ») and a Google Play subscription
+    (Play's to change) answer 409. Each correction is in the action log
+    (`PASS_ADJUSTED_BY_ADMIN`: the pass before and after, the reason) and
+    pushed to the household. « Passes et paiements » links each running
+    pass to it (« Corriger »).
 
   A lifetime pass gets no expiry reminder, is never in the expiring list nor
   in a month's renewal cohort (the renewal ledger skips the grant), and is

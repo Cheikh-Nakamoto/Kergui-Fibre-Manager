@@ -79,6 +79,12 @@ export default async function PassesPage({ searchParams }: { searchParams: Promi
                           <span className={`bo-pill ${s.active ? s.tier : 'off'}`}>{tierLabel[s.tier] ?? s.tier}</span>{' '}
                           <span className="bo-mono">{s.boxId}</span>
                           {s.tier !== 'free' ? <small> {passEnd(s)}</small> : null}
+                          {a.tenantId && s.active && !s.lifetime ? (
+                            <small>
+                              {' '}
+                              · <Link href={`/admin/foyers/${a.tenantId}#corriger`}>Corriger</Link>
+                            </small>
+                          ) : null}
                         </div>
                       ))
                     )}

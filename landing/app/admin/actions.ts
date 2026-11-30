@@ -16,7 +16,8 @@ import {
   type AdminCatalogue,
 } from '../../lib/hub';
 import { CATALOGUE_TAG } from '../../lib/catalogue';
-import { complaintWhatsAppLabel, reachLabel, statusLabel, tierLabel } from '../../lib/format';
+import { complaintWhatsAppLabel, dayTime, reachLabel, statusLabel, tierLabel } from '../../lib/format';
+import { fromDakarInput } from '../../lib/passes';
 import { ACCESS_COOKIE, REFRESH_COOKIE, REFRESH_MAX_AGE, cookieOptions, hubURL } from '../../lib/session';
 
 export type FormState = { error?: string; ok?: string; code?: string };
@@ -291,8 +292,15 @@ function householdPassMessage(e: unknown): string {
     const m = e.message;
     if (e.status === 404) return 'Ce foyer n’existe plus. Rechargez la page.';
     if (m.includes('no phone account')) return 'Ce foyer n’a pas de compte par téléphone : il ne peut pas avoir de pass.';
-    if (m.includes('has a lifetime pass')) return 'Cette box a un pass à vie : retirez-le d’abord pour la renouveler.';
+    if (m.includes('has a lifetime pass')) return 'Cette box a un pass à vie : retirez-le d’abord pour la renouveler ou la corriger.';
     if (m.includes('no lifetime pass')) return 'Cette box n’a pas de pass à vie. Rechargez la page.';
+    if (m.includes('Google Play')) return 'Cet abonnement est payé par Google Play : il se corrige dans la Play Console.';
+    if (m.includes('no active pass')) return 'Cette box n’a pas de pass en cours. Rechargez la page.';
+    if (m.includes('not in the future')) return 'Cette date est passée : utilisez « Arrêter le pass ».';
+    if (m.includes('5 years ahead')) return 'Cette date est à plus de 5 ans : vérifiez l’année.';
+    if (m.includes('changes nothing')) return 'Le pass est déjà ainsi : rien à corriger.';
+    if (m.includes('less than an hour left')) return 'Moins d’une heure une fois converti : changez le niveau sans convertir, ou arrêtez le pass.';
+    if (m.startsWith('expiresAt')) return 'Date de fin invalide.';
     if (m.startsWith('days')) return 'Entre 1 et 365 jours.';
     if (m.startsWith('amountXof')) return 'Montant invalide (en francs CFA, sans décimales).';
     if (m.startsWith('tier')) return 'Choisissez Basic ou Max.';
@@ -387,6 +395,55 @@ export async function revokeLifetimePass(_: FormState, form: FormData): Promise<
       ? `retour au pass ${tierLabel[out.tier] ?? out.tier} jusqu’au ${day(out.expiresAt)}`
       : 'la box repasse en Gratuit';
     return { ok: `Pass à vie retiré de la box ${out.boxId} : ${now}.${notifiedLabel(out.notified)}` };
+  } catch (e) {
+    return { error: householdPassMessage(e) };
+  }
+}
+
+/**
+ * Corrects a box's running pass (issue #163): a new end (typed in Dakar's
+ * time), a new tier (the time left converted or not), or a stop. No payment
+ * is written; the household is told by push.
+ */
+export async function adjustHouseholdPass(_: FormState, form: FormData): Promise<FormState> {
+  const { tenantId, base } = householdPath(form);
+  const gesture = String(form.get('gesture') ?? '');
+  const body: { boxId: string; reason: string; expiresAt?: string; tier?: string; convert?: boolean; stop?: boolean } = {
+    boxId: String(form.get('boxId') ?? ''),
+    reason: reasonOf(form),
+  };
+  if (gesture === 'end') {
+    body.expiresAt = fromDakarInput(String(form.get('expiresAt') ?? ''));
+    if (!body.expiresAt) return { error: 'Saisissez la nouvelle date et l’heure de fin.' };
+  } else if (gesture === 'tier') {
+    body.tier = String(form.get('tier') ?? '');
+    body.convert = form.get('convert') === 'on';
+  } else if (gesture === 'stop') {
+    body.stop = true;
+  } else {
+    return { error: 'Action inconnue.' };
+  }
+  if (body.reason.length < 3) return { error: 'Indiquez le motif (il est enregistré).' };
+  try {
+    const out = await hub<{
+      boxId: string;
+      tier: string;
+      expiresAt: string;
+      active: boolean;
+      previousTier: string;
+      previousExpiresAt: string;
+      notified?: Notified;
+    }>(`${base}/adjust`, { method: 'POST', body: JSON.stringify(body) });
+    revalidatePath(`/admin/foyers/${tenantId}`);
+    const was = tierLabel[out.previousTier] ?? out.previousTier;
+    const is = tierLabel[out.tier] ?? out.tier;
+    const done =
+      gesture === 'stop'
+        ? `Pass ${was} de la box ${out.boxId} arrêté : la box est en Gratuit.`
+        : gesture === 'tier'
+          ? `Pass de la box ${out.boxId} : ${was} → ${is}, jusqu’au ${dayTime(out.expiresAt)}.`
+          : `Fin du pass ${is} de la box ${out.boxId} : ${dayTime(out.previousExpiresAt)} → ${dayTime(out.expiresAt)}.`;
+    return { ok: `${done} Aucun paiement enregistré.${notifiedLabel(out.notified)}` };
   } catch (e) {
     return { error: householdPassMessage(e) };
   }

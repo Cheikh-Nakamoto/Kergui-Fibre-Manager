@@ -185,3 +185,41 @@ func (s *Service) changeLifetime(ctx context.Context, a domain.AccountID, rawBox
 		"tier", out.Tier, "expires_at", out.ExpiresAt)
 	return out, nil
 }
+
+// AdjustPass corrects the running pass on one of the account's boxes from
+// the back-office (issue #163): a new end, a new tier (the time left
+// converted at the catalogue's ratio, or the end kept), or a stop
+// (domain.Subscription.Adjust). No payment is written, and the renewal
+// ledger does not count it (Store.SaveCorrection). The next token the app
+// asks for says what the pass is now. It returns the pass before and after.
+func (s *Service) AdjustPass(ctx context.Context, a domain.AccountID, rawBox string, adj domain.Adjustment) (before, after domain.Subscription, err error) {
+	b, err := domain.ParseBoxID(rawBox)
+	if err != nil {
+		return before, after, err
+	}
+	var rate domain.Rate
+	if adj.Convert {
+		cat, err := s.Catalogue(ctx)
+		if err != nil {
+			return before, after, err
+		}
+		rate = cat.Rate()
+	}
+	err = s.Store.InAccount(ctx, a, func(ctx context.Context) error {
+		sub, err := s.subscription(ctx, a, b)
+		if err != nil {
+			return err
+		}
+		before = sub
+		if after, err = sub.Adjust(adj, rate, s.now()); err != nil {
+			return err
+		}
+		return s.Store.SaveCorrection(ctx, after)
+	})
+	if err != nil {
+		return domain.Subscription{}, domain.Subscription{}, err
+	}
+	s.info("licensing: pass corrected by support", "account", a, "box", b, "kind", adj.Kind(),
+		"tier", after.Tier, "expires_at", after.ExpiresAt, "was_tier", before.Tier, "was_expires_at", before.ExpiresAt)
+	return before, after, nil
+}

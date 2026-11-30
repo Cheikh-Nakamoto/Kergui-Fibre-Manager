@@ -74,6 +74,15 @@ the hub's public catalogue. The codes, tiers and terms stay fixed.
   already chosen (`/licensing/v1/buy?box=…&pass=…`). It opens no NabooPay order: the person picks
   the pass on the page. A Play subscription renews by itself and gets none.
 - **Refunds**: none by default; handled case by case through support.
+- **Corrections** (issue #163): from a household's page the back-office corrects a running pass
+  (a mistyped renewal, a pass on the wrong tier, a refund): a new end, earlier or later but ahead
+  of now (a date and an hour, Dakar's time); Basic ↔ Max keeping the end, or converting the time
+  left at the same « 1 month » ratio (and its inverse for Max → Basic), rounded down to the hour;
+  or a stop, the box Free at once. A correction adds no paid time: no payment is written, and the
+  renewal ledger skips it, so the revenue and the « Renouvellement » figures do not move. A
+  lifetime pass keeps its own « Retirer »; a Google Play subscription is Play's to change and is
+  refused. The household is told by push, and the app's next token says what the pass is now
+  (a token already issued keeps its date until then).
 
 ### No payment in the app (decision of 2026-11-21)
 

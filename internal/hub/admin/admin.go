@@ -118,6 +118,8 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+p+"households/{tenantId}/passes/renew", m.guard(m.renewPass))
 	mux.HandleFunc("POST "+p+"households/{tenantId}/passes/lifetime", m.guard(m.grantLifetime))
 	mux.HandleFunc("POST "+p+"households/{tenantId}/passes/lifetime/revoke", m.guard(m.revokeLifetime))
+	// Correcting a running pass: its end, its tier, a stop (issue #163).
+	mux.HandleFunc("POST "+p+"households/{tenantId}/passes/adjust", m.guard(m.adjustPass))
 	// Payments (issue #79).
 	mux.HandleFunc("GET "+p+"payments/revenue", m.guard(m.revenue))
 	mux.HandleFunc("GET "+p+"payments/stuck", m.guard(m.stuck))
@@ -418,6 +420,16 @@ func (m *Module) household(w http.ResponseWriter, r *http.Request) {
 		}
 		out["passes"] = passes
 		out["maxDays"] = licdomain.MaxExtendDays
+		// The Basic ↔ Max ratio a correction converts at (issue #163), for
+		// the page's confirmation to show the end it gives.
+		cat := licdomain.DefaultCatalogue()
+		if m.cfg.Catalogue != nil {
+			if c, err := m.cfg.Catalogue.Catalogue(ctx); err == nil {
+				cat = c
+			}
+		}
+		rate := cat.Rate()
+		out["upgradeRate"] = map[string]int64{"basicXof": rate.Basic, "maxXof": rate.Max}
 	}
 	response.JSON(w, http.StatusOK, out)
 }

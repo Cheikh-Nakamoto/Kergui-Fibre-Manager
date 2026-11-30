@@ -308,6 +308,23 @@ func (r *Repo) SaveSubscription(ctx context.Context, s domain.Subscription) erro
 	return nil
 }
 
+// SaveCorrection saves a corrected pass (issue #163) with the transaction's
+// hub_licensing.correction setting on, which the renewal ledger's trigger
+// reads to skip it (migration 0010_corrections). The setting is local to the
+// transaction: InAccount's, or one of its own.
+func (r *Repo) SaveCorrection(ctx context.Context, s domain.Subscription) error {
+	save := func(ctx context.Context) error {
+		if _, err := r.db(ctx).Exec(ctx, `SELECT set_config('hub_licensing.correction', 'on', true)`); err != nil {
+			return fmt.Errorf("licensing: mark the correction: %w", err)
+		}
+		return r.SaveSubscription(ctx, s)
+	}
+	if _, ok := txctx.FromContext(ctx); ok {
+		return save(ctx)
+	}
+	return txctx.ExecInTx(ctx, r.pool, save)
+}
+
 func (r *Repo) DeleteSubscription(ctx context.Context, a domain.AccountID, b domain.BoxID) error {
 	_, err := r.db(ctx).Exec(ctx,
 		`DELETE FROM hub_licensing_subscriptions WHERE account_id = $1 AND box_id = $2`, string(a), string(b))
