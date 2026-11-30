@@ -10,11 +10,13 @@ import { useEntitlement } from '../licensing/entitlement';
 import { useSession } from '../session/store';
 import { lockView, type Trust } from '../lib/trust';
 import { approvals } from './approvals';
+import { EVERY, useCatchUp } from './cadence';
 import { hubBackup } from './hubBackup';
 import { keys, readBox, sameMac, useRemoteMode, useWiFiDenied, type DevicesView } from './queries';
 import { syncRelayPolicy } from './relayPolicy';
 import { openOnSnapshot, refreshFromBox } from './relaySnapshot';
 import { remoteSetBlocked, remoteSetWiFiCut, remoteWiFiLock, type RemoteHousehold } from './remote';
+import { useScreenVisible } from './visible';
 
 // The closed Wi-Fi in the app (#108, RFC-007 D12), « Réservé à la maison »
 // (#111). The box is the truth for display: every write rereads it.
@@ -61,6 +63,11 @@ function lastReadByBox(qc: object): Map<string, LastRead> {
   return m;
 }
 
+/** How often the reserved Wi-Fi is read at home, by what it was last (#155). */
+function lockEvery(status: WiFiLockStatus | null | undefined): number {
+  return status?.state === 'window' || status?.state === 'busy' ? EVERY.lockWindow : EVERY.lock;
+}
+
 /**
  * The box's closed-Wi-Fi state, read at home; null when it cannot do it
  * (D11: then its writes are hidden), or in remote mode (#109; the card reads
@@ -73,6 +80,7 @@ export function useWiFiLock() {
   const mode = useRemoteMode();
   const local = mode.decided && !mode.data;
   const box = useSession((s) => (s.session?.mode === 'router' ? s.session.routerUrl : (s.session?.mode ?? '')));
+  const visible = useScreenVisible();
   const q = useQuery({
     queryKey: lockKeys.status,
     enabled: local,
@@ -84,9 +92,13 @@ export function useWiFiLock() {
         throw e;
       }
     },
-    // An add window counts down: read the box more often meanwhile.
-    refetchInterval: (query) => (query.state.data?.state === 'window' || query.state.data?.state === 'busy' ? 10_000 : 30_000),
+    // Once a minute (#155). An add window counts down, a change is under
+    // way (« En cours »): read the box more often meanwhile. Only while a
+    // screen that shows it is visible.
+    refetchInterval: visible ? (query) => lockEvery(query.state.data) : false,
+    refetchOnWindowFocus: visible,
   });
+  useCatchUp(visible, q, lockEvery(q.data), local);
   const answered = local && q.isSuccess;
   const can = !!q.data;
   const read = local ? (q.data ?? null) : null;
@@ -122,6 +134,7 @@ export function useLockCard(): LockCard & { refetch: () => void } {
   const h = mode.data ?? null;
   const known = capableByBox(qc).get(box);
   const relayKey = [...lockKeys.remote, h?.tenantId ?? ''];
+  const visible = useScreenVisible();
   const relay = useQuery({
     queryKey: relayKey,
     // A box known unable at home is not asked about through the relay.
@@ -134,8 +147,10 @@ export function useLockCard(): LockCard & { refetch: () => void } {
         command: () => remoteWiFiLock(h!, { boxId: useEntitlement.getState().boxId ?? '' }),
         dateOf: (v) => v.asOf,
       }),
-    refetchInterval: 60_000,
+    refetchInterval: visible && 60_000,
+    refetchOnWindowFocus: visible,
   });
+  useCatchUp(visible, relay, 60_000, !!h && known !== false);
   const refetch = () => {
     if (h) refreshFromBox(qc, 'wifi_lock');
     void (h ? relay.refetch() : lock.refetch());

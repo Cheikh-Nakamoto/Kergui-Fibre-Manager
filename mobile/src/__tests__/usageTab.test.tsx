@@ -2,7 +2,8 @@
 // The Conso tab (#32, free): the current month per device, most first, with
 // sent / received, the device list's search, and the honest caveat: the
 // real total is higher (#120, audit M10).
-// Each foreground refresh samples the box's counters.
+// The open app samples the box's counters on its own timer (#155), never
+// with the tab's reads: the tabs mount it, so does this test.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { Text } from 'react-native';
@@ -23,7 +24,9 @@ jest.mock('../alerts/alerts', () => ({ checkNewDevices: async () => 0, enforceAu
 
 import KerguiCore from '../../modules/kergui-core';
 import UsageTab from '../app/(tabs)/usage';
+import { useUsageSampling } from '../features/usageSampling';
 import { fr } from '../i18n/fr';
+import { useSession } from '../session/store';
 
 const request = KerguiCore.request as jest.Mock;
 const PC = 'AC:BB:CC:00:00:22';
@@ -70,6 +73,11 @@ const iconAsText = ({ name }: { name: string }) => <Text>{`icon:${name}`}</Text>
 let root: Root | null = null;
 let qc: QueryClient | null = null;
 
+function Sampler() {
+  useUsageSampling();
+  return null;
+}
+
 async function settle(until: () => boolean = () => false) {
   for (let i = 0; i < 50 && !until(); i++) await act(async () => void (await new Promise((ok) => setTimeout(ok, 10))));
 }
@@ -81,6 +89,7 @@ async function render() {
     root!.render(
       <QueryClientProvider client={qc!}>
         <PaperProvider settings={{ icon: iconAsText }}>
+          <Sampler />
           <UsageTab />
         </PaperProvider>
       </QueryClientProvider>,
@@ -104,6 +113,8 @@ beforeEach(() => {
   mockPush.mockReset();
   clock += 60_000;
   nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+  // Signed in to a box: the tabs sample only then.
+  useSession.setState({ session: { mode: 'router', routerUrl: 'https://192.168.1.1', pin: '' } });
 });
 
 afterEach(async () => {
@@ -124,8 +135,11 @@ test('lists the month most first, with sent / received, and says the real total 
   expect(byId(r, 'usage-estimate')).toBeDefined();
   expect(text(r)).toContain(fr['usage.estimate']);
   expect(fr['usage.estimate']).toMatch(/quand Kergui tourne, sur ce téléphone : le vrai total est plus haut/);
-  // The refresh sampled the box before reading the month.
-  expect(request.mock.calls.some(([m, p]) => m === 'POST' && p === '/api/usage/sample')).toBe(true);
+  // The app's timer sampled the box, and the month was read after it.
+  const calls = request.mock.calls.map(([m, p]) => `${m} ${p}`);
+  const sampled = calls.indexOf('POST /api/usage/sample');
+  expect(sampled).toBeGreaterThanOrEqual(0);
+  expect(calls.indexOf('GET /api/usage', sampled)).toBeGreaterThan(sampled);
 });
 
 test('the search filters by name like the device list', async () => {

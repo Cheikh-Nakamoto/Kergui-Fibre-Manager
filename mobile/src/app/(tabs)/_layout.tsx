@@ -4,6 +4,8 @@ import { StatusBar } from 'expo-status-bar';
 import { StyleSheet, View } from 'react-native';
 
 import type { TabName } from '../../features/status';
+import { useUsageSampling } from '../../features/usageSampling';
+import { VisibleWhileFocused } from '../../features/visible';
 import { t } from '../../i18n';
 import { useSession } from '../../session/store';
 import { HeaderBackground } from '../../ui/HeaderBackground';
@@ -15,6 +17,8 @@ import { headerTitleStyle, useChrome } from '../../ui/theme';
 export default function TabsLayout() {
   const session = useSession((s) => s.session);
   const bars = useChrome();
+  // The open app's consumption sample (#155): one timer for every tab.
+  useUsageSampling();
   if (!session) return <Redirect href="/" />;
 
   return (
@@ -24,7 +28,10 @@ export default function TabsLayout() {
       {/* Top right on every tab (#147): the house's state in a pill (« À la
           maison », « Relais actif · il y a 1 min »…), then the bell, the
           notifications' own screen. */}
+      {/* A tab behind another reads nothing (#155): each one knows whether
+          it is the one on display. */}
       <Tabs
+        screenLayout={({ navigation, children }) => <VisibleWhileFocused navigation={navigation}>{children}</VisibleWhileFocused>}
         screenOptions={({ route }) => ({
           headerRight: () => (
             <View style={styles.right}>

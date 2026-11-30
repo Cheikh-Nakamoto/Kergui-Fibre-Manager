@@ -16,10 +16,12 @@ import { useEntitlement } from "../licensing/entitlement";
 import { createSampler, CURVE_MONTHS } from "../lib/usage";
 import { useSession } from "../session/store";
 import { boxLinkOf, boxUnreachable, locate, WATCH_AWAY_MS } from "./atHome";
+import { EVERY, useCatchUp } from "./cadence";
 import { useHeld } from "./held";
 import { useDemoRemote } from "./demoRemote";
 import { lastList } from "./lastList";
 import { syncRelayPolicy } from "./relayPolicy";
+import { useScreenVisible } from "./visible";
 import { openOnSnapshot, refreshFromBox } from "./relaySnapshot";
 import {
   detectRemote,
@@ -188,11 +190,37 @@ function nudgePausedRelay(h: RemoteHousehold, relayState: string) {
 /** The Devices tab's data: the list, and in remote mode its as_of and the relay's state. */
 export type DevicesView = { devices: Device[]; remote: Omit<RemoteDevices, "devices"> | null };
 
-// Consumption is measured by the phone itself: each foreground refresh (the
-// device list, the Conso tab) samples the box's counters, at most every 10 s
-// since the box keeps one admin session. The watch service samples too.
-// false once the box answered that it has no counters (501).
-let usageMeasurable = true;
+// Consumption is measured by the phone itself (#155): the Android watch
+// samples the box's counters at each of its rounds; the open app, where the
+// watch does not, on one timer (features/usageSampling.ts), and a
+// pull-to-refresh of Conso. Never with a refresh of a list: on 2026-11-29 it
+// left 7 times in one minute with the device list. At most every 10 s since
+// the box keeps one admin session.
+// false once the box answered that it has no counters (501); null until a
+// sample says (the timer takes one at the start for it, watch or not).
+let usageMeasurable: boolean | null = null;
+
+/** Whether the box has byte counters, as the last sample said; null: no sample yet. */
+export function usageMeasurability(): boolean | null {
+  return usageMeasurable;
+}
+
+// When the relay last sampled the box, as its answer for the month says
+// (its asOf): a phone back home within the minute leaves it (#139). At home
+// the relay yields the box to the owner (#94) and samples nothing.
+let relaySampledAt = 0;
+
+/** The relay sampled the box at asOf (its usage snapshot or command, #151). */
+export function noteRelaySampled(asOf: string | null | undefined) {
+  const at = Date.parse(asOf ?? "");
+  if (Number.isFinite(at) && at > relaySampledAt) relaySampledAt = at;
+}
+
+/** Whether the relay sampled the box less than ms ago. */
+export function relaySampledWithin(ms: number): boolean {
+  return Date.now() - relaySampledAt < ms;
+}
+
 export const sampleUsage = createSampler(async () => {
   if (remoteActive) return;
   try {
@@ -244,7 +272,7 @@ async function localDevices(): Promise<DevicesView> {
   // The list for when the phone is away and has no relay (#124): names and
   // states, dated. The demo's box is not the household's.
   if (!demo) void lastList.save(devices);
-  await sampleUsage();
+  // No consumption sample here (#155): it has its own timer.
   return { devices, remote: null };
 }
 
@@ -256,6 +284,7 @@ export function useDevicesView() {
   const qc = useQueryClient();
   const mode = useRemoteMode();
   const h = mode.data ?? null;
+  const visible = useScreenVisible();
   const q = useQuery({
     queryKey: [...keys.devices, h ? `remote:${h.tenantId}` : "local"],
     queryFn: async (): Promise<DevicesView> => {
@@ -282,11 +311,15 @@ export function useDevicesView() {
       return { devices, remote: { asOf: r.asOf, relay: r.relay } };
     },
     enabled: mode.decided,
-    refetchInterval: 30_000,
+    // While a screen that shows it is visible (#155), at home and through
+    // the relay alike.
+    refetchInterval: visible && EVERY.devices,
+    refetchOnWindowFocus: visible,
     // Switching between home and away keeps the list on screen until the
     // other side answers: no blank screen, nothing lost.
     placeholderData: keepPreviousData,
   });
+  useCatchUp(visible, q, EVERY.devices, mode.decided);
   const held = useHeld("devices", q);
   return {
     ...q,
@@ -336,14 +369,16 @@ export function useDevices() {
 export type UsageView = { usage: Usage[]; measurable: boolean; asOf?: string; relayOnly?: boolean };
 
 /**
- * The current month's consumption per device (free). Samples first, so a
- * pull-to-refresh shows what was used up to now. measurable is false when the
- * box model has no byte counters.
+ * The current month's consumption per device (free). At home it is read
+ * from the phone's core, which the sampling timer feeds (#155); a
+ * pull-to-refresh samples first, so it shows what was used up to now.
+ * measurable is false when the box model has no byte counters.
  */
 export function useUsage() {
   const qc = useQueryClient();
   const mode = useRemoteMode();
   const h = mode.data ?? null;
+  const visible = useScreenVisible();
   const usageKey = [...keys.usage, h ? `remote:${h.tenantId}` : "local"];
   const q = useQuery({
     queryKey: usageKey,
@@ -357,6 +392,8 @@ export function useUsage() {
     queryFn: async (): Promise<UsageView> => {
       if (h) {
         const merged = async (usage: Usage[], asOf: string): Promise<UsageView> => {
+          // The relay sampled before it read (internal/agent buildUsage).
+          noteRelaySampled(asOf);
           try {
             await api.usageOthers({ usage });
             return { usage: await api.usage(), measurable: true, asOf };
@@ -374,28 +411,30 @@ export function useUsage() {
           dateOf: (v) => v.asOf,
         });
       }
-      // The sampler may skip the box (once every 10 s): no proof of home.
-      return local(
-        qc,
-        async () => {
-          await sampleUsage();
-          return { usage: await api.usage(), measurable: usageMeasurable };
-        },
-        false,
-      );
+      // The core's figures, no box (#155): the sample has its own timer.
+      // Not a proof of home.
+      return local(qc, async () => ({ usage: await api.usage(), measurable: usageMeasurable ?? true }), false);
     },
     enabled: mode.decided,
-    refetchInterval: h ? 60_000 : 30_000,
+    refetchInterval: visible && (h ? 60_000 : EVERY.usageRead),
+    refetchOnWindowFocus: visible,
     placeholderData: keepPreviousData,
   });
+  useCatchUp(visible, q, h ? 60_000 : EVERY.usageRead, mode.decided);
   // The month's figures stay on screen through a switch (#136).
   const held = useHeld("usage", q);
+  // A pull-to-refresh at home samples the box first. The sampler may skip
+  // it (once every 10 s): the month is read all the same.
+  const sampleThenRead = async () => {
+    if (!boxLinkOf(qc).skip()) await sampleUsage();
+    return q.refetch();
+  };
   return {
     ...q,
     ...shownState(q, held),
     data: held.data,
     error: shownError(q, held.data !== undefined),
-    refetch: fromBox(qc, h, "usage", q.refetch),
+    refetch: h ? fromBox(qc, h, "usage", q.refetch) : sampleThenRead,
   };
 }
 
@@ -423,7 +462,7 @@ export function useUsageMonth(period: string, enabled: boolean) {
     queryKey: keys.usageMonth(period),
     queryFn: async (): Promise<UsageView> => ({
       usage: await api.usage(period),
-      measurable: usageMeasurable,
+      measurable: usageMeasurable ?? true,
     }),
     enabled: enabled && !remote,
   });
@@ -534,9 +573,11 @@ export function useUnblockAll() {
 export function useBlockedDevices() {
   const qc = useQueryClient();
   const mode = useRemoteMode();
-  return useQuery({
+  const visible = useScreenVisible();
+  const enabled = mode.decided && !mode.data;
+  const q = useQuery({
     queryKey: keys.blocked,
-    enabled: mode.decided && !mode.data,
+    enabled,
     queryFn: async () => {
       try {
         return await local(qc, () => api.blocked());
@@ -545,7 +586,12 @@ export function useBlockedDevices() {
         throw e;
       }
     },
+    // While a screen that shows it is visible (#155).
+    refetchInterval: visible && EVERY.blocked,
+    refetchOnWindowFocus: visible,
   });
+  useCatchUp(visible, q, EVERY.blocked, enabled);
+  return q;
 }
 
 /**
@@ -574,6 +620,7 @@ export function useWiFiDenied() {
   const mode = useRemoteMode();
   const h = mode.data ?? null;
   const deniedKey = [...keys.wifiDenied, h ? "remote" : "local"];
+  const visible = useScreenVisible();
   const q = useQuery({
     // Through the relay (#50): null when this box model keeps Wi-Fi access
     // disabled from afar (not validated on hardware).
@@ -596,8 +643,11 @@ export function useWiFiDenied() {
         throw e;
       }
     },
-    refetchInterval: 30_000,
+    // Like « Bloqués », while a screen that shows it is visible (#155).
+    refetchInterval: visible && EVERY.blocked,
+    refetchOnWindowFocus: visible,
   });
+  useCatchUp(visible, q, EVERY.blocked, mode.decided);
   return { ...q, refetch: fromBox(qc, h, "wifi_blocked", q.refetch) };
 }
 
@@ -776,6 +826,8 @@ export function useSSIDsView() {
   const mode = useRemoteMode();
   const h = mode.data ?? null;
   const ssidsKey = [...keys.ssids, h ? `remote:${h.tenantId}` : "local"];
+  const visible = useScreenVisible();
+  const every = h ? 30_000 : EVERY.ssids;
   const q = useQuery({
     queryKey: ssidsKey,
     queryFn: async (): Promise<{ ssids: WiFiSSID[]; asOf: string | null }> => {
@@ -797,11 +849,13 @@ export function useSSIDsView() {
     },
     enabled: mode.decided,
     // Through the relay, read again like the device list (#150): they were
-    // read once, and « lu il y a 3 min » only grew. At home the box keeps
-    // one admin session: they are read when the tab asks.
-    refetchInterval: h ? 30_000 : false,
+    // read once, and « lu il y a 3 min » only grew. At home every 5 min
+    // (#155), and after a change (useUpdateSSID). Only while visible.
+    refetchInterval: visible && every,
+    refetchOnWindowFocus: visible,
     placeholderData: keepPreviousData,
   });
+  useCatchUp(visible, q, every, mode.decided);
   // The networks stay on screen through a switch (#136).
   const held = useHeld("ssids", q);
   return {
