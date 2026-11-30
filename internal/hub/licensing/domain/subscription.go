@@ -35,13 +35,19 @@ const (
 	MaxExtendDays = 365
 )
 
-// The pro-rata rate between Basic and Max time is the monthly price ratio,
-// 650 → 2 000 (RFC-006, Upgrade). It is the same for every term: a Basic
-// day is worth 650/2000 of a Max day whichever pass it came from.
-const (
-	basicRate = 650
-	maxRate   = 2000
-)
+// Rate is the pro-rata between Basic and Max time: the monthly prices of
+// the catalogue, Basic 1 month and Max 1 month (RFC-006, Upgrade;
+// Catalogue.Rate). It is the same for every term: a Basic day is worth
+// Basic/Max of a Max day whichever pass it came from. It follows the prices
+// edited from the back-office (issue #162).
+type Rate struct {
+	Basic, Max int64
+}
+
+func (r Rate) valid() bool { return r.Basic > 0 && r.Max > 0 }
+
+// ErrRate is a conversion between Basic and Max time with no ratio known.
+var ErrRate = errors.New("licensing: no Basic/Max price ratio to convert at")
 
 // Subscription is what one account holds on one box. Tier is the tier of
 // the pass running (or that last ran); only one tier runs at a time.
@@ -75,27 +81,32 @@ func (s Subscription) EffectiveTier(now time.Time) Tier {
 	return s.Tier
 }
 
-// ConvertBasicToMax turns remaining Basic time into Max time at 650/2000,
-// rounded down to the whole hour: hours keep a short Basic remainder worth
-// something (days would turn 3 Basic days into none), and rounding down
-// means converting never creates time. It works in seconds so a year's
-// worth does not overflow.
-func ConvertBasicToMax(d time.Duration) time.Duration {
-	if d <= 0 {
+// ConvertBasicToMax turns remaining Basic time into Max time at the rate r
+// (650/2000 with the RFC-006 prices), rounded down to the whole hour: hours
+// keep a short Basic remainder worth something (days would turn 3 Basic
+// days into none), and rounding down means converting never creates time.
+// It works in seconds so a year's worth does not overflow; with no valid
+// rate it converts nothing (Credit refuses that case first).
+func ConvertBasicToMax(d time.Duration, r Rate) time.Duration {
+	if d <= 0 || !r.valid() {
 		return 0
 	}
-	secs := int64(d/time.Second) * basicRate / maxRate
+	secs := int64(d/time.Second) * r.Basic / r.Max
 	return (time.Duration(secs) * time.Second).Truncate(time.Hour)
 }
 
 // validPass is a pass that adds paid-tier time.
 func validPass(p Pass) bool { return p.Tier.Includes(TierBasic) && p.Days > 0 }
 
-// CanBuy says whether a checkout may be opened for p. Only catalogue passes
-// are sold, and Basic is not sold while Max runs.
+// CanBuy says whether a checkout may be opened for p, as the catalogue
+// holds it now. Only catalogue passes on sale are sold, and Basic is not
+// sold while Max runs.
 func (s Subscription) CanBuy(p Pass, now time.Time) error {
-	if c, err := PassByCode(p.Code); err != nil || c != p {
+	if tier, term, err := ParsePassCode(p.Code); err != nil || tier != p.Tier || term != p.Term || !validPass(p) {
 		return ErrUnknownPass
+	}
+	if !p.OnSale {
+		return ErrNotOnSale
 	}
 	if s.Lifetime {
 		// Nothing to buy: the box already has every day it can have.
@@ -111,12 +122,15 @@ func (s Subscription) CanBuy(p Pass, now time.Time) error {
 //
 //   - Same tier, or nothing running: the pass extends from max(now, expiry).
 //   - Max on a running Basic: the remaining Basic time is converted into Max
-//     time (ConvertBasicToMax), then the Max pass is added.
+//     time at the rate r (ConvertBasicToMax), then the Max pass is added.
 //   - Basic on a running Max: CanBuy refuses to sell it, but a payment that
 //     arrives anyway (two checkouts, a webhook replay of an old one) has been
 //     paid for, so it is honoured the other way round: its days are converted
 //     into Max time at the same rate and added to the Max pass.
-func (s Subscription) Credit(p Pass, now time.Time) (Subscription, error) {
+//
+// p is the pass as it was paid for: a waiting or pending order keeps the
+// days it was opened with, whatever the catalogue says since.
+func (s Subscription) Credit(p Pass, r Rate, now time.Time) (Subscription, error) {
 	if !validPass(p) {
 		return s, ErrUnknownPass
 	}
@@ -124,7 +138,7 @@ func (s Subscription) Credit(p Pass, now time.Time) (Subscription, error) {
 		// Paid while a lifetime pass runs (CanBuy refuses it, but a payment
 		// may still arrive): the money is not lost, its days go to the pass
 		// kept aside, which comes back if the lifetime pass is revoked.
-		u, err := s.underlying().Credit(p, now)
+		u, err := s.underlying().Credit(p, r, now)
 		if err != nil {
 			return s, err
 		}
@@ -135,14 +149,17 @@ func (s Subscription) Credit(p Pass, now time.Time) (Subscription, error) {
 		s.Tier, s.ExpiresAt = p.Tier, now.Add(p.Duration())
 		return s, nil
 	}
+	if s.Tier != p.Tier && !r.valid() {
+		return s, ErrRate
+	}
 	switch {
 	case s.Tier == p.Tier:
 		s.ExpiresAt = s.ExpiresAt.Add(p.Duration())
 	case p.Tier == TierMax: // upgrade
 		s.Tier = TierMax
-		s.ExpiresAt = now.Add(ConvertBasicToMax(s.ExpiresAt.Sub(now)) + p.Duration())
+		s.ExpiresAt = now.Add(ConvertBasicToMax(s.ExpiresAt.Sub(now), r) + p.Duration())
 	default: // Basic paid while Max runs
-		s.ExpiresAt = s.ExpiresAt.Add(ConvertBasicToMax(p.Duration()))
+		s.ExpiresAt = s.ExpiresAt.Add(ConvertBasicToMax(p.Duration(), r))
 	}
 	return s, nil
 }
@@ -160,12 +177,13 @@ func CheckTrial(phoneTrialled, boxTrialled bool) error {
 	return nil
 }
 
-// StartTrial credits TrialPass if CheckTrial allows it.
-func (s Subscription) StartTrial(phoneTrialled, boxTrialled bool, now time.Time) (Subscription, error) {
+// StartTrial credits TrialPass if CheckTrial allows it; a running Basic is
+// converted at the rate r, as for a Max pass.
+func (s Subscription) StartTrial(phoneTrialled, boxTrialled bool, r Rate, now time.Time) (Subscription, error) {
 	if err := CheckTrial(phoneTrialled, boxTrialled); err != nil {
 		return s, err
 	}
-	return s.Credit(TrialPass, now)
+	return s.Credit(TrialPass, r, now)
 }
 
 // CheckTransfer says whether one more box transfer is allowed, given when the

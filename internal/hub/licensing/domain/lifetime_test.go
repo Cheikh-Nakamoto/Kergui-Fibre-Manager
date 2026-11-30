@@ -43,7 +43,7 @@ func TestGrantAndRevokeLifetime(t *testing.T) {
 	}
 
 	// A payment arriving anyway goes to the pass kept aside.
-	credited, err := life.Credit(mustPass(t, TierBasic, Term1Month), t0)
+	credited, err := life.Credit(mustPass(t, TierBasic, Term1Month), rate, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,14 +107,14 @@ func TestManualPass(t *testing.T) {
 		}
 	}
 	// Not a catalogue code: no checkout can sell it.
-	if _, err := PassByCode(p.Code); err == nil {
+	if _, err := DefaultCatalogue().ByCode(p.Code); err == nil {
 		t.Error("a manual pass is in the catalogue")
 	}
 	if err := (Subscription{}).CanBuy(p, t0); !errors.Is(err, ErrUnknownPass) {
 		t.Errorf("CanBuy(manual) = %v", err)
 	}
 	// Renewing by hand extends from the current end, as any pass does.
-	sub, err := Subscription{Tier: TierMax, ExpiresAt: t0.Add(5 * day)}.Credit(p, t0)
+	sub, err := Subscription{Tier: TierMax, ExpiresAt: t0.Add(5 * day)}.Credit(p, rate, t0)
 	if err != nil || !sub.ExpiresAt.Equal(t0.Add(35*day)) {
 		t.Errorf("Credit(manual) = %+v, %v", sub, err)
 	}

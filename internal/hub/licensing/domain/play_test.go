@@ -70,8 +70,8 @@ func TestEndPlay_StopsAPlaySubscriptionNowAndLeavesPrepaidAlone(t *testing.T) {
 func TestCredit_PutsTheSubscriptionBackOnThePrepaidChannel(t *testing.T) {
 	now := time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)
 	s := Subscription{Tier: TierBasic, ExpiresAt: now.Add(-time.Hour), Channel: ChannelPlay}
-	p, _ := PassByCode("basic_1m")
-	got, err := s.Credit(p, now)
+	p, _ := DefaultCatalogue().ByCode("basic_1m")
+	got, err := s.Credit(p, rate, now)
 	if err != nil || got.Channel != ChannelPrepaid {
 		t.Fatalf("got %+v %v", got, err)
 	}

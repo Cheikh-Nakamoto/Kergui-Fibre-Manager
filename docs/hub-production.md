@@ -166,6 +166,22 @@ Without a signing key the licensing routes are off and no pass is sold.
 | `KERGUI_HUB_LICENSING_SWEEP_INTERVAL` | renewal reminders and pending-order re-checks (default `10m`) | `10m` |
 | `KERGUI_HUB_LICENSING_PENDING_TTL` | a NabooPay order still pending after this long is **deleted**, at NabooPay (`DELETE /api/v2/transactions/{id}`: the payment link stops working) and in the hub's base; checked every minute. NabooPay is asked first: an order paid meanwhile is credited, never deleted; if NabooPay refuses the delete the order is kept and retried the next minute. A customer who has not paid within this time starts a new purchase (default `3m`, must be > 0) | `3m` |
 
+The passes' catalogue (issue #162) is in the hub's base, not in these
+variables: the back-office's « Catalogue » page (`/admin/catalogue`; hub
+`GET /api/v1/admin/catalogue`, `PUT /api/v1/admin/catalogue/{code}`
+`{priceXof, days, onSale, reason}`) changes a pass's price (100 to
+1 000 000 F), days (1 to 730) and « en vente », at least one pass of each
+tier staying on sale, each edit in the action log. The migration
+`0009_catalogue` writes the RFC-006 list, so nothing changes until someone
+edits it. A new order takes an edit at once on the hub that made it (within
+30 s on another instance); an order already opened keeps its price and its
+days (`hub_licensing_payments.days`), even when paid later. The public
+`GET /licensing/v1/passes` lists the passes on sale with the Basic → Max
+ratio (the « 1 mois » prices); the website reads it. To run a real test
+payment, lower one pass (say Max 1 mois to 100 F), pay it, then put the
+price back: both edits are in the journal. Google Play's prices are set in
+the Play Console.
+
 ### Google Play Billing (play flavor)
 
 Off without a package name (`/licensing/v1/play` answers 404). Needs the

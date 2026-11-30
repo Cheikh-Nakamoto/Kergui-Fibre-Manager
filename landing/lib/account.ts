@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { CLIENT_COOKIE, hubURL } from './session';
 import { HubError } from './hub';
+import { publicCatalogue } from './catalogue';
 
 export { HubError };
 
@@ -27,11 +28,11 @@ export async function licensing<T>(path: string, init: RequestInit = {}): Promis
   return body as T;
 }
 
-/** The public catalogue (no session). */
+/** The public catalogue (no session), revalidated shortly (lib/catalogue.ts): the hub's prices, the passes on sale. */
 export async function catalogue(): Promise<Catalogue> {
-  const res = await fetch(`${hubURL()}/licensing/v1/passes`, { cache: 'no-store' });
-  if (!res.ok) throw new HubError(res.status, 'ERROR', `hub answered ${res.status}`);
-  return res.json();
+  const cat = await publicCatalogue(hubURL());
+  if (!cat) throw new HubError(503, 'ERROR', 'the hub did not give its catalogue');
+  return cat;
 }
 
 export * from './passes';

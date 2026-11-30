@@ -16,8 +16,11 @@ import (
 // Service is the licensing module's application layer. Its fields are its
 // dependencies; the zero values of Now, Rand and Log are filled in.
 type Service struct {
-	Store  Store
-	Sender Sender
+	Store Store
+	// CatalogueStore is the passes' price list (issue #162); nil sells the
+	// RFC-006 list (domain.DefaultCatalogue) and refuses every edit.
+	CatalogueStore CatalogueStore
+	Sender         Sender
 	// Gateway is NabooPay (the kergui core's adapter, reused as is). nil
 	// turns checkouts off.
 	Gateway port.PaymentGateway
@@ -62,6 +65,8 @@ type Service struct {
 	Now    Clock
 	Rand   io.Reader
 	Log    Logger
+
+	cache catalogueCache
 }
 
 func (s *Service) now() time.Time {

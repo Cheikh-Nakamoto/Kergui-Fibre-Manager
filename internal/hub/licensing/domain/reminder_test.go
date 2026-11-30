@@ -49,7 +49,7 @@ func TestReminderStepAt_ARenewedPassIsDueAgainForItsNewEnd(t *testing.T) {
 	if _, ok := s.ReminderStepAt(now); !ok {
 		t.Fatal("not due before the renewal")
 	}
-	renewed, err := s.Credit(mustPass(t, TierMax, Term1Month), now)
+	renewed, err := s.Credit(mustPass(t, TierMax, Term1Month), rate, now)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -129,7 +129,31 @@ export type Payment = {
 export type Passes = {
   accounts: Account[];
   payments: Payment[];
-  catalogue: { code: string; tier: string; days: number; priceXof: number }[];
+  catalogue: { code: string; tier: string; days: number; priceXof: number; onSale: boolean }[];
+};
+
+// --- the passes' catalogue (issue #162) -------------------------------------------
+
+/** One pass of GET /api/v1/admin/catalogue: its code, tier and term never change. */
+export type CataloguePass = {
+  code: string;
+  tier: 'basic' | 'max';
+  term: '1m' | '3m' | '12m';
+  days: number;
+  priceXof: number;
+  onSale: boolean;
+  updatedAt?: string;
+  /** The e-mail of the admin who last edited it. */
+  updatedBy?: string;
+};
+
+export type AdminCatalogue = {
+  passes: CataloguePass[];
+  bounds: { minPriceXof: number; maxPriceXof: number; minDays: number; maxDays: number };
+  /** Basic 1 month / Max 1 month: the ratio a running Basic converts into Max at. */
+  upgradeRate: { basicXof: number; maxXof: number };
+  /** False on a hub without licensing: the page only reads. */
+  editable: boolean;
 };
 
 // --- expiring passes and renewals (issue #97) ------------------------------------

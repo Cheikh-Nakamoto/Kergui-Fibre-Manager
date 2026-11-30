@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: 'Prendre un pass' };
 export default async function BuyPage({ searchParams }: { searchParams: Promise<{ box?: string; tier?: string }> }) {
   if (!site.buyEnabled) redirect('/compte');
   const q = await searchParams;
-  const [{ passes }, { subscriptions }] = await Promise.all([
+  const [{ passes, upgradeRate }, { subscriptions }] = await Promise.all([
     catalogue(),
     licensing<{ subscriptions: Subscription[] }>('subscriptions'),
   ]);
@@ -24,7 +24,7 @@ export default async function BuyPage({ searchParams }: { searchParams: Promise<
         boxId: s.boxId,
         tier,
         expiresAt: s.active ? s.expiresAt : undefined,
-        upgradeHours: tier === 'basic' ? basicToMaxHours(s.expiresAt) : 0,
+        upgradeHours: tier === 'basic' ? basicToMaxHours(s.expiresAt, upgradeRate) : 0,
       };
     });
   const box = boxes.some((b) => b.boxId === q.box) ? q.box! : (boxes[0]?.boxId ?? '__none');
@@ -37,7 +37,7 @@ export default async function BuyPage({ searchParams }: { searchParams: Promise<
       </p>
       <h1>Prendre un pass</h1>
       <section className="cl-card">
-        <BuyForm passes={passes} boxes={boxes} initialBox={box} initialTier={tier} />
+        <BuyForm passes={passes} rate={upgradeRate} boxes={boxes} initialBox={box} initialTier={tier} />
       </section>
       <p className="cl-muted">
         Paiement par Wave ou Orange Money sur la page sécurisée de NabooPay. Le pass s’active dès que le paiement est

@@ -481,7 +481,7 @@ func (r *Repo) RecordTransfer(ctx context.Context, t usecase.Transfer) error {
 // --- payments ---------------------------------------------------------------------
 
 // box_id is NULL for a pass bought without a box (it waits on the account).
-const payColumns = `id::text, provider, provider_ref, account_id::text, COALESCE(box_id, ''), pass_code, amount_xof, status,
+const payColumns = `id::text, provider, provider_ref, account_id::text, COALESCE(box_id, ''), pass_code, amount_xof, days, status,
 	checkout_url, created_at, credited_at`
 
 func scanPayment(row pgx.Row) (usecase.Payment, error) {
@@ -489,7 +489,7 @@ func scanPayment(row pgx.Row) (usecase.Payment, error) {
 		p            usecase.Payment
 		acc, box, st string
 	)
-	err := row.Scan(&p.ID, &p.Provider, &p.Reference, &acc, &box, &p.PassCode, &p.AmountXOF, &st,
+	err := row.Scan(&p.ID, &p.Provider, &p.Reference, &acc, &box, &p.PassCode, &p.AmountXOF, &p.Days, &st,
 		&p.CheckoutURL, &p.CreatedAt, &p.CreditedAt)
 	p.Account, p.BoxID, p.Status = domain.AccountID(acc), domain.BoxID(box), usecase.PaymentStatus(st)
 	return p, err
@@ -501,9 +501,9 @@ func scanPayment(row pgx.Row) (usecase.Payment, error) {
 func (r *Repo) CreatePayment(ctx context.Context, p usecase.Payment) error {
 	_, err := r.db(ctx).Exec(ctx,
 		`INSERT INTO hub_licensing_payments
-		   (id, provider, provider_ref, account_id, box_id, pass_code, amount_xof, status, checkout_url, created_at, credited_at)
-		 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9, $10, $11)`,
-		p.ID, p.Provider, p.Reference, string(p.Account), string(p.BoxID), p.PassCode, p.AmountXOF,
+		   (id, provider, provider_ref, account_id, box_id, pass_code, amount_xof, days, status, checkout_url, created_at, credited_at)
+		 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9, $10, $11, $12)`,
+		p.ID, p.Provider, p.Reference, string(p.Account), string(p.BoxID), p.PassCode, p.AmountXOF, p.Days,
 		string(p.Status), p.CheckoutURL, p.CreatedAt, p.CreditedAt)
 	if isUnique(err) {
 		return usecase.ErrPaymentMismatch

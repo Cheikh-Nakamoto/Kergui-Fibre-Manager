@@ -113,7 +113,9 @@ func New(cfg Config) (*Module, error) {
 		log = cfg.Logger // a nil *slog.Logger in an interface would not be nil
 	}
 	svc := &usecase.Service{
-		Store: repo, Sender: cfg.Sender, Gateway: cfg.Gateway, SigningKey: cfg.SigningKey,
+		// The passes' catalogue (issue #162) is in the base too, edited
+		// from the back-office.
+		Store: repo, CatalogueStore: repo, Sender: cfg.Sender, Gateway: cfg.Gateway, SigningKey: cfg.SigningKey,
 		NextKeys: cfg.Rotation.Next, RetiringKeys: cfg.Rotation.Retiring, RevokedKeyIDs: cfg.Rotation.Revoked,
 		ReturnURL: cfg.ReturnURL, BuyURL: cfg.BuyURL, RenewURL: cfg.RenewURL, Play: cfg.Play, PlayPackage: cfg.PlayPackage, Identity: cfg.Identity, Eraser: cfg.Eraser, Now: cfg.Now, Log: log,
 	}

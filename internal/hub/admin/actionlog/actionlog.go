@@ -69,6 +69,10 @@ const (
 	// KindRemindersSet is the renewal reminders switched on or off from the
 	// « Passes et paiements » page (issue #99).
 	KindRemindersSet auditdomain.AuditAction = "RENEWAL_REMINDERS_SET"
+	// KindCatalogueEdited is a pass of the catalogue edited from the
+	// « Catalogue » page (issue #162): its price, days or « en vente »,
+	// before and after.
+	KindCatalogueEdited auditdomain.AuditAction = "CATALOGUE_PASS_EDITED"
 )
 
 // Kinds is every admin gesture kind: the log's read side shows these and
@@ -84,6 +88,7 @@ var Kinds = []auditdomain.AuditAction{
 	KindPassRenewed, KindLifetimeGranted, KindLifetimeRevoked,
 	KindAccountDeleted,
 	KindRemindersSet,
+	KindCatalogueEdited,
 }
 
 // IsKind reports whether s is an admin gesture kind.
@@ -108,6 +113,9 @@ const (
 	TargetComplaint = "complaint"
 	// TargetSettings is a hub setting; it has no id.
 	TargetSettings = "settings"
+	// TargetCatalogue is a pass of the catalogue; it has no UUID, its code
+	// is in the details.
+	TargetCatalogue = "catalogue"
 )
 
 // Metadata keys the read side lifts out of the details.

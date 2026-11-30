@@ -11,6 +11,11 @@ const nav = [
   { href: '#questions', label: 'Questions' },
 ];
 
+// The offers show the hub's prices (issue #162): the page is rebuilt at most
+// every minute (lib/catalogue.ts, CATALOGUE_REVALIDATE), also when the hub
+// did not answer at build time.
+export const revalidate = 60;
+
 export default function Home() {
   return (
     <div data-kroot="" className="k-root">

@@ -3,7 +3,7 @@
 import { useActionState, useState } from 'react';
 import { checkout, type FormState } from '../../actions';
 import { reloadOnStale } from '../../../../lib/fresh';
-import { termLabel, type Pass } from '../../../../lib/passes';
+import { termLabel, type Pass, type UpgradeRate } from '../../../../lib/passes';
 import { date, fcfa, tierLabel } from '../../../../lib/format';
 
 export type BoxOption = { boxId: string; tier: string; expiresAt?: string; upgradeHours: number };
@@ -17,11 +17,15 @@ function duration(hours: number): string {
 
 export function BuyForm({
   passes,
+  rate,
   boxes,
   initialBox,
   initialTier,
 }: {
+  /** The passes on sale, at the hub's prices (issue #162). */
   passes: Pass[];
+  /** The Basic → Max ratio: the current monthly prices. */
+  rate: UpgradeRate;
   boxes: BoxOption[];
   initialBox: string;
   initialTier: 'basic' | 'max';
@@ -123,8 +127,8 @@ export function BuyForm({
 
       {current?.tier === 'basic' && effectiveTier === 'max' && current.upgradeHours > 0 ? (
         <p className="cl-info">
-          Passage à Max : le temps Basic qui vous reste devient {duration(current.upgradeHours)} de Max (au prorata de
-          650 / 2 000 F), ajoutés aux {selected?.days} jours du pass.
+          Passage à Max : le temps Basic qui vous reste devient {duration(current.upgradeHours)} de Max (au prorata de{' '}
+          {fcfa(rate.basicXof)} / {fcfa(rate.maxXof)}), ajoutés aux {selected?.days} jours du pass.
         </p>
       ) : current && current.tier === effectiveTier && current.expiresAt ? (
         <p className="cl-info">

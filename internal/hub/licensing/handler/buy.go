@@ -90,9 +90,10 @@ var (
 	}
 )
 
-func (p *buyPage) groups() {
+// groups lists the passes on sale now, by tier.
+func (p *buyPage) groups(cat domain.Catalogue) {
 	byTier := map[domain.Tier]int{}
-	for _, pass := range domain.Catalogue() {
+	for _, pass := range cat.OnSale() {
 		i, ok := byTier[pass.Tier]
 		if !ok {
 			i = len(p.Groups)
@@ -140,9 +141,9 @@ func (h *Handler) buyForm(w http.ResponseWriter, r *http.Request) {
 		p.Box = string(b)
 	}
 	// The J-3 reminder's link also names the pass to renew; only a
-	// catalogue code selects one.
-	if pass, err := domain.PassByCode(r.URL.Query().Get("pass")); err == nil {
-		p.Pass = pass.Code
+	// catalogue code selects one (renderBuy lists only those on sale).
+	if _, _, err := domain.ParsePassCode(r.URL.Query().Get("pass")); err == nil {
+		p.Pass = r.URL.Query().Get("pass")
 	}
 	// Where a trial request lands (post, then redirect, so a reload does not
 	// ask again). The text is fixed: the query cannot put words on the page.
@@ -157,6 +158,7 @@ const (
 	msgPhone       = "Ce numéro de téléphone n'est pas valide. Exemple : 77 123 45 67 ou +221 77 123 45 67."
 	msgBox         = "Ce numéro de série n'est pas valide : il ne contient que des lettres et des chiffres (par exemple ZTEG1A2B3C4D)."
 	msgPass        = "Choisissez un pass dans la liste."
+	msgNotOnSale   = "Ce pass n'est plus proposé. Choisissez-en un autre dans la liste."
 	msgMaxActive   = "Un pass Max est en cours sur cette box : le pass Basic n'y est pas proposé. Choisissez un pass Max pour la prolonger."
 	msgPaymentsOff = "Le paiement en ligne est momentanément indisponible. Réessayez plus tard."
 	msgPaymentDown = "Le service de paiement ne répond pas. Réessayez dans quelques minutes."
@@ -254,6 +256,8 @@ func buyError(err error) (int, string) {
 		return http.StatusBadRequest, msgBox
 	case errors.Is(err, domain.ErrUnknownPass):
 		return http.StatusBadRequest, msgPass
+	case errors.Is(err, domain.ErrNotOnSale):
+		return http.StatusConflict, msgNotOnSale
 	case errors.Is(err, domain.ErrMaxActive):
 		return http.StatusConflict, msgMaxActive
 	case errors.Is(err, domain.ErrTrialPhoneUsed):
@@ -310,7 +314,11 @@ func (h *Handler) renderBuy(w http.ResponseWriter, r *http.Request, status int, 
 	})
 	p.CSRF = h.csrfToken(nonce, h.now())
 	p.Nonce = randomToken()
-	p.groups()
+	if cat, err := h.Svc.Catalogue(r.Context()); err == nil {
+		p.groups(cat)
+	} else {
+		h.warn("licensing: purchase page without its catalogue", "error", err)
+	}
 
 	var buf bytes.Buffer
 	if err := buyTemplate.Execute(&buf, p); err != nil {

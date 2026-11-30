@@ -125,13 +125,19 @@ const (
 // once credited it waits on the account, like the web trial, and the first
 // box the app binds gets it (BindBox).
 type Payment struct {
-	ID          string
-	Provider    string
-	Reference   string
-	Account     domain.AccountID
-	BoxID       domain.BoxID
-	PassCode    string
-	AmountXOF   int64
+	ID        string
+	Provider  string
+	Reference string
+	Account   domain.AccountID
+	BoxID     domain.BoxID
+	PassCode  string
+	AmountXOF int64
+	// Days is what the pass adds, as it was sold when the order was opened
+	// (issue #162): an order paid after the catalogue changed is credited
+	// with its own days, as its AmountXOF keeps its price. 0 (a Play
+	// payment, a row older than the column) reads the pass's days from the
+	// catalogue.
+	Days        int
 	Status      PaymentStatus
 	CheckoutURL string
 	CreatedAt   time.Time
@@ -159,6 +165,20 @@ type Transfer struct {
 	From    domain.BoxID
 	To      domain.BoxID
 	At      time.Time
+}
+
+// CatalogueStore keeps the passes' price list (issue #162): Postgres in
+// production, memstore.Catalogue in the tests. The back-office edits it.
+type CatalogueStore interface {
+	// Passes reads the catalogue: the six passes, on sale or not, in order.
+	Passes(ctx context.Context) (domain.Catalogue, error)
+	// EditPass changes one pass. It reads the catalogue holding it against
+	// any other edit, hands it to edit, and saves the pass of code as edit
+	// returns it, with who changed it (a back-office user id) and when. An
+	// error from edit writes nothing. It returns the catalogue before and
+	// after.
+	EditPass(ctx context.Context, code, by string, at time.Time,
+		edit func(domain.Catalogue) (domain.Catalogue, error)) (before, after domain.Catalogue, err error)
 }
 
 // Store is the module's storage. Every write that reads a subscription

@@ -60,6 +60,10 @@ type Config struct {
 	// licensing module's SettleOrder (issue #79). Nil when the hub has no
 	// NabooPay.
 	Recheck Rechecker
+	// Catalogue is the passes' price list, edited from the « Catalogue »
+	// page (issue #162): the licensing module's service. Nil when the hub
+	// runs without licensing; the page then only reads.
+	Catalogue CatalogueEditor
 	// Notify tells a household by push what a pass gesture of its page did
 	// (issue #98): the messages module's NotifyHousehold. Nil sends nothing.
 	Notify   Notifier
@@ -100,6 +104,9 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+p+"settings/renewal-reminders", m.guard(m.getReminders))
 	mux.HandleFunc("PUT "+p+"settings/renewal-reminders", m.guard(m.putReminders))
 	mux.HandleFunc("GET "+p+"audit", m.guard(m.actionLog))
+	// The passes' catalogue (issue #162).
+	mux.HandleFunc("GET "+p+"catalogue", m.guard(m.getCatalogue))
+	mux.HandleFunc("PUT "+p+"catalogue/{code}", m.guard(m.putCatalogue))
 	// Support (issue #78).
 	mux.HandleFunc("GET "+p+"support/lookup", m.guard(m.lookup))
 	mux.HandleFunc("GET "+p+"support/accounts/{accountId}", m.guard(m.customer))
@@ -575,19 +582,31 @@ func (m *Module) passes(w http.ResponseWriter, r *http.Request) {
 		}
 		payments = append(payments, p)
 	}
+	cat, err := m.catalogue(ctx)
+	if err != nil {
+		response.Error(w, kernelerrors.WrapDBError(err))
+		return
+	}
 	response.JSON(w, http.StatusOK, map[string]any{
-		"accounts": accounts, "payments": payments, "catalogue": catalogue(),
+		"accounts": accounts, "payments": payments, "catalogue": cat,
 	})
 }
 
-func catalogue() []map[string]any {
-	out := []map[string]any{}
-	for _, code := range []string{"basic_1m", "basic_3m", "basic_12m", "max_1m", "max_3m", "max_12m"} {
-		if p, err := licdomain.PassByCode(code); err == nil {
-			out = append(out, map[string]any{"code": p.Code, "tier": p.Tier, "days": p.Days, "priceXof": p.PriceXOF})
+// catalogue is the six passes a grant may give, on sale or not, as the
+// catalogue holds them now (issue #162).
+func (m *Module) catalogue(ctx context.Context) ([]map[string]any, error) {
+	cat := licdomain.DefaultCatalogue()
+	if m.cfg.Catalogue != nil {
+		var err error
+		if cat, err = m.cfg.Catalogue.Catalogue(ctx); err != nil {
+			return nil, err
 		}
 	}
-	return out
+	out := []map[string]any{}
+	for _, p := range cat {
+		out = append(out, map[string]any{"code": p.Code, "tier": p.Tier, "days": p.Days, "priceXof": p.PriceXOF, "onSale": p.OnSale})
+	}
+	return out, nil
 }
 
 type grantRequest struct {
@@ -615,7 +634,7 @@ func (m *Module) grant(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, kernelerrors.BadRequest("accountId is required"))
 		return
 	}
-	if _, err := licdomain.PassByCode(req.PassCode); err != nil {
+	if _, _, err := licdomain.ParsePassCode(req.PassCode); err != nil {
 		response.Error(w, kernelerrors.BadRequest("unknown pass"))
 		return
 	}

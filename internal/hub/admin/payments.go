@@ -462,8 +462,8 @@ func dateRange(w http.ResponseWriter, r *http.Request, defFrom, defTo time.Time)
 // passTier is the tier a pass code or a Play product id sells; "" when the
 // hub no longer knows it.
 func passTier(code string) string {
-	if p, err := licdomain.PassByCode(code); err == nil {
-		return string(p.Tier)
+	if tier, _, err := licdomain.ParsePassCode(code); err == nil {
+		return string(tier)
 	}
 	if t, err := licdomain.PlayProductTier(code); err == nil {
 		return string(t)

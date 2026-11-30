@@ -242,13 +242,34 @@ func viewPass(p domain.Pass) passView {
 	return passView{Code: p.Code, Tier: string(p.Tier), Term: string(p.Term), Days: p.Days, PriceXOF: p.PriceXOF}
 }
 
-func (h *Handler) passes(w http.ResponseWriter, _ *http.Request) {
-	list := domain.Catalogue()
+// upgradeRateView is the ratio a running Basic converts into Max at: the
+// current monthly prices, on sale or not (domain.Rate).
+type upgradeRateView struct {
+	BasicXOF int64 `json:"basicXof"`
+	MaxXOF   int64 `json:"maxXof"`
+}
+
+// passes is the public catalogue (issue #162): the passes on sale now, at
+// the prices edited from the back-office, and the Basic → Max ratio. The
+// website reads it for its prices; a pass off sale is not listed.
+func (h *Handler) passes(w http.ResponseWriter, r *http.Request) {
+	cat, err := h.Svc.Catalogue(r.Context())
+	if err != nil {
+		h.warn("licensing: catalogue not read", "error", err)
+		response.Error(w, kernelerrors.ServiceUnavailable("the catalogue cannot be read"))
+		return
+	}
+	list := cat.OnSale()
 	out := make([]passView, 0, len(list))
 	for _, p := range list {
 		out = append(out, viewPass(p))
 	}
-	response.JSON(w, http.StatusOK, map[string]any{"passes": out, "trialDays": domain.TrialPass.Days})
+	rate := cat.Rate()
+	w.Header().Set("Cache-Control", "public, max-age=30")
+	response.JSON(w, http.StatusOK, map[string]any{
+		"passes": out, "trialDays": domain.TrialPass.Days,
+		"upgradeRate": upgradeRateView{BasicXOF: rate.Basic, MaxXOF: rate.Max},
+	})
 }
 
 type publicKeyResponse struct {
@@ -569,6 +590,7 @@ const (
 	CodeInvalidPhone   = "INVALID_PHONE"
 	CodeInvalidBox     = "INVALID_BOX"
 	CodeUnknownPass    = "UNKNOWN_PASS"
+	CodePassNotOnSale  = "PASS_NOT_ON_SALE"
 	CodeOTPRateLimited = "OTP_RATE_LIMITED"
 	CodeOTPInvalid     = "OTP_INVALID"
 	CodeOTPExpired     = "OTP_EXPIRED"
@@ -612,6 +634,8 @@ func mapErr(err error) error {
 		return appErr(CodeInvalidBox, http.StatusBadRequest, err)
 	case errors.Is(err, domain.ErrUnknownPass):
 		return appErr(CodeUnknownPass, http.StatusBadRequest, err)
+	case errors.Is(err, domain.ErrNotOnSale):
+		return appErr(CodePassNotOnSale, http.StatusConflict, err)
 	case errors.Is(err, usecase.ErrOTPRateLimited):
 		return appErr(CodeOTPRateLimited, http.StatusTooManyRequests, err)
 	case errors.Is(err, usecase.ErrOTPInvalid):

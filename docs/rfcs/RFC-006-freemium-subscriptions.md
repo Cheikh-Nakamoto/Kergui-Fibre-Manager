@@ -58,10 +58,15 @@ Mobile money has no reliable recurring debit, so subscriptions are **prepaid pas
 | 3 months (-5 %) | 1 850 F | 5 700 F |
 | 12 months (= 10 months) | 6 500 F | 20 000 F |
 
+These are the launch prices. Since issue #162 the price, the days and « on sale » of each of the
+six passes are edited from the back-office (« Catalogue »), without a redeploy: the hub keeps the
+catalogue in its base, an order keeps the price and days it was opened with, and the website reads
+the hub's public catalogue. The codes, tiers and terms stay fixed.
+
 - **Trial**: 7 days of Max, once per phone number **and** once per box. It is asked for on the
   hub's web page, never from the app (see "Trial from the web page").
 - **Upgrade Basic → Max** mid-pass: the remaining Basic days are converted pro rata
-  (650 → 2 000) into Max days.
+  (650 → 2 000) into Max days: the ratio of the current Basic and Max « 1 month » prices.
 - **Stacking**: a pass bought while one runs extends it: the new end is max(now, current end) +
   duration, never an overlap.
 - **Reminder**: one WhatsApp message 3 days before a prepaid pass (NabooPay or trial) ends, once

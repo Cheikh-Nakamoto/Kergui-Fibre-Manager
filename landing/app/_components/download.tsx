@@ -1,4 +1,6 @@
-import { faq, offers, site } from '../../lib/site';
+import { faq, offerCost, offers, site } from '../../lib/site';
+import { publicCatalogue } from '../../lib/catalogue';
+import { hubURL } from '../../lib/session';
 import { DownloadIcon, PlayIcon } from './icons';
 
 // The download buttons. The app is not on Google Play yet: unless
@@ -33,8 +35,10 @@ export function Download() {
   );
 }
 
-// SoftwareApplication (with the offers) and FAQPage, as on the old page.
-export function JsonLd() {
+// SoftwareApplication (with the offers, at the hub's prices) and FAQPage, as
+// on the old page. An offer whose price the hub did not give has none.
+export async function JsonLd() {
+  const cat = await publicCatalogue(hubURL());
   const data = [
     {
       '@context': 'https://schema.org',
@@ -45,14 +49,16 @@ export function JsonLd() {
       description: site.description,
       url: site.url,
       inLanguage: 'fr',
-      offers: offers.map((o) => ({
-        '@type': 'Offer',
-        name: o.name,
-        price: o.price,
-        priceCurrency: 'XOF',
-        description: o.pitch,
-        ...(o.price > 0 && site.buyEnabled ? { url: site.buyUrl } : {}),
-      })),
+      offers: offers.map((o) => {
+        const cost = offerCost(o, cat);
+        return {
+          '@type': 'Offer',
+          name: o.name,
+          ...(cost ? { price: cost.priceXof, priceCurrency: 'XOF' } : {}),
+          description: o.pitch,
+          ...(o.tier && site.buyEnabled ? { url: site.buyUrl } : {}),
+        };
+      }),
     },
     {
       '@context': 'https://schema.org',

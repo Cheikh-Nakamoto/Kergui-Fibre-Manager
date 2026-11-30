@@ -88,6 +88,7 @@ export const actionLabel: Record<string, string> = {
   PASS_LIFETIME_REVOKED: 'Pass à vie retiré',
   ACCOUNT_DELETED: 'Compte supprimé par son titulaire',
   RENEWAL_REMINDERS_SET: 'Rappels de renouvellement activés ou désactivés',
+  CATALOGUE_PASS_EDITED: 'Catalogue des passes modifié',
 };
 
 /** A renewal reminder's step (issue #99). */
@@ -147,6 +148,7 @@ export const targetLabel: Record<string, string> = {
   whatsapp: 'WhatsApp du hub',
   complaint: 'Plainte',
   settings: 'Réglages',
+  catalogue: 'Catalogue',
 };
 
 /** Where a customer's 7-day Max trial stands. */

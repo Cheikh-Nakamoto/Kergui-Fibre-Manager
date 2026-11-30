@@ -36,7 +36,11 @@ export type Trial = {
 
 export type Pass = { code: string; tier: 'basic' | 'max'; term: '1m' | '3m' | '12m'; days: number; priceXof: number };
 
-export type Catalogue = { passes: Pass[]; trialDays: number };
+/** The Basic → Max ratio: the current monthly prices, Basic 1 month and Max 1 month (issue #162). */
+export type UpgradeRate = { basicXof: number; maxXof: number };
+
+/** GET /licensing/v1/passes: the passes on sale now, at the prices edited in the back-office. */
+export type Catalogue = { passes: Pass[]; trialDays: number; upgradeRate: UpgradeRate };
 
 export const termLabel: Record<string, string> = { '1m': '1 mois', '3m': '3 mois', '12m': '12 mois' };
 
@@ -50,12 +54,25 @@ export function passName(code: string): string {
 
 /**
  * The Max time a running Basic converts into on an upgrade, as the hub
- * computes it (domain.ConvertBasicToMax): 650/2000 of what is left, rounded
- * down to the hour.
+ * computes it (domain.ConvertBasicToMax): what is left times the Basic
+ * monthly price over the Max one, rounded down to the hour. No ratio, no
+ * conversion shown.
  */
-export function basicToMaxHours(expiresAt: string, now = Date.now()): number {
+export function basicToMaxHours(expiresAt: string, rate: UpgradeRate, now = Date.now()): number {
+  if (!(rate.basicXof > 0 && rate.maxXof > 0)) return 0;
   const secs = Math.max(0, Math.floor((new Date(expiresAt).getTime() - now) / 1000));
-  return Math.floor((secs * 650) / 2000 / 3600);
+  return Math.floor(Math.floor((secs * rate.basicXof) / rate.maxXof) / 3600);
+}
+
+/**
+ * The price an offer card shows for a tier: its 1-month pass when it is on
+ * sale, else its cheapest pass on sale; null when the hub listed none (or did
+ * not answer), and the card then shows no price.
+ */
+export function offerPrice(passes: readonly Pass[], tier: 'basic' | 'max'): { priceXof: number; days: number } | null {
+  const list = passes.filter((p) => p.tier === tier);
+  const pick = list.find((p) => p.term === '1m') ?? [...list].sort((a, b) => a.priceXof - b.priceXof)[0];
+  return pick ? { priceXof: pick.priceXof, days: pick.days } : null;
 }
 
 // --- complaints, as the customer sees them (internal/hub/complaints, issue #85) ---

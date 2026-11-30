@@ -129,6 +129,7 @@ func (g *fakeGateway) pay(id string) {
 type fixture struct {
 	svc    *usecase.Service
 	store  *memstore.Store
+	cat    *memstore.Catalogue
 	sender *fakeSender
 	gw     *fakeGateway
 	now    time.Time
@@ -141,9 +142,9 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{store: memstore.New(), sender: &fakeSender{}, gw: &fakeGateway{}, now: t0, pub: pub}
+	f := &fixture{store: memstore.New(), cat: memstore.NewCatalogue(), sender: &fakeSender{}, gw: &fakeGateway{}, now: t0, pub: pub}
 	f.svc = &usecase.Service{
-		Store: f.store, Sender: f.sender, Gateway: f.gw, SigningKey: priv,
+		Store: f.store, CatalogueStore: f.cat, Sender: f.sender, Gateway: f.gw, SigningKey: priv,
 		ReturnURL: "https://hub.test/licensing/v1/checkout/done",
 		BuyURL:    "https://hub.test/licensing/v1/buy",
 		Now:       func() time.Time { return f.now },
@@ -861,7 +862,7 @@ func TestCreditPass_IsTheOneSeamForEveryProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := f.now.Add(domain.ConvertBasicToMax(20*24*time.Hour) + 30*24*time.Hour)
+	want := f.now.Add(domain.ConvertBasicToMax(20*24*time.Hour, domain.DefaultCatalogue().Rate()) + 30*24*time.Hour)
 	if sub.Tier != domain.TierMax || !sub.ExpiresAt.Equal(want) {
 		t.Fatalf("upgrade %+v, want expiry %v", sub, want)
 	}

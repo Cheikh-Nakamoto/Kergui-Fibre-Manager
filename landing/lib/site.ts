@@ -1,3 +1,5 @@
+import { offerPrice, type Catalogue } from './passes';
+
 // Everything that changes between deployments comes from NEXT_PUBLIC_* at
 // build time (Dokploy build args). The defaults keep a local build working.
 
@@ -36,18 +38,19 @@ export const site = {
 
 export type Offer = {
   name: string;
-  price: number; // FCFA per 30 days
+  /** The tier sold; none for Gratuit. Its price is the hub's (lib/catalogue.ts, issue #162). */
+  tier?: 'basic' | 'max';
   pitch: string;
   features: string[];
   highlight?: boolean;
 };
 
-// The offers of RFC-006. Prices are shown here, on the web; the Play app
-// itself shows none (V1 rule).
+// The offers of RFC-006. Prices are shown here, on the web, as the hub sells
+// them (edited in the back-office, never written here); the Play app itself
+// shows none (V1 rule).
 export const offers: Offer[] = [
   {
     name: 'Gratuit',
-    price: 0,
     pitch: 'Pour savoir qui est chez vous.',
     features: [
       'La liste des appareils connectés, en direct',
@@ -58,13 +61,13 @@ export const offers: Offer[] = [
   },
   {
     name: 'Basic',
-    price: 650,
+    tier: 'basic',
     pitch: 'Pour reprendre la main.',
     features: ['Tout le Gratuit', 'Bloquer un appareil en un geste', 'Couper puis rétablir l’accès Wi-Fi'],
   },
   {
     name: 'Max',
-    price: 2000,
+    tier: 'max',
     pitch: 'Pour tout gérer, même à distance.',
     highlight: true,
     features: [
@@ -76,6 +79,12 @@ export const offers: Offer[] = [
     ],
   },
 ];
+
+/** What an offer card says it costs: Gratuit is free, a pass is at the hub's price; null when the hub did not say. */
+export function offerCost(o: Offer, cat: Catalogue | null): { priceXof: number; days: number } | null {
+  if (!o.tier) return { priceXof: 0, days: 0 };
+  return offerPrice(cat?.passes ?? [], o.tier);
+}
 
 export const faq: { q: string; a: string }[] = [
   {

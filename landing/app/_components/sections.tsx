@@ -1,6 +1,8 @@
 import Image from 'next/image';
 import Link from 'next/link';
-import { faq, offers, site } from '../../lib/site';
+import { faq, offerCost, offers, site } from '../../lib/site';
+import { publicCatalogue } from '../../lib/catalogue';
+import { hubURL } from '../../lib/session';
 import { Download } from './download';
 import { Fan } from './Fan';
 import { BellIcon } from './icons';
@@ -367,7 +369,10 @@ export function Steps() {
   );
 }
 
-export function Offers() {
+// The prices are the hub's (issue #162), read at most every minute; when the
+// hub does not answer, the cards show no price rather than an old one.
+export async function Offers() {
+  const cat = await publicCatalogue(hubURL());
   return (
     <section id="offres" className="grid-bg sec" aria-labelledby="offers-title">
       <div className="wrap stack">
@@ -383,29 +388,38 @@ export function Offers() {
           </p>
         </div>
         <div className="offer-grid" data-stagger="0.14">
-          {offers.map((o) => (
-            <article key={o.name} className={`offer rv rv-up card${o.highlight ? ' hud maxcard' : ''}`}>
-              <div className="offer-top">
-                <h3 className="mono-label">{o.name.toUpperCase()}</h3>
-                {o.highlight ? <span className="offer-badge">LE PLUS COMPLET</span> : null}
-              </div>
-              <p className="offer-price">
-                {fcfa(o.price)}
-                {o.price > 0 ? <span> / 30 jours</span> : null}
-              </p>
-              <p className="offer-pitch">{o.pitch}</p>
-              <ul>
-                {o.features.map((f) => (
-                  <li key={f}>— {f}</li>
-                ))}
-              </ul>
-              {o.highlight && site.buyEnabled ? (
-                <Link className="k-btn wide" href="/compte">
-                  Essayer Max 7 jours
-                </Link>
-              ) : null}
-            </article>
-          ))}
+          {offers.map((o) => {
+            const cost = offerCost(o, cat);
+            return (
+              <article key={o.name} className={`offer rv rv-up card${o.highlight ? ' hud maxcard' : ''}`}>
+                <div className="offer-top">
+                  <h3 className="mono-label">{o.name.toUpperCase()}</h3>
+                  {o.highlight ? <span className="offer-badge">LE PLUS COMPLET</span> : null}
+                </div>
+                {cost ? (
+                  <p className="offer-price">
+                    {fcfa(cost.priceXof)}
+                    {cost.priceXof > 0 ? <span> / {cost.days} jours</span> : null}
+                  </p>
+                ) : (
+                  <p className="offer-price">
+                    <span>Prix affiché à l’achat</span>
+                  </p>
+                )}
+                <p className="offer-pitch">{o.pitch}</p>
+                <ul>
+                  {o.features.map((f) => (
+                    <li key={f}>— {f}</li>
+                  ))}
+                </ul>
+                {o.highlight && site.buyEnabled ? (
+                  <Link className="k-btn wide" href="/compte">
+                    Essayer Max 7 jours
+                  </Link>
+                ) : null}
+              </article>
+            );
+          })}
         </div>
         {site.buyEnabled ? (
           <p className="center">

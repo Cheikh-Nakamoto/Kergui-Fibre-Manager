@@ -3,7 +3,11 @@
 One Next.js app (App Router, `output: 'standalone'`):
 
 - `/`: the landing page, prerendered at build time (SEO: metadata, Open Graph,
-  sitemap, robots, JSON-LD).
+  sitemap, robots, JSON-LD). Its offers show the hub's prices
+  (`GET /licensing/v1/passes`, `lib/catalogue.ts`): the page is rebuilt at
+  most every minute, and at once after an edit in « Catalogue ». A hub that
+  does not answer leaves the offers without a price, never an old one. The
+  site writes no pass price (`lib/catalogue.test.ts` fails on one).
 - `/admin`: the back-office for the Kergui team (issue #62). It is rendered on
   the server, never indexed, and for platform administrators only. The Next
   server calls the hub's `/api/v1/admin/*` with the admin's session, kept in
@@ -48,6 +52,16 @@ One Next.js app (App Router, `output: 'standalone'`):
   counted apart among the active passes (`active.lifetime`). Its end date is
   stored as 9999-12-31: the pages and the app show « à vie ». A household
   signed up by e-mail has no number, so no pass: the routes answer 409.
+- « Catalogue » (`/admin/catalogue`, issue #162): the six passes (Basic and
+  Max, 1, 3 and 12 months) with their price, days and « en vente », edited
+  without a redeploy (hub `GET /api/v1/admin/catalogue`,
+  `PUT /api/v1/admin/catalogue/{code}` `{priceXof, days, onSale, reason}`:
+  100 to 1 000 000 F, 1 to 730 days, a reason of 3 to 500 characters, at
+  least one pass of each tier on sale; each edit in the action log). New
+  orders take an edit at once, on the site, the customer area and the hub's
+  purchase page; an order already opened keeps its price and days, even paid
+  later. The Basic → Max conversion follows the « 1 mois » prices. Google
+  Play's prices are set in the Play Console, not here.
 
 ```sh
 npm ci

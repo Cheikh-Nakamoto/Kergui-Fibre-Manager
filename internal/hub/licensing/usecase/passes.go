@@ -68,7 +68,11 @@ func (s *Service) Checkout(ctx context.Context, in CheckoutInput) (CheckoutResul
 			return CheckoutResult{}, err
 		}
 	}
-	pass, err := domain.PassByCode(strings.TrimSpace(in.PassCode))
+	cat, err := s.Catalogue(ctx)
+	if err != nil {
+		return CheckoutResult{}, err
+	}
+	pass, err := cat.ByCode(strings.TrimSpace(in.PassCode))
 	if err != nil {
 		return CheckoutResult{}, err
 	}
@@ -112,7 +116,7 @@ func (s *Service) openCheckout(ctx context.Context, acc Account, b domain.BoxID,
 	}
 	pay := Payment{
 		ID: uuid.NewString(), Provider: ProviderNabooPay, Reference: res.OrderID,
-		Account: acc.ID, BoxID: b, PassCode: pass.Code, AmountXOF: res.AmountXOF,
+		Account: acc.ID, BoxID: b, PassCode: pass.Code, AmountXOF: res.AmountXOF, Days: pass.Days,
 		Status: PaymentPending, CheckoutURL: res.CheckoutURL, CreatedAt: s.now(),
 	}
 	if err := s.Store.CreatePayment(ctx, pay); err != nil {
@@ -155,32 +159,44 @@ type CreditInput struct {
 	Provider  string
 	Reference string // the provider's id of the purchase
 	AmountXOF int64
+	// Days is what the pass adds when the order kept the days it was sold
+	// with (Payment.Days); 0 reads them from the catalogue.
+	Days int
 	// ExpiresAt is Play's expiry, required with ProviderPlay: a Play credit
 	// sets the expiry to it instead of adding the pass's days.
 	ExpiresAt time.Time
 }
 
-// credit is how one CreditInput changes a subscription.
+// credit is how one CreditInput changes a subscription: a pass credited
+// for its days, or a Play period up to Play's expiry.
 type credit struct {
-	code    string
-	nominal int64
-	apply   func(cur domain.Subscription, now time.Time) (domain.Subscription, error)
+	code string
+	pass domain.Pass // not Play: the pass as sold
+	play bool
+	tier domain.Tier // Play
+	exp  time.Time   // Play
+	rate domain.Rate // the catalogue's Basic → Max ratio
 }
 
-func newCredit(in CreditInput) (credit, error) {
+func (c credit) apply(cur domain.Subscription, now time.Time) (domain.Subscription, error) {
+	if c.play {
+		return cur.ApplyPlay(c.tier, c.exp)
+	}
+	return cur.Credit(c.pass, c.rate, now)
+}
+
+func (s *Service) newCredit(ctx context.Context, in CreditInput) (credit, error) {
+	cat, err := s.Catalogue(ctx)
+	if err != nil {
+		return credit{}, err
+	}
 	if in.Provider != ProviderPlay {
-		pass, err := domain.PassByCode(in.PassCode)
-		if err != nil && (in.Provider == ProviderManual || in.Provider == ProviderSupport) {
-			// The back-office renews for any number of days (issue #98);
-			// only it may name such a pass, never a checkout.
-			pass, err = domain.ManualPassByCode(in.PassCode)
-		}
+		// A pass off sale is still credited: it was paid for.
+		pass, err := paidPass(cat, in.PassCode, in.Days, in.Provider)
 		if err != nil {
 			return credit{}, err
 		}
-		return credit{code: pass.Code, nominal: pass.PriceXOF, apply: func(cur domain.Subscription, now time.Time) (domain.Subscription, error) {
-			return cur.Credit(pass, now)
-		}}, nil
+		return credit{code: pass.Code, pass: pass, rate: cat.Rate()}, nil
 	}
 	tier, err := domain.PlayProductTier(in.PassCode)
 	if err != nil {
@@ -189,15 +205,13 @@ func newCredit(in CreditInput) (credit, error) {
 	if in.ExpiresAt.IsZero() {
 		return credit{}, errors.New("licensing: a Play credit needs Play's expiry")
 	}
-	return credit{code: strings.TrimSpace(in.PassCode), apply: func(cur domain.Subscription, _ time.Time) (domain.Subscription, error) {
-		return cur.ApplyPlay(tier, in.ExpiresAt)
-	}}, nil
+	return credit{code: strings.TrimSpace(in.PassCode), play: true, tier: tier, exp: in.ExpiresAt, rate: cat.Rate()}, nil
 }
 
 // CreditPass adds a paid pass to the account's subscription on the box,
 // exactly once per (Provider, Reference). already is true for a replay.
 func (s *Service) CreditPass(ctx context.Context, in CreditInput) (sub domain.Subscription, already bool, err error) {
-	c, err := newCredit(in)
+	c, err := s.newCredit(ctx, in)
 	if err != nil {
 		return domain.Subscription{}, false, err
 	}
@@ -225,6 +239,11 @@ func (s *Service) CreditPass(ctx context.Context, in CreditInput) (sub domain.Su
 			sameBox := pay.BoxID == b || in.Provider == ProviderPlay
 			if pay.Account != in.Account || !sameBox || pay.PassCode != c.code {
 				return ErrPaymentMismatch
+			}
+			// An order opened before the catalogue changed is credited
+			// with the days it was sold with (issue #162).
+			if !c.play && in.Days == 0 && pay.Days > 0 {
+				c.pass.Days = pay.Days
 			}
 			if pay.Status == PaymentCredited {
 				already = true
@@ -255,11 +274,11 @@ func (s *Service) CreditPass(ctx context.Context, in CreditInput) (sub domain.Su
 		}
 		amount := in.AmountXOF
 		if amount == 0 && in.Provider != ProviderSupport {
-			amount = c.nominal
+			amount = c.pass.PriceXOF
 		}
 		return s.Store.CreatePayment(ctx, Payment{
 			ID: uuid.NewString(), Provider: in.Provider, Reference: in.Reference,
-			Account: in.Account, BoxID: b, PassCode: c.code, AmountXOF: amount,
+			Account: in.Account, BoxID: b, PassCode: c.code, AmountXOF: amount, Days: c.pass.Days,
 			Status: PaymentCredited, CreatedAt: now, CreditedAt: &now,
 		})
 	})
@@ -281,10 +300,11 @@ func (s *Service) CreditPass(ctx context.Context, in CreditInput) (sub domain.Su
 // paid: until when it runs on its box, or that it waits for the app. A
 // message that cannot go out is logged; the credit stands.
 func (s *Service) confirmCredit(ctx context.Context, a domain.AccountID, code string, sub domain.Subscription, b domain.BoxID) {
-	pass, err := domain.PassByCode(code)
+	tier, term, err := domain.ParsePassCode(code)
 	if err != nil {
 		return
 	}
+	pass := domain.Pass{Code: code, Tier: tier, Term: term}
 	acc, err := s.Store.AccountByID(ctx, a)
 	if err != nil {
 		s.warn("licensing: pass confirmation not sent", "account", a, "error", err)
@@ -311,6 +331,10 @@ func creditText(p domain.Pass, sub domain.Subscription, b domain.BoxID) string {
 // many passes it bound. Each payment is bound once: binding again finds
 // nothing waiting.
 func (s *Service) bindWaitingPasses(ctx context.Context, a domain.AccountID, b domain.BoxID) (sub domain.Subscription, n int, err error) {
+	cat, err := s.Catalogue(ctx)
+	if err != nil {
+		return sub, 0, err
+	}
 	err = s.Store.InAccount(ctx, a, func(ctx context.Context) error {
 		waiting, err := s.Store.WaitingPasses(ctx, a)
 		if err != nil || len(waiting) == 0 {
@@ -321,11 +345,12 @@ func (s *Service) bindWaitingPasses(ctx context.Context, a domain.AccountID, b d
 			return err
 		}
 		for _, pay := range waiting {
-			pass, err := domain.PassByCode(pay.PassCode)
+			// The days it was bought with, whatever the catalogue says now.
+			pass, err := paidPass(cat, pay.PassCode, pay.Days, pay.Provider)
 			if err != nil {
 				return fmt.Errorf("licensing: waiting payment %s: %w", pay.ID, err)
 			}
-			if sub, err = sub.Credit(pass, now); err != nil {
+			if sub, err = sub.Credit(pass, cat.Rate(), now); err != nil {
 				return err
 			}
 			if err := s.Store.BindPayment(ctx, pay.ID, b); err != nil {
@@ -368,7 +393,7 @@ func (s *Service) settle(ctx context.Context, pay Payment) (bool, error) {
 	case coredomain.PaymentPaid:
 		_, already, err := s.CreditPass(ctx, CreditInput{
 			Account: pay.Account, BoxID: pay.BoxID, PassCode: pay.PassCode,
-			Provider: pay.Provider, Reference: pay.Reference, AmountXOF: pay.AmountXOF,
+			Provider: pay.Provider, Reference: pay.Reference, AmountXOF: pay.AmountXOF, Days: pay.Days,
 		})
 		return err == nil && !already, err
 	case coredomain.PaymentCancelled:

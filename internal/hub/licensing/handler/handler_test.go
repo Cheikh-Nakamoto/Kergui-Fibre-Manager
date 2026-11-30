@@ -46,14 +46,23 @@ func (s *sender) Send(_ context.Context, _ alerts.Phone, m alerts.OutboundMessag
 }
 
 type gateway struct {
-	mu     sync.Mutex
-	paid   map[string]bool
-	opened int
+	mu      sync.Mutex
+	paid    map[string]bool
+	opened  int
+	amounts []int64 // what each checkout asked for
+}
+
+// orders is the amount of each checkout opened, in order.
+func (g *gateway) orders() []int64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]int64(nil), g.amounts...)
 }
 
 func (g *gateway) CreateCheckout(_ context.Context, r port.CheckoutRequest) (port.CheckoutResult, error) {
 	g.mu.Lock()
 	g.opened++
+	g.amounts = append(g.amounts, r.AmountXOF)
 	g.mu.Unlock()
 	return port.CheckoutResult{OrderID: "ord-1", CheckoutURL: "https://pay.test/ord-1", AmountXOF: r.AmountXOF}, nil
 }
@@ -76,6 +85,7 @@ type env struct {
 	gw     *gateway
 	pub    ed25519.PublicKey
 	now    time.Time
+	svc    *usecase.Service
 }
 
 func newEnv(t *testing.T) *env { return newEnvWith(t, nil) }
@@ -87,9 +97,10 @@ func newEnvWith(t *testing.T, wire func(*handler.Handler)) *env {
 	e := &env{t: t, sender: &sender{}, gw: &gateway{paid: map[string]bool{}}, pub: pub,
 		now: time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)}
 	svc := &usecase.Service{
-		Store: memstore.New(), Sender: e.sender, Gateway: e.gw, SigningKey: priv,
+		Store: memstore.New(), CatalogueStore: memstore.NewCatalogue(), Sender: e.sender, Gateway: e.gw, SigningKey: priv,
 		ReturnURL: "https://hub.test/licensing/v1/checkout/done", Now: func() time.Time { return e.now },
 	}
+	e.svc = svc
 	h := &handler.Handler{Svc: svc, WebhookSecret: hookKey}
 	if wire != nil {
 		wire(h)
@@ -363,6 +374,9 @@ func TestPublicRoutes(t *testing.T) {
 	list, _ := body["passes"].([]any)
 	if st != 200 || len(list) != 6 || body["trialDays"] != float64(7) {
 		t.Fatalf("passes = %d %v", st, body)
+	}
+	if rate, _ := body["upgradeRate"].(map[string]any); rate["basicXof"] != float64(650) || rate["maxXof"] != float64(2000) {
+		t.Fatalf("upgradeRate = %v", body["upgradeRate"])
 	}
 	resp, err := http.Get(e.srv.URL + "/licensing/v1/checkout/done?status=success")
 	if err != nil {

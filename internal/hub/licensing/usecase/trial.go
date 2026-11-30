@@ -114,7 +114,12 @@ func (s *Service) BindBox(ctx context.Context, a domain.AccountID, rawBox string
 // bindTrial binds the account's waiting trial to b and starts it.
 func (s *Service) bindTrial(ctx context.Context, a domain.AccountID, b domain.BoxID) (Binding, error) {
 	out := Binding{Trial: TrialNone}
-	err := s.Store.InAccount(ctx, a, func(ctx context.Context) error {
+	// A running Basic converts into the trial's Max at the current prices.
+	cat, err := s.Catalogue(ctx)
+	if err != nil {
+		return out, err
+	}
+	err = s.Store.InAccount(ctx, a, func(ctx context.Context) error {
 		now := s.now()
 		sub, err := s.subscription(ctx, a, b)
 		if err != nil {
@@ -133,7 +138,7 @@ func (s *Service) bindTrial(ctx context.Context, a domain.AccountID, b domain.Bo
 			return err
 		}
 		// The number's own check was made when the trial was asked for.
-		started, err := sub.StartTrial(false, boxUsed, now)
+		started, err := sub.StartTrial(false, boxUsed, cat.Rate(), now)
 		if err != nil {
 			return err
 		}

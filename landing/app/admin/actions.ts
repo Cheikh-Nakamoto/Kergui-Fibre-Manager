@@ -2,7 +2,7 @@
 
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { revalidatePath } from 'next/cache';
+import { revalidatePath, updateTag } from 'next/cache';
 import {
   hub,
   HubError,
@@ -13,7 +13,9 @@ import {
   type Notified,
   type Recheck,
   type RemindersSetting,
+  type AdminCatalogue,
 } from '../../lib/hub';
+import { CATALOGUE_TAG } from '../../lib/catalogue';
 import { complaintWhatsAppLabel, reachLabel, statusLabel, tierLabel } from '../../lib/format';
 import { ACCESS_COOKIE, REFRESH_COOKIE, REFRESH_MAX_AGE, cookieOptions, hubURL } from '../../lib/session';
 
@@ -608,5 +610,57 @@ export async function setRenewalReminders(_: FormState, form: FormData): Promise
     };
   } catch (e) {
     return { error: message(e) };
+  }
+}
+
+// --- the passes' catalogue (issue #162) -----------------------------------------
+
+/** The hub's refusals of a catalogue edit, said in French. */
+function catalogueMessage(e: unknown): string {
+  if (e instanceof HubError) {
+    switch (e.code) {
+      case 'CATALOGUE_PRICE':
+        return 'Le prix va de 100 à 1 000 000 F, en francs entiers.';
+      case 'CATALOGUE_DAYS':
+        return 'Un pass dure de 1 à 730 jours.';
+      case 'CATALOGUE_LAST_ON_SALE':
+        return 'Au moins un pass de chaque niveau doit rester en vente.';
+    }
+    if (e.status === 404) return 'Ce pass n’existe pas.';
+    if (e.status === 503) return 'Les passes ne sont pas activés sur ce hub.';
+  }
+  return message(e);
+}
+
+/**
+ * Changes a pass's price, days and « en vente ». New orders take it at once
+ * (the site's prices too); orders already opened keep theirs.
+ */
+export async function editCataloguePass(_: FormState, form: FormData): Promise<FormState> {
+  const code = String(form.get('code') ?? '');
+  const price = String(form.get('priceXof') ?? '').replace(/[\s\u00a0\u202f]/g, '');
+  const body = {
+    priceXof: Number(price),
+    days: Number(form.get('days') ?? NaN),
+    onSale: form.get('onSale') === 'yes',
+    reason: reasonOf(form),
+  };
+  if (!/^\d+$/.test(price) || body.priceXof < 100 || body.priceXof > 1_000_000) {
+    return { error: 'Le prix va de 100 à 1 000 000 F, en francs entiers.' };
+  }
+  if (!Number.isInteger(body.days) || body.days < 1 || body.days > 730) return { error: 'Un pass dure de 1 à 730 jours.' };
+  if (body.reason.length < 3) return { error: 'Indiquez le motif (il est enregistré).' };
+  try {
+    const out = await hub<AdminCatalogue & { changed: boolean }>(`/api/v1/admin/catalogue/${encodeURIComponent(code)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+    revalidatePath('/admin/catalogue');
+    // The site's prices (home page, purchase) follow at once.
+    updateTag(CATALOGUE_TAG);
+    if (!out.changed) return { ok: 'Rien n’a changé.' };
+    return { ok: 'Enregistré : les nouvelles commandes prennent ce prix. Les commandes déjà ouvertes gardent le leur.' };
+  } catch (e) {
+    return { error: catalogueMessage(e) };
   }
 }

@@ -10,9 +10,12 @@ var t0 = time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 
 const day = 24 * time.Hour
 
+// rate is the default catalogue's Basic → Max ratio, 650 → 2 000.
+var rate = DefaultCatalogue().Rate()
+
 func mustPass(t *testing.T, tier Tier, term Term) Pass {
 	t.Helper()
-	p, err := FindPass(tier, term)
+	p, err := DefaultCatalogue().Find(tier, term)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +89,7 @@ func TestConvertBasicToMax(t *testing.T) {
 		{365 * day, 2847 * time.Hour},                 // 8760 h × 0.325 = 2847 h, no overflow
 		{4*time.Hour + 59*time.Minute, 1 * time.Hour}, // 1.6 h
 	} {
-		if got := ConvertBasicToMax(tc.in); got != tc.want {
+		if got := ConvertBasicToMax(tc.in, rate); got != tc.want {
 			t.Errorf("ConvertBasicToMax(%v) = %v, want %v", tc.in, got, tc.want)
 		}
 	}
@@ -118,7 +121,7 @@ func TestCredit(t *testing.T) {
 			Subscription{Tier: TierMax, ExpiresAt: t0.Add(4 * day)}, basic1m, TierMax, t0.Add(4*day + 234*time.Hour)},
 		{"trial on a new box", Subscription{}, TrialPass, TierMax, t0.Add(7 * day)},
 	} {
-		got, err := tc.sub.Credit(tc.pass, t0)
+		got, err := tc.sub.Credit(tc.pass, rate, t0)
 		if err != nil {
 			t.Errorf("%s: Credit = %v", tc.name, err)
 			continue
@@ -131,7 +134,7 @@ func TestCredit(t *testing.T) {
 
 func TestCreditKeepsIdentity(t *testing.T) {
 	sub := Subscription{Account: "acc-1", BoxID: "ZTEG00000001"}
-	got, err := sub.Credit(mustPass(t, TierMax, Term1Month), t0)
+	got, err := sub.Credit(mustPass(t, TierMax, Term1Month), rate, t0)
 	if err != nil || got.Account != sub.Account || got.BoxID != sub.BoxID {
 		t.Errorf("Credit = %+v, %v", got, err)
 	}
@@ -145,9 +148,30 @@ func TestCreditRejectsBadPass(t *testing.T) {
 		{Tier: TierBasic, Days: -1},
 		{Tier: Tier("gold"), Days: 30},
 	} {
-		if _, err := (Subscription{}).Credit(p, t0); !errors.Is(err, ErrUnknownPass) {
+		if _, err := (Subscription{}).Credit(p, rate, t0); !errors.Is(err, ErrUnknownPass) {
 			t.Errorf("Credit(%+v) = %v, want ErrUnknownPass", p, err)
 		}
+	}
+}
+
+// TestCreditConvertsAtTheGivenRate: an upgrade converts at the monthly
+// prices of the moment (issue #162), not at a ratio written in the code; a
+// conversion with no ratio known is refused rather than losing the time.
+func TestCreditConvertsAtTheGivenRate(t *testing.T) {
+	basic := Subscription{Tier: TierBasic, ExpiresAt: t0.Add(20 * day)}
+	max1m := mustPass(t, TierMax, Term1Month)
+	got, err := basic.Credit(max1m, Rate{Basic: 1000, Max: 2000}, t0)
+	if err != nil || !got.ExpiresAt.Equal(t0.Add(10*day+30*day)) {
+		t.Fatalf("upgrade at 1000/2000 = %+v, %v; want 40 days", got, err)
+	}
+	for _, r := range []Rate{{}, {Basic: 650}, {Max: 2000}, {Basic: -1, Max: 2000}} {
+		if _, err := basic.Credit(max1m, r, t0); !errors.Is(err, ErrRate) {
+			t.Errorf("upgrade at %+v = %v, want ErrRate", r, err)
+		}
+	}
+	// Same tier: no conversion, no ratio needed.
+	if _, err := (Subscription{Tier: TierMax, ExpiresAt: t0.Add(day)}).Credit(max1m, Rate{}, t0); err != nil {
+		t.Errorf("Max on Max without a ratio = %v", err)
 	}
 }
 
@@ -157,6 +181,8 @@ func TestCanBuy(t *testing.T) {
 	basic := mustPass(t, TierBasic, Term1Month)
 	max := mustPass(t, TierMax, Term1Month)
 	activeMax := Subscription{Tier: TierMax, ExpiresAt: t0.Add(day)}
+	offSale, offSaleMax := basic, max
+	offSale.OnSale, offSaleMax.OnSale = false, false
 	for _, tc := range []struct {
 		name string
 		sub  Subscription
@@ -169,7 +195,9 @@ func TestCanBuy(t *testing.T) {
 		{"Basic on expired Max", Subscription{Tier: TierMax, ExpiresAt: t0}, basic, nil},
 		{"Basic on active Max", activeMax, basic, ErrMaxActive},
 		{"the trial is not for sale", Subscription{}, TrialPass, ErrUnknownPass},
-		{"a made-up pass", Subscription{}, Pass{Code: "max_1m", Tier: TierMax, Days: 3000}, ErrUnknownPass},
+		{"a made-up code", Subscription{}, Pass{Code: "max_6m", Tier: TierMax, Days: 180, OnSale: true}, ErrUnknownPass},
+		{"a pass off sale (issue #162)", Subscription{}, offSale, ErrNotOnSale},
+		{"a pass off sale, even on a running tier", activeMax, offSaleMax, ErrNotOnSale},
 	} {
 		if err := tc.sub.CanBuy(tc.pass, t0); !errors.Is(err, tc.want) {
 			t.Errorf("%s: CanBuy = %v, want %v", tc.name, err, tc.want)
@@ -190,7 +218,7 @@ func TestCheckTrial(t *testing.T) {
 		if err := CheckTrial(tc.phone, tc.box); !errors.Is(err, tc.want) {
 			t.Errorf("CheckTrial(%v, %v) = %v, want %v", tc.phone, tc.box, err, tc.want)
 		}
-		sub, err := (Subscription{}).StartTrial(tc.phone, tc.box, t0)
+		sub, err := (Subscription{}).StartTrial(tc.phone, tc.box, rate, t0)
 		if !errors.Is(err, tc.want) {
 			t.Errorf("StartTrial(%v, %v) = %v, want %v", tc.phone, tc.box, err, tc.want)
 		}

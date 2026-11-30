@@ -213,7 +213,7 @@ func (s *Service) applyPlay(ctx context.Context, bound PlayBinding, p PlayPurcha
 	case p.State.Entitled() && li.ExpiresAt.After(now):
 		sub, already, err := s.CreditPass(ctx, CreditInput{
 			Account: a, BoxID: b, PassCode: li.ProductID, Provider: ProviderPlay,
-			Reference: PlayReference(bound.Token, li.ExpiresAt), AmountXOF: playAmount(li, tier),
+			Reference: PlayReference(bound.Token, li.ExpiresAt), AmountXOF: s.playAmount(ctx, li, tier),
 			ExpiresAt: li.ExpiresAt,
 		})
 		if err != nil {
@@ -282,12 +282,17 @@ func (s *Service) recordPlayTrial(ctx context.Context, a domain.AccountID, b dom
 }
 
 // playAmount is what the period cost in francs CFA: Play's price when it is
-// in XOF, else the tier's monthly NabooPay price as the nominal value.
-func playAmount(li PlayLineItem, tier domain.Tier) int64 {
+// in XOF, else the tier's current monthly NabooPay price as the nominal
+// value.
+func (s *Service) playAmount(ctx context.Context, li PlayLineItem, tier domain.Tier) int64 {
 	if li.Currency == "XOF" && li.PriceUnits > 0 {
 		return li.PriceUnits
 	}
-	if p, err := domain.FindPass(tier, domain.Term1Month); err == nil {
+	cat, err := s.Catalogue(ctx)
+	if err != nil {
+		return 0
+	}
+	if p, err := cat.Find(tier, domain.Term1Month); err == nil {
 		return p.PriceXOF
 	}
 	return 0

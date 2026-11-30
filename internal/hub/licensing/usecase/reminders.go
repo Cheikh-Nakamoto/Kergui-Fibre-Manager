@@ -261,8 +261,8 @@ func (s *Service) renewLink(sub domain.Subscription) string {
 		return ""
 	}
 	q := url.Values{"box": {string(sub.BoxID)}}
-	if pass, err := domain.FindPass(sub.Tier, domain.Term1Month); err == nil {
-		q.Set("pass", pass.Code)
+	if code, err := domain.PassCodeOf(sub.Tier, domain.Term1Month); err == nil {
+		q.Set("pass", code)
 	}
 	sep := "?"
 	if strings.Contains(s.BuyURL, "?") {
