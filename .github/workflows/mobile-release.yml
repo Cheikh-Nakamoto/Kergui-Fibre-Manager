@@ -123,6 +123,15 @@ jobs:
       # stays off, as before.
       KERGUI_EAS_PROJECT_ID: ${{ vars.KERGUI_EAS_PROJECT_ID }}
     steps:
+      # mobile-v0.3.1 filled the runner's disk at :app:signReleaseBundle
+      # (« Location not within channel boundaries », then « No space left on
+      # device »). Toolchains this job never uses go first; the Android SDK stays.
+      - name: Free the runner's disk
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift
+          sudo docker image prune --all --force >/dev/null || true
+          df -h /
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
