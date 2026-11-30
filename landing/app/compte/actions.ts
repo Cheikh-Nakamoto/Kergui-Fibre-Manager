@@ -4,7 +4,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { licensing, HubError, SIGN_IN, COMPLAINT_CATEGORIES, COMPLAINT_MAX_MESSAGE } from '../../lib/account';
-import { CLIENT_COOKIE, CLIENT_PHONE_COOKIE, clientCookieOptions, hubURL } from '../../lib/session';
+import { CLIENT_COOKIE, CLIENT_PHONE_COOKIE, clientCookieOptions, clientPhoneCookieOptions, hubURL } from '../../lib/session';
 
 export type SignInState = { step: 'phone' | 'code'; phone?: string; error?: string; info?: string };
 export type FormState = { error?: string; ok?: string };
@@ -92,7 +92,7 @@ export async function signIn(prev: SignInState, form: FormData): Promise<SignInS
   const maxAge = out.expiresAt ? Math.max(60, Math.floor((new Date(out.expiresAt).getTime() - Date.now()) / 1000)) : undefined;
   const jar = await cookies();
   jar.set(CLIENT_COOKIE, out.sessionToken, { ...clientCookieOptions, maxAge });
-  jar.set(CLIENT_PHONE_COOKIE, out.phone ?? phone, { ...clientCookieOptions, maxAge });
+  jar.set(CLIENT_PHONE_COOKIE, out.phone ?? phone, { ...clientPhoneCookieOptions, maxAge });
   redirect('/compte');
 }
 
@@ -103,8 +103,8 @@ export async function signOut(): Promise<void> {
     // The cookie goes anyway.
   }
   const jar = await cookies();
-  jar.delete({ name: CLIENT_COOKIE, path: '/compte' });
-  jar.delete({ name: CLIENT_PHONE_COOKIE, path: '/compte' });
+  jar.delete({ name: CLIENT_COOKIE, path: clientCookieOptions.path });
+  jar.delete({ name: CLIENT_PHONE_COOKIE, path: clientPhoneCookieOptions.path });
   redirect(SIGN_IN);
 }
 

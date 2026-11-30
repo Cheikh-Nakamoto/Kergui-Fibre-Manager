@@ -605,3 +605,92 @@
   line-height: 1.4em;
   text-align: center;
 }
+
+/* Phones (issue #165): the page never scrolls sideways (a wide table scrolls
+   in its own box, its cells kept on one line), one column of fields, and
+   44 px tap targets. The menu is one row that scrolls, under the brand, and
+   no longer sticks to the top. Wider screens are unchanged. */
+@media (max-width: 719px) {
+  .bo-top {
+    position: static;
+  }
+
+  .bo-top-inner {
+    gap: 4px 12px;
+    padding-top: 6px;
+  }
+
+  .bo-nav {
+    order: 3;
+    flex-wrap: nowrap;
+    width: calc(100% + 32px);
+    margin: 0 -16px;
+    padding: 0 12px 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .bo-nav a {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .bo-me span {
+    display: none;
+  }
+
+  .bo-main {
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: 16px;
+  }
+
+  .bo-btn,
+  .bo-btn.small,
+  .bo-search input,
+  .bo-form input,
+  .bo-form select,
+  .bo-form.compact input,
+  .bo-form.compact select,
+  .bo-filters input,
+  .bo-filters select {
+    min-height: 44px;
+  }
+
+  .bo-head .bo-search {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .bo-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* two per row: a long value (a full number) wraps rather than run into the next one */
+  .bo-stat strong {
+    overflow-wrap: anywhere;
+  }
+
+  .bo-filters label {
+    flex-basis: 100%;
+  }
+
+  .bo-table td {
+    white-space: nowrap;
+  }
+
+  .bo-table td.bo-wrap-text,
+  .bo-table td[colspan],
+  .bo-table td form {
+    white-space: normal;
+  }
+
+  .bo-main summary {
+    padding: 11px 0;
+  }
+
+  .bo-table td.bo-wrap-text {
+    min-width: 14em;
+  }
+}

@@ -2,12 +2,18 @@
 
 One Next.js app (App Router, `output: 'standalone'`):
 
-- `/`: the landing page, prerendered at build time (SEO: metadata, Open Graph,
-  sitemap, robots, JSON-LD). Its offers show the hub's prices
-  (`GET /licensing/v1/passes`, `lib/catalogue.ts`): the page is rebuilt at
-  most every minute, and at once after an edit in « Catalogue ». A hub that
-  does not answer leaves the offers without a price, never an old one. The
-  site writes no pass price (`lib/catalogue.test.ts` fails on one).
+- `/`: the landing page (SEO: metadata, Open Graph, sitemap, robots,
+  JSON-LD), rendered per request on the server: its header shows « Se
+  connecter », or the « Mon compte » icon when the visitor has a customer
+  session (the `kg_client` cookie, only read, no call to the hub; issue
+  #165). Its offers show the hub's prices (`GET /licensing/v1/passes`,
+  `lib/catalogue.ts`), a read cached a minute and dropped at once after an
+  edit in « Catalogue ». A hub that does not answer leaves the offers without
+  a price, never an old one. The site writes no pass price
+  (`lib/catalogue.test.ts` fails on one).
+- `/compte`: the customer area. Its session cookie `kg_client` is scoped to
+  the whole site (so the header sees it); a session opened before, scoped to
+  `/compte`, moves to `/` at its next page view of the area (`proxy.ts`).
 - `/admin`: the back-office for the Kergui team (issue #62). It is rendered on
   the server, never indexed, and for platform administrators only. The Next
   server calls the hub's `/api/v1/admin/*` with the admin's session, kept in
@@ -84,6 +90,29 @@ npm ci
 KERGUI_HUB_URL=http://localhost:8090 npm run dev   # http://localhost:3000
 npm run build && npm run lint && npm run typecheck
 ```
+
+### Phone widths
+
+`npm run check:mobile` loads the pages at 360 and 390 px wide in Chromium
+(`playwright-core`) and fails when one scrolls sideways, when a button or a
+field is under a 44 px tap target, or when the header does not show « Mon
+compte » with a customer session (« Se connecter » without). It runs against
+a site already started (`npm run dev`); the public pages need no hub. Use a
+local hub and test accounts, never production's:
+
+```sh
+npm run check:mobile                     # the public pages, on http://localhost:3000
+# BASE_URL=…                              another address of the site
+# KG_CLIENT_TOKEN=kgs_…                   adds the customer area, signed in with this session
+# KG_ADMIN_EMAIL=… KG_ADMIN_PASSWORD=…    adds the back-office, signed in with this account
+# SHOTS=/some/dir                         saves a full-page capture of each page and width
+BASE_URL=http://localhost:3165 SHOTS=/tmp/shots npm run check:mobile
+```
+
+Chromium is Playwright's (`npx playwright-core install chromium`), or the
+one `CHROME=/path/to/chrome` names. The layout's phone rules sit in a
+`max-width: 719px` block at the end of `admin.css` and `compte.css`: wider
+screens are unchanged.
 
 ## Back-office accounts
 

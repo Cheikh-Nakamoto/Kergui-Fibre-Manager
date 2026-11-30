@@ -1,8 +1,10 @@
 import type { NextConfig } from 'next';
 
-// A small Node server (standalone): the landing page is still prerendered as
-// static HTML at build time; only /admin (the back-office) and /compte (the customer area) render
-// per request, server-side, to call the hub with the admin's session.
+// A small Node server (standalone). Every page renders per request, server-side:
+// /admin (the back-office) and /compte (the customer area) to call the hub
+// with a session; the landing page because its header reads the customer
+// session cookie (« Mon compte », issue #165), its offers' prices read from
+// the hub's catalogue cached a minute.
 // One id per build. The site redeploys on every push to main: a tab opened
 // before a deploy that submits a form after it would call a Server Action
 // the new build no longer has ("Failed to find Server Action"). With a

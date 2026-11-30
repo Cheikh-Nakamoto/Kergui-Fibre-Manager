@@ -4,8 +4,10 @@ import {
   CLIENT_COOKIE,
   REFRESH_COOKIE,
   REFRESH_MAX_AGE,
+  clientCookieOptions,
   cookieOptions,
   hubURL,
+  moveClientSession,
   secondsLeft,
 } from './lib/session';
 
@@ -21,8 +23,17 @@ export async function proxy(request: NextRequest) {
 function customer(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const open = pathname === '/compte/connexion' || pathname === '/compte/retour';
-  if (open || request.cookies.get(CLIENT_COOKIE)?.value) return NextResponse.next();
-  return NextResponse.redirect(new URL('/compte/connexion', request.url));
+  const session = request.cookies.get(CLIENT_COOKIE)?.value;
+  if (!open && !session) return NextResponse.redirect(new URL('/compte/connexion', request.url));
+  const res = NextResponse.next();
+  // A session opened before issue #165 has its cookie scoped to /compte: the
+  // header of the other pages never sees it. Each page view of the area (never
+  // a Server Action's POST, which sets or erases the cookie itself) scopes it
+  // to the whole site and erases the old one.
+  if (session && request.method === 'GET') {
+    for (const c of moveClientSession(session, clientCookieOptions.secure)) res.headers.append('Set-Cookie', c);
+  }
+  return res;
 }
 
 // Before any /admin page renders: send a visitor with no session to the

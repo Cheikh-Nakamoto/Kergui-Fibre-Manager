@@ -1,6 +1,8 @@
+import { cookies } from 'next/headers';
 import Link from 'next/link';
+import { headerAccount } from '../../lib/session';
 import { site } from '../../lib/site';
-import { WifiIcon } from './icons';
+import { AccountIcon, WifiIcon } from './icons';
 
 // The site's shared chrome: the KERGUI wordmark, the sticky header and the
 // footer, used by the homepage and the customer area (/compte).
@@ -47,6 +49,28 @@ export function SiteHeader({
       </div>
       {progress ? <div className="k-prog" aria-hidden="true" /> : null}
     </header>
+  );
+}
+
+/**
+ * The header's way to the customer area (issue #165): « Se connecter »
+ * without a session, the account icon with one. Reads the session cookie
+ * only, never the hub (a session the hub ended still shows the icon; /compte
+ * then sends to the sign-in page). Rendered on the server, per request.
+ */
+export async function AccountLink() {
+  const account = headerAccount(await cookies());
+  if (!account.signedIn) {
+    return (
+      <a className="k-btn ghost" href={account.href}>
+        {account.label}
+      </a>
+    );
+  }
+  return (
+    <a className="k-btn ghost k-account" href={account.href} aria-label={account.label} title={account.label}>
+      <AccountIcon size={22} width={1.8} />
+    </a>
   );
 }
 

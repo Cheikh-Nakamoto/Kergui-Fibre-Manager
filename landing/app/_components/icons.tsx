@@ -109,3 +109,14 @@ export function BackIcon(p: P) {
 export function ChevronIcon({ dir, ...p }: P & { dir: 'left' | 'right' }) {
   return <Svg {...p}>{dir === 'left' ? <path d="m15 18-6-6 6-6" /> : <path d="m9 18 6-6-6-6" />}</Svg>;
 }
+
+/** A person in a circle: the customer account. */
+export function AccountIcon(p: P) {
+  return (
+    <Svg {...p}>
+      <circle cx="12" cy="12" r="10" />
+      <circle cx="12" cy="10" r="3.2" />
+      <path d="M6.2 18.6a6.6 6.6 0 0 1 11.6 0" />
+    </Svg>
+  );
+}

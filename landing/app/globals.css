@@ -284,6 +284,11 @@ h3 {
   color: var(--ink);
 }
 
+/* the Wi-Fi mark keeps its size when the header is tight (a phone, /compte) */
+.k-brand svg {
+  flex: none;
+}
+
 .k-brand-name {
   font-family: var(--font-display);
   font-weight: 700;
@@ -325,6 +330,14 @@ h3 {
   align-items: center;
 }
 
+/* the account icon, in place of « Se connecter » with a customer session (issue #165) */
+.k-top-actions .k-btn.k-account {
+  width: 44px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--green);
+}
+
 .k-prog {
   position: absolute;
   left: 0;
@@ -343,8 +356,17 @@ h3 {
   }
 }
 
+/* the narrowest phones: the header's « mon compte » would run under the
+   « Déconnexion » button (issue #165); the page's title says where it is */
+@media (max-width: 380px) {
+  .k-top .k-brand small {
+    display: none;
+  }
+}
+
 @media (max-width: 420px) {
   .k-top-actions .k-btn {
+    min-width: 44px;
     padding: 0 12px;
   }
   .k-btn-label {
@@ -2234,13 +2256,13 @@ h3 {
   scale: 1 var(--prog, 0);
 }
 
-/* phones: smaller slides, and no sideways fan while it is a strip */
+/* phones: the side reveals rise instead (issue #165: sliding in from the
+   side, a title started past the screen's edge), and no sideways fan while it
+   is a strip */
 @media (max-width: 719px) {
-  .motion-on .rv-l {
-    translate: -32px 0;
-  }
+  .motion-on .rv-l,
   .motion-on .rv-r {
-    translate: 32px 0;
+    translate: 0 32px;
   }
 }
 

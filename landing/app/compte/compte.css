@@ -435,3 +435,15 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Phones (issue #165): the column never grows wider than the screen (a wide
+   table scrolls in its own box) and every button is a 44 px tap target. */
+@media (max-width: 719px) {
+  .cl-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cl-btn.small {
+    min-height: 44px;
+  }
+}
