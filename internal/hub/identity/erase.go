@@ -218,13 +218,15 @@ func forgetInOutbox(ctx context.Context, db txctx.DBTX, key, id string) error {
 }
 
 // erasePhone deletes what is kept by the account's id or its number outside
-// the cascades: complaints (their messages cascade), open invites, the
-// WhatsApp queue and opt-ins, and the sign-in codes.
+// the cascades: complaints (their messages cascade), the WhatsApp messages
+// « Hors Kergui » and what an admin said of the number (#166), open
+// invites, the WhatsApp queue and opt-ins, and the sign-in codes.
 func erasePhone(ctx context.Context, db txctx.DBTX, accountID, phone string) error {
 	if _, err := db.Exec(ctx, `DELETE FROM hub_complaints WHERE account_id = $1 OR phone = $2`, accountID, phone); err != nil {
 		return fmt.Errorf("the complaints: %w", err)
 	}
-	for _, table := range []string{"hub_identity_invites", "hub_whatsapp_queue", "hub_whatsapp_optins", "hub_licensing_otp_challenges"} {
+	for _, table := range []string{"hub_complaint_offtopic", "hub_complaint_numbers", "hub_identity_invites", "hub_whatsapp_queue",
+		"hub_whatsapp_optins", "hub_licensing_otp_challenges"} {
 		if _, err := db.Exec(ctx, `DELETE FROM `+pgx.Identifier{table}.Sanitize()+` WHERE phone = $1`, phone); err != nil {
 			return fmt.Errorf("%s: %w", table, err)
 		}

@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { hub, type ComplaintAdmins, type Complaints } from '../../../../lib/hub';
+import { hub, type ComplaintAdmins, type Complaints, type OffTopicList } from '../../../../lib/hub';
 import {
   ago,
   complaintCategoryLabel,
@@ -7,8 +7,9 @@ import {
   complaintStatusLabel,
   complaintStatusTone,
   dateTime,
+  unknownNumberLabel,
 } from '../../../../lib/format';
-import { AdminsForm } from './forms';
+import { AdminsForm, OffTopicActions } from './forms';
 
 export const metadata = { title: 'Plaintes' };
 
@@ -25,11 +26,12 @@ function query(f: Record<string, string | undefined>): string {
 /** Every complaint, newest first: from the app, the site and WhatsApp. */
 export default async function ComplaintsPage({ searchParams }: { searchParams: Promise<Filters> }) {
   const { status = '', category = '', source = '', age = '', phone = '' } = await searchParams;
-  const [data, admins] = await Promise.all([
+  const [data, admins, offTopic] = await Promise.all([
     hub<Complaints>(
       `/api/v1/admin/complaints${query({ status, category, source, olderThanHours: age, phone: phone.trim(), limit: '200' })}`,
     ),
     hub<ComplaintAdmins>('/api/v1/admin/settings/complaint-admins'),
+    hub<OffTopicList>('/api/v1/admin/complaints/offtopic'),
   ]);
   const c = data.counts;
 
@@ -154,7 +156,15 @@ export default async function ComplaintsPage({ searchParams }: { searchParams: P
                       {p.accountId ? <Link href={`/admin/support/${p.accountId}`}>{p.phone}</Link> : p.phone}
                       {p.household ? <small className="bo-muted"> · {p.household.name}</small> : null}
                     </td>
-                    <td>{complaintCategoryLabel[p.category] ?? p.category}</td>
+                    <td>
+                      {complaintCategoryLabel[p.category] ?? p.category}
+                      {p.unknownNumber ? (
+                        <>
+                          <br />
+                          <span className="bo-pill warn">{unknownNumberLabel}</span>
+                        </>
+                      ) : null}
+                    </td>
                     <td className="bo-wrap-text">
                       <Link href={`/admin/plaintes/${p.number}`}>{p.preview || '—'}</Link>
                       <br />
@@ -174,6 +184,34 @@ export default async function ComplaintsPage({ searchParams }: { searchParams: P
               </tbody>
             </table>
           </div>
+        )}
+      </section>
+
+      <section className="bo-card" id="hors-kergui">
+        <h2>
+          Hors Kergui <span className="bo-muted">({offTopic.messages.length})</span>
+        </h2>
+        <p className="bo-muted">
+          Les messages WhatsApp d’un numéro sans compte Kergui qui ne parlent pas de Kergui (un ami, un spam, une erreur de numéro) :
+          ni plainte, ni réponse, ni résumé. Ils sont effacés au bout de {offTopic.keepDays} jours.
+        </p>
+        {offTopic.messages.length === 0 ? (
+          <p className="bo-muted">Aucun message hors Kergui.</p>
+        ) : (
+          <ol className="bo-thread">
+            {offTopic.messages.map((m) => (
+              <li key={m.id} className="bo-msg">
+                <header>
+                  <strong className="bo-mono">{m.phone}</strong>
+                  <span title={dateTime(m.at)}>· {ago(m.at)}</span>
+                  {m.fromComplaint ? <span>· était la plainte n° {m.fromComplaint}</span> : null}
+                  {m.ignored ? <span className="bo-pill">numéro ignoré</span> : null}
+                </header>
+                <p>{m.body}</p>
+                <OffTopicActions id={m.id} ignored={m.ignored} />
+              </li>
+            ))}
+          </ol>
         )}
       </section>
 

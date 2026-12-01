@@ -89,6 +89,8 @@ func accountRows(t *testing.T, accountID, phone, userID string) map[string]int {
 		"trials":      `SELECT count(*) FROM hub_licensing_trials WHERE phone = $1`,
 		"codes":       `SELECT count(*) FROM hub_licensing_otp_challenges WHERE phone = $1`,
 		"complaints":  `SELECT count(*) FROM hub_complaints WHERE phone = $1`,
+		"offtopic":    `SELECT count(*) FROM hub_complaint_offtopic WHERE phone = $1`,
+		"marks":       `SELECT count(*) FROM hub_complaint_numbers WHERE phone = $1`,
 		"invites":     `SELECT count(*) FROM hub_identity_invites WHERE phone = $1`,
 		"optins":      `SELECT count(*) FROM hub_whatsapp_optins WHERE phone = $1`,
 		"queue":       `SELECT count(*) FROM hub_whatsapp_queue WHERE phone = $1`,
@@ -147,8 +149,18 @@ func fillAccount(t *testing.T, w *world, o *ownerApp, number, box string) {
 		uuid.NewString(), "del-"+box, accountOf(t, o.tenantID), box); err != nil {
 		t.Fatal(err)
 	}
+	// A message « Hors Kergui » and an admin's mark on the number (#166).
+	if _, err := e2ePool(t).Exec(context.Background(), `INSERT INTO hub_complaint_offtopic (id, phone, body)
+		VALUES ($1, $2, 'Salut')`, uuid.NewString(), number); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e2ePool(t).Exec(context.Background(), `INSERT INTO hub_complaint_numbers (phone, mark)
+		VALUES ($1, 'client') ON CONFLICT (phone) DO NOTHING`, number); err != nil {
+		t.Fatal(err)
+	}
 	if left := accountRows(t, accountOf(t, o.tenantID), number, o.userID); left["payments"] == 0 || left["trials"] == 0 ||
-		left["complaints"] == 0 || left["push tokens"] == 0 || left["subscriptions"] == 0 {
+		left["complaints"] == 0 || left["push tokens"] == 0 || left["subscriptions"] == 0 ||
+		left["offtopic"] == 0 || left["marks"] == 0 {
 		t.Fatalf("the account is not filled: %v", left)
 	}
 }

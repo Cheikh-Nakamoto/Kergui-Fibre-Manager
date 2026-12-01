@@ -90,3 +90,45 @@ func TestSummaryText(t *testing.T) {
 		t.Errorf("no complaint waits, yet: %q", got)
 	}
 }
+
+// A message from an unknown number is a complaint only when it talks
+// about Kergui (#166): its words, whatever the accents and the case.
+func TestMentionsKergui(t *testing.T) {
+	for in, want := range map[string]bool{
+		"ma box ne marche plus":                   true,
+		"Ma BOX ne marche plus":                   true,
+		"Kergui ne trouve plus ma box":            true,
+		"Le WI-FI est coupé":                      true,
+		"pas de wifi depuis hier":                 true,
+		"Pas d'Internet":                          true,
+		"problème de connexion":                   true,
+		"La fibre est coupée":                     true,
+		"Le routeur clignote":                     true,
+		"Mon appareil est BLOQUÉ":                 true,
+		"Comment débloquer mon téléphone ?":       true,
+		"bloque":                                  true,
+		"J'ai acheté un pass":                     true,
+		"Mon abonnement a expiré":                 true,
+		"Paiement échoué":                         true,
+		"j'ai PAYÉ hier":                          true,
+		"J'ai envoyé par Wave":                    true,
+		"Orange Money ne passe pas":               true,
+		"L'application plante":                    true,
+		"l'appli ne s'ouvre pas":                  true,
+		"Je n'ai pas reçu le code":                true,
+		"J'ai eu une alerte":                      true,
+		"Le relais est hors ligne":                true,
+		"Salut, on se voit ce soir ?":             false,
+		"Bonjour":                                 false,
+		"Tu peux m'appeler ?":                     false,
+		"Joyeux anniversaire !":                   false,
+		"Je passe te voir demain":                 false,
+		"Le pays est beau":                        false,
+		"Mon orange est mûre, j'ai de la monnaie": false,
+		"": false,
+	} {
+		if got := MentionsKergui(in); got != want {
+			t.Errorf("MentionsKergui(%q) = %v, want %v", in, got, want)
+		}
+	}
+}

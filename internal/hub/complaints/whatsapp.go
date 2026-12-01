@@ -8,8 +8,15 @@ package complaints
 //
 //   - from an admin's number (the complaint_admins setting), a command:
 //     LISTE, VOIR <n>, R <n> <texte>, OK <n>, anything else gets the help;
-//   - from anyone else, a complaint: a new one, or one more message on the
-//     sender's most recent open or answered complaint, acknowledged.
+//   - from anyone else, sorted (#166): one more message on the sender's
+//     open or answered complaint; from a number Kergui knows (an account,
+//     a household's alerts number, a number an admin marked « client »), a
+//     new complaint; from a number an admin chose to ignore, « Hors
+//     Kergui »; from an unknown number, a complaint marked « numéro
+//     inconnu » when the message talks about Kergui (MentionsKergui), and
+//     « Hors Kergui » otherwise. A complaint is acknowledged; a message
+//     « Hors Kergui » gets no answer at all, is in no summary and no count,
+//     and is erased after OffTopicKeep.
 //
 // The admins never get the complaints themselves on WhatsApp, only a
 // summary (« 3 nouvelles plaintes (2 paiement, 1 box)… ») at most once per
@@ -119,7 +126,21 @@ func (m *Module) intakeWhatsApp(ctx context.Context, from alertsdomain.Phone, te
 			// « Merci » after an alert is no complaint.
 			return
 		}
-		c, err := m.Open(ctx, Intake{Source: SourceWhatsApp, Category: GuessCategory(text), Phone: string(from), Body: text})
+		known, mark, err := m.sender(ctx, from)
+		if err != nil {
+			m.warn("complaints: cannot tell who wrote", "from", from.Masked(), "error", err)
+			return
+		}
+		unknown := !known
+		if unknown && (mark == MarkOffTopic || !MentionsKergui(text)) {
+			// Not for Kergui: kept for the back-office, and no answer.
+			if err := m.keepOffTopic(ctx, from, text); err != nil {
+				m.warn("complaints: cannot keep a message « Hors Kergui »", "from", from.Masked(), "error", err)
+			}
+			return
+		}
+		c, err := m.Open(ctx, Intake{Source: SourceWhatsApp, Category: GuessCategory(text), Phone: string(from), Body: text,
+			UnknownNumber: unknown})
 		if err != nil {
 			m.warn("complaints: cannot open a WhatsApp complaint", "from", from.Masked(), "error", err)
 			return
@@ -204,6 +225,58 @@ func GuessCategory(text string) string {
 	}
 	return CategoryOther
 }
+
+// kerguiWords are the words of a message about Kergui (#166), folded (no
+// accents, lower case): whole words, starts of words, and pairs of words.
+var kerguiWords = struct {
+	words, prefixes []string
+	pairs           [][2]string
+}{
+	words: []string{"box", "boxes", "wifi", "internet", "pass", "paye", "payee", "payes", "wave",
+		"code", "codes", "relais", "appli", "applis"},
+	prefixes: []string{"kergui", "connexion", "fibre", "routeur", "appareil", "bloqu", "debloqu", "abonn",
+		"paiement", "application", "alerte"},
+	pairs: [][2]string{{"wi", "fi"}, {"orange", "money"}},
+}
+
+// MentionsKergui reports whether a message talks about Kergui: its box,
+// Wi-Fi, devices, pass, payment, app or alerts, whatever the accents and
+// the case. A message from an unknown number is a complaint only then.
+func MentionsKergui(text string) bool {
+	words := strings.FieldsFunc(fold(text), func(r rune) bool { return !unicode.IsLetter(r) })
+	for i, w := range words {
+		if slices.Contains(kerguiWords.words, w) {
+			return true
+		}
+		for _, p := range kerguiWords.prefixes {
+			if strings.HasPrefix(w, p) {
+				return true
+			}
+		}
+		if i+1 < len(words) {
+			for _, p := range kerguiWords.pairs {
+				if w == p[0] && words[i+1] == p[1] {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// fold lowers text and takes the accents off its letters.
+func fold(text string) string {
+	return accents.Replace(strings.ToLower(text))
+}
+
+var accents = strings.NewReplacer(
+	"à", "a", "â", "a", "ä", "a", "á", "a", "ã", "a",
+	"é", "e", "è", "e", "ê", "e", "ë", "e",
+	"î", "i", "ï", "i", "í", "i",
+	"ô", "o", "ö", "o", "ó", "o", "õ", "o",
+	"ù", "u", "û", "u", "ü", "u", "ú", "u",
+	"ç", "c", "ñ", "n", "ÿ", "y", "œ", "oe", "æ", "ae",
+)
 
 // pleasantries are what a customer says that is not a problem.
 var pleasantries = []string{
@@ -460,11 +533,13 @@ func (m *Module) passes(ctx context.Context, accountID string) ([]string, error)
 // --- the admins' summary -------------------------------------------------------------
 
 // Run sends the admins' summary until ctx ends: it looks a few times per
-// interval, and Summarize decides.
+// interval, and Summarize decides. It also erases the messages « Hors
+// Kergui » past OffTopicKeep, once an hour (#166).
 func (m *Module) Run(ctx context.Context) error {
 	tick := min(max(m.cfg.SummaryInterval/10, 10*time.Millisecond), time.Minute)
 	t := time.NewTicker(tick)
 	defer t.Stop()
+	var purged time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -473,9 +548,20 @@ func (m *Module) Run(ctx context.Context) error {
 			if _, err := m.Summarize(ctx); err != nil && ctx.Err() == nil {
 				m.warn("complaints: the admins' summary", "error", err)
 			}
+			if now := m.cfg.Now(); now.Sub(purged) >= offTopicPurgeEvery {
+				if _, err := m.PurgeOffTopic(ctx); err != nil && ctx.Err() == nil {
+					m.warn("complaints: cannot erase the old messages « Hors Kergui »", "error", err)
+				} else {
+					purged = now
+				}
+			}
 		}
 	}
 }
+
+// offTopicPurgeEvery is how often Run erases the old messages « Hors
+// Kergui ».
+const offTopicPurgeEvery = time.Hour
 
 // Summary is what one summary counted.
 type Summary struct {

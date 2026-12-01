@@ -457,6 +457,8 @@ export type Complaint = {
   closedAt?: string;
   closedBy?: { id?: string; email?: string };
   hasJournal: boolean;
+  /** A WhatsApp complaint from a number Kergui does not know (#166): « Pas pour Kergui » may set it aside. */
+  unknownNumber?: boolean;
   journalBytes?: number;
   accountId?: string;
   phone?: string;
@@ -488,3 +490,19 @@ export type ComplaintAnswer = {
 
 /** GET|PUT /api/v1/admin/settings/complaint-admins */
 export type ComplaintAdmins = { numbers: string[]; max: number };
+
+/** A WhatsApp message « Hors Kergui » (#166): no complaint, no answer, erased after keepDays. */
+export type OffTopicMessage = {
+  id: string;
+  /** The sender's number, masked. */
+  phone: string;
+  body: string;
+  at: string;
+  /** The complaint an admin set aside (« Pas pour Kergui »). */
+  fromComplaint?: number;
+  /** The number is ignored: its messages come here. */
+  ignored?: boolean;
+};
+
+/** GET /api/v1/admin/complaints/offtopic */
+export type OffTopicList = { messages: OffTopicMessage[]; keepDays: number };

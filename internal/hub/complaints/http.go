@@ -28,6 +28,7 @@ const (
 	CodeNotFound    = "COMPLAINT_NOT_FOUND"
 	CodeClosed      = "COMPLAINT_CLOSED"
 	CodeRateLimited = "COMPLAINT_RATE_LIMITED"
+	CodeKnownNumber = "COMPLAINT_KNOWN_NUMBER"
 )
 
 // RegisterLicensingRoutes mounts the customer routes behind the licensing
@@ -50,6 +51,12 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+p+"/{ref}", guard(m.detail))
 	mux.HandleFunc("POST "+p+"/{ref}/answer", guard(m.answer))
 	mux.HandleFunc("POST "+p+"/{ref}/close", guard(m.close))
+	// « Hors Kergui » (issue #166).
+	mux.HandleFunc("POST "+p+"/{ref}/not-kergui", guard(m.notKergui))
+	mux.HandleFunc("GET "+p+"/offtopic", guard(m.offTopic))
+	mux.HandleFunc("POST "+p+"/offtopic/{id}/complaint", guard(m.offTopicComplaint))
+	mux.HandleFunc("POST "+p+"/offtopic/{id}/ignore", guard(m.offTopicIgnore))
+	mux.HandleFunc("DELETE "+p+"/offtopic/{id}", guard(m.offTopicDelete))
 	const s = "/api/v1/admin/settings/complaint-admins"
 	mux.HandleFunc("GET "+s, guard(m.getAdmins))
 	mux.HandleFunc("PUT "+s, guard(m.putAdmins))
@@ -79,6 +86,8 @@ func fail(w http.ResponseWriter, err error) {
 		response.Error(w, kernelerrors.New(CodeNotFound, "no such complaint", http.StatusNotFound, err))
 	case errors.Is(err, ErrClosed):
 		response.Error(w, kernelerrors.New(CodeClosed, "the complaint is closed", http.StatusConflict, err))
+	case errors.Is(err, ErrKnownNumber):
+		response.Error(w, kernelerrors.New(CodeKnownNumber, "the complaint is not from an unknown number", http.StatusConflict, err))
 	case errors.Is(err, ErrRateLimited):
 		response.Error(w, kernelerrors.New(CodeRateLimited, "too many complaints or messages, wait a moment", http.StatusTooManyRequests, err))
 	default:
@@ -474,4 +483,51 @@ func (m *Module) putAdmins(w http.ResponseWriter, r *http.Request) {
 		Details: map[string]any{"setting": SettingAdmins, "numbers": numbers, "before": before},
 	})
 	response.JSON(w, http.StatusOK, map[string]any{"numbers": numbers, "max": MaxAdmins})
+}
+
+// --- « Hors Kergui » (issue #166) -----------------------------------------------------
+
+func (m *Module) offTopic(w http.ResponseWriter, r *http.Request) {
+	list, err := m.OffTopic(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	response.JSON(w, http.StatusOK, map[string]any{"messages": list, "keepDays": int(OffTopicKeep / (24 * time.Hour))})
+}
+
+func (m *Module) offTopicComplaint(w http.ResponseWriter, r *http.Request) {
+	c, err := m.OffTopicToComplaint(r.Context(), r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	response.JSON(w, http.StatusCreated, map[string]any{"complaint": c})
+}
+
+func (m *Module) offTopicIgnore(w http.ResponseWriter, r *http.Request) {
+	o, err := m.IgnoreNumber(r.Context(), r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	response.JSON(w, http.StatusOK, map[string]any{"message": o})
+}
+
+func (m *Module) offTopicDelete(w http.ResponseWriter, r *http.Request) {
+	o, err := m.DeleteOffTopic(r.Context(), r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	response.JSON(w, http.StatusOK, map[string]any{"message": o})
+}
+
+func (m *Module) notKergui(w http.ResponseWriter, r *http.Request) {
+	c, err := m.NotForKergui(r.Context(), r.PathValue("ref"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	response.JSON(w, http.StatusOK, map[string]any{"complaint": c})
 }

@@ -219,6 +219,8 @@ func TestE2E_WhatsAppComplaints(t *testing.T) {
 	if after := countRows(t, `SELECT count(*) FROM hub_complaint_messages WHERE complaint_id = $1`, idD); after != before+1 {
 		t.Fatalf("LISTE from a customer did not join their complaint (%d → %d messages)", before, after)
 	}
+	// G has an account: a number Kergui knows, whatever it writes (#166).
+	execSQL(t, `INSERT INTO hub_licensing_accounts (id, phone) VALUES ($1, $2)`, uuid.NewString(), string(custG))
 	w.write(t, custG, fmt.Sprintf("OK %d", nD))
 	nG, _ := complaintOf(t, custG)
 	waitForText(t, w.notifier, custG, fmt.Sprintf("Demande n° %d reçue", nG), 10*time.Second)
@@ -239,7 +241,21 @@ func TestE2E_WhatsAppComplaints(t *testing.T) {
 		t.Fatalf("the WhatsApp line did not join the app's complaint (%d)", n)
 	}
 
+	// 7. A stranger chatting is not for Kergui (#166): no complaint and no
+	// answer at all.
+	custI := rnd("76")
+	w.write(t, custI, "Salut, on se voit ce soir ?")
+	if n := countRows(t, `SELECT count(*) FROM hub_complaints WHERE phone = $1`, string(custI)); n != 0 {
+		t.Fatalf("a stranger's chat made %d complaint(s)", n)
+	}
+	if n := countRows(t, `SELECT count(*) FROM hub_complaint_offtopic WHERE phone = $1`, string(custI)); n != 1 {
+		t.Fatalf("the stranger's chat is not in « Hors Kergui » (%d)", n)
+	}
+
 	time.Sleep(3 * whatsAppSendInterval)
+	if n := countSent(w.notifier, custI, ""); n != 0 {
+		t.Fatalf("the stranger received %d message(s)", n)
+	}
 	for _, p := range []alertsdomain.Phone{custD, custG} {
 		if n := countSent(w.notifier, p, "Plaintes ouvertes"); n != 0 {
 			t.Fatalf("a customer received the list")

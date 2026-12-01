@@ -8,6 +8,8 @@ import {
   HubError,
   type ComplaintAdmins,
   type ComplaintAnswer,
+  type Complaint,
+  type OffTopicMessage,
   type MessagePreview,
   type MessageSent,
   type Notified,
@@ -623,6 +625,69 @@ export async function closeComplaint(_: FormState, form: FormData): Promise<Form
   } catch (e) {
     return { error: complaintError(e) };
   }
+}
+
+// --- « Hors Kergui » (issue #166) ---------------------------------------------------
+
+function offTopicError(e: unknown): string {
+  if (e instanceof HubError) {
+    if (e.status === 404) return 'Ce message n’existe plus. Rechargez la page.';
+    if (e.status === 409) return 'Cette plainte vient d’un numéro connu : elle reste une plainte.';
+    if (e.status === 429) return 'Trop de plaintes pour ce numéro en une heure. Réessayez plus tard.';
+  }
+  return message(e);
+}
+
+/** « C'est une plainte »: the message opens a complaint (no acknowledgement) and the number is a customer's. */
+export async function offTopicToComplaint(_: FormState, form: FormData): Promise<FormState> {
+  const id = String(form.get('id') ?? '');
+  try {
+    const out = await hub<{ complaint: Complaint }>(`/api/v1/admin/complaints/offtopic/${encodeURIComponent(id)}/complaint`, {
+      method: 'POST',
+    });
+    revalidatePath('/admin/plaintes', 'layout');
+    return { ok: `Plainte n° ${out.complaint.number} ouverte. Le client n’a rien reçu : répondez-lui depuis la plainte.` };
+  } catch (e) {
+    return { error: offTopicError(e) };
+  }
+}
+
+/** « Ignorer ce numéro »: its next messages go straight to « Hors Kergui ». */
+export async function ignoreOffTopicNumber(_: FormState, form: FormData): Promise<FormState> {
+  const id = String(form.get('id') ?? '');
+  try {
+    const out = await hub<{ message: OffTopicMessage }>(`/api/v1/admin/complaints/offtopic/${encodeURIComponent(id)}/ignore`, {
+      method: 'POST',
+    });
+    revalidatePath('/admin/plaintes');
+    return { ok: `Numéro ${out.message.phone} ignoré.` };
+  } catch (e) {
+    return { error: offTopicError(e) };
+  }
+}
+
+/** « Supprimer » a message « Hors Kergui ». */
+export async function deleteOffTopic(_: FormState, form: FormData): Promise<FormState> {
+  const id = String(form.get('id') ?? '');
+  try {
+    await hub(`/api/v1/admin/complaints/offtopic/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    revalidatePath('/admin/plaintes');
+    return { ok: 'Message supprimé.' };
+  } catch (e) {
+    return { error: offTopicError(e) };
+  }
+}
+
+/** « Pas pour Kergui » on the complaint of a number without an account: out of the complaints, nothing sent. */
+export async function notForKergui(_: FormState, form: FormData): Promise<FormState> {
+  const id = String(form.get('id') ?? '');
+  try {
+    await hub(`/api/v1/admin/complaints/${encodeURIComponent(id)}/not-kergui`, { method: 'POST' });
+  } catch (e) {
+    return { error: offTopicError(e) };
+  }
+  revalidatePath('/admin/plaintes', 'layout');
+  redirect('/admin/plaintes#hors-kergui');
 }
 
 /** Sets the admins' WhatsApp numbers: one per line. */

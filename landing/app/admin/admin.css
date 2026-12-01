@@ -694,3 +694,13 @@
     min-width: 14em;
   }
 }
+
+/* « Hors Kergui » (issue #166): each message's buttons, their feedback under them */
+.bo-msg .bo-row {
+  margin-top: 8px;
+}
+
+.bo-offtopic-action {
+  display: grid;
+  gap: 4px;
+}

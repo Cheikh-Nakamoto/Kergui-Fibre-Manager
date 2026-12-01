@@ -103,6 +103,10 @@ export const actionLabel: Record<string, string> = {
   RENEWAL_REMINDERS_SET: 'Rappels de renouvellement activés ou désactivés',
   CATALOGUE_PASS_EDITED: 'Catalogue des passes modifié',
   PASS_ADJUSTED_BY_ADMIN: 'Pass corrigé (fin, niveau ou arrêt)',
+  WHATSAPP_OFFTOPIC_TO_COMPLAINT: 'Message « Hors Kergui » rangé en plainte',
+  WHATSAPP_NUMBER_IGNORED: 'Numéro WhatsApp ignoré',
+  WHATSAPP_OFFTOPIC_DELETED: 'Message « Hors Kergui » supprimé',
+  COMPLAINT_NOT_FOR_KERGUI: 'Plainte rangée « Pas pour Kergui »',
 };
 
 /** A renewal reminder's step (issue #99). */
@@ -163,6 +167,7 @@ export const targetLabel: Record<string, string> = {
   complaint: 'Plainte',
   settings: 'Réglages',
   catalogue: 'Catalogue',
+  offtopic: 'Message « Hors Kergui »',
 };
 
 /** Where a customer's 7-day Max trial stands. */
@@ -244,6 +249,9 @@ export const complaintSourceLabel: Record<string, string> = {
   whatsapp: 'WhatsApp',
   backoffice: 'Back-office',
 };
+
+/** The mark of a WhatsApp complaint from a number without a Kergui account, which talked about Kergui (#166). */
+export const unknownNumberLabel = 'numéro inconnu';
 
 /** What became of an answer's WhatsApp copy. */
 export const complaintWhatsAppLabel: Record<string, string> = {

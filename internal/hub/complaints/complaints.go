@@ -25,6 +25,11 @@
 //	GET  /api/v1/admin/complaints/{ref}              ref: the id or the number; the thread and the journal
 //	POST /api/v1/admin/complaints/{ref}/answer       {message} → the answer and where it went
 //	POST /api/v1/admin/complaints/{ref}/close
+//	POST /api/v1/admin/complaints/{ref}/not-kergui   « Pas pour Kergui »: a « numéro inconnu » complaint to « Hors Kergui » (#166)
+//	GET  /api/v1/admin/complaints/offtopic           the WhatsApp messages « Hors Kergui » of the last 30 days
+//	POST /api/v1/admin/complaints/offtopic/{id}/complaint  « C'est une plainte »
+//	POST /api/v1/admin/complaints/offtopic/{id}/ignore     « Ignorer ce numéro »
+//	DELETE /api/v1/admin/complaints/offtopic/{id}          « Supprimer »
 //	GET  /api/v1/admin/settings/complaint-admins     {numbers}
 //	PUT  /api/v1/admin/settings/complaint-admins     {numbers} (any form the sign-in accepts)
 //
@@ -247,6 +252,10 @@ type Complaint struct {
 	ClosedAt  *time.Time `json:"closedAt,omitempty"`
 	// HasJournal says the app's journal is attached.
 	HasJournal bool `json:"hasJournal"`
+	// UnknownNumber is a WhatsApp complaint from a number Kergui does not
+	// know, which talked about Kergui (#166): « numéro inconnu », and the
+	// back-office may set it aside (« Pas pour Kergui »).
+	UnknownNumber bool `json:"unknownNumber,omitempty"`
 
 	// Admin side.
 	AccountID    string     `json:"accountId,omitempty"`
@@ -273,6 +282,9 @@ var (
 	ErrClosed      = errors.New("complaints: the complaint is closed")
 	ErrRateLimited = errors.New("complaints: too many complaints or messages, wait a moment")
 	ErrInvalid     = errors.New("complaints: invalid")
+	// ErrKnownNumber refuses « Pas pour Kergui » on the complaint of a
+	// number Kergui knows.
+	ErrKnownNumber = errors.New("complaints: the complaint is not from an unknown number")
 )
 
 func invalid(format string, args ...any) error {
@@ -291,6 +303,15 @@ type Intake struct {
 	Phone     string
 	Body      string
 	Journal   string
+	// UnknownNumber marks a WhatsApp complaint from a number Kergui does
+	// not know (#166).
+	UnknownNumber bool
+	// At is when the customer wrote it, when not now: a message an admin
+	// takes out of « Hors Kergui » keeps its time.
+	At time.Time
+	// Told counts the complaint as already in a summary: an admin opened
+	// it, the admins need no summary of it.
+	Told bool
 }
 
 // NormalizeCategory trims and lowers c, and files the app's CategoryAccount
@@ -362,6 +383,14 @@ func (m *Module) Open(ctx context.Context, in Intake) (Complaint, error) {
 	}
 	journal := capJournal(in.Journal)
 	now := m.cfg.Now().UTC()
+	at := now
+	if !in.At.IsZero() && in.At.Before(now) {
+		at = in.At.UTC()
+	}
+	var told *time.Time
+	if in.Told {
+		told = &now
+	}
 
 	tx, err := m.cfg.Pool.Begin(ctx)
 	if err != nil {
@@ -397,17 +426,18 @@ func (m *Module) Open(ctx context.Context, in Intake) (Complaint, error) {
 	}
 
 	c = Complaint{ID: uuid.NewString(), Source: in.Source, Category: category, Status: StatusOpen,
-		CreatedAt: now, UpdatedAt: now, HasJournal: journal != ""}
+		CreatedAt: at, UpdatedAt: now, HasJournal: journal != "", UnknownNumber: in.UnknownNumber}
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO hub_complaints (id, source, category, account_id, phone, tenant_id, journal, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING number`,
-		c.ID, c.Source, c.Category, account, string(phone), tenant, journal, now).Scan(&c.Number); err != nil {
+		INSERT INTO hub_complaints (id, source, category, account_id, phone, tenant_id, journal, created_at, updated_at,
+		                            unknown_number, summarized_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING number`,
+		c.ID, c.Source, c.Category, account, string(phone), tenant, journal, at, now, in.UnknownNumber, told).Scan(&c.Number); err != nil {
 		return c, err
 	}
-	msg := Message{From: FromCustomer, Channel: in.Source, Body: body, At: now}
+	msg := Message{From: FromCustomer, Channel: in.Source, Body: body, At: at}
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO hub_complaint_messages (complaint_id, sender, channel, body, created_at)
-		VALUES ($1, $2, $3, $4, $5) RETURNING id`, c.ID, msg.From, msg.Channel, msg.Body, now).Scan(&msg.ID); err != nil {
+		VALUES ($1, $2, $3, $4, $5) RETURNING id`, c.ID, msg.From, msg.Channel, msg.Body, at).Scan(&msg.ID); err != nil {
 		return c, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -416,7 +446,7 @@ func (m *Module) Open(ctx context.Context, in Intake) (Complaint, error) {
 	c.Messages = []Message{msg}
 	if m.cfg.Logger != nil {
 		m.cfg.Logger.Info("complaints: new complaint", "number", c.Number, "source", c.Source, "category", c.Category,
-			"from", phone.Masked())
+			"from", phone.Masked(), "unknownNumber", c.UnknownNumber)
 	}
 	return c, nil
 }
@@ -494,7 +524,7 @@ const selectComplaint = `
 	SELECT c.id::text, c.number, c.source, c.category, c.status, c.created_at, c.updated_at, c.closed_at,
 	       octet_length(c.journal), COALESCE(c.account_id::text, ''), c.phone,
 	       COALESCE(c.tenant_id::text, ''), COALESCE(t.name, ''),
-	       COALESCE(c.closed_by::text, ''), COALESCE(u.email, '')
+	       COALESCE(c.closed_by::text, ''), COALESCE(u.email, ''), c.unknown_number
 	FROM hub_complaints c
 	LEFT JOIN tenants t ON t.id = c.tenant_id
 	LEFT JOIN users u ON u.id = c.closed_by`
@@ -503,7 +533,7 @@ func scanComplaint(row pgx.Row) (Complaint, error) {
 	var c Complaint
 	var tenantName, closedBy, closedByEmail string
 	err := row.Scan(&c.ID, &c.Number, &c.Source, &c.Category, &c.Status, &c.CreatedAt, &c.UpdatedAt, &c.ClosedAt,
-		&c.JournalBytes, &c.AccountID, &c.Phone, &c.tenantID, &tenantName, &closedBy, &closedByEmail)
+		&c.JournalBytes, &c.AccountID, &c.Phone, &c.tenantID, &tenantName, &closedBy, &closedByEmail, &c.UnknownNumber)
 	if err != nil {
 		return c, err
 	}
@@ -630,7 +660,8 @@ func (m *Module) List(ctx context.Context, f Filter) ([]Complaint, error) {
 		       COALESCE((SELECT left(body, 140) FROM hub_complaint_messages WHERE complaint_id = c.id ORDER BY id LIMIT 1), ''),
 		       (SELECT count(*) FROM hub_complaint_messages WHERE complaint_id = c.id),
 		       COALESCE((SELECT sender FROM hub_complaint_messages WHERE complaint_id = c.id ORDER BY id DESC LIMIT 1), ''),
-		       (SELECT max(created_at) FROM hub_complaint_messages WHERE complaint_id = c.id)
+		       (SELECT max(created_at) FROM hub_complaint_messages WHERE complaint_id = c.id),
+		       c.unknown_number
 		FROM hub_complaints c LEFT JOIN tenants t ON t.id = c.tenant_id`
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
@@ -648,7 +679,7 @@ func (m *Module) List(ctx context.Context, f Filter) ([]Complaint, error) {
 		var tenantName string
 		if err := rows.Scan(&c.ID, &c.Number, &c.Source, &c.Category, &c.Status, &c.CreatedAt, &c.UpdatedAt, &c.ClosedAt,
 			&c.JournalBytes, &c.AccountID, &c.Phone, &c.tenantID, &tenantName,
-			&c.Preview, &c.MessageCount, &c.LastFrom, &c.LastMessageAt); err != nil {
+			&c.Preview, &c.MessageCount, &c.LastFrom, &c.LastMessageAt, &c.UnknownNumber); err != nil {
 			return nil, err
 		}
 		c.HasJournal = c.JournalBytes > 0

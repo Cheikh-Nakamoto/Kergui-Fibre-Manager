@@ -9,8 +9,9 @@ import {
   complaintWhatsAppLabel,
   dateTime,
   ko,
+  unknownNumberLabel,
 } from '../../../../../lib/format';
-import { AnswerForm, CloseForm } from '../forms';
+import { AnswerForm, CloseForm, NotKerguiForm } from '../forms';
 
 export const metadata = { title: 'Plainte' };
 
@@ -36,6 +37,12 @@ export default async function ComplaintPage({ params }: { params: Promise<{ ref:
         <h1>
           Plainte n° {c.number}{' '}
           <span className={`bo-pill ${complaintStatusTone[c.status] ?? ''}`}>{complaintStatusLabel[c.status] ?? c.status}</span>
+          {c.unknownNumber ? (
+            <>
+              {' '}
+              <span className="bo-pill warn">{unknownNumberLabel}</span>
+            </>
+          ) : null}
         </h1>
         <p className="bo-muted">
           {complaintCategoryLabel[c.category] ?? c.category} · {complaintSourceLabel[c.source] ?? c.source} · reçue le{' '}
@@ -84,6 +91,17 @@ export default async function ComplaintPage({ params }: { params: Promise<{ ref:
             <summary>Journal de l’app ({ko(c.journalBytes ?? 0)})</summary>
             <pre>{c.journal}</pre>
           </details>
+        </section>
+      ) : null}
+
+      {c.unknownNumber ? (
+        <section className="bo-card">
+          <h2>Pas de compte Kergui</h2>
+          <p className="bo-muted">
+            Ce numéro n’a pas de compte Kergui ; son message parlait de Kergui, il est devenu une plainte. Si ce n’est pas
+            pour Kergui, rangez-la dans « Hors Kergui » : elle quitte les plaintes et l’expéditeur ne reçoit rien.
+          </p>
+          <NotKerguiForm id={c.id} number={c.number} />
         </section>
       ) : null}
 

@@ -76,6 +76,16 @@ const (
 	// KindPassAdjusted is a running pass corrected from a household's page
 	// (issue #163): its end, its tier or a stop, before and after.
 	KindPassAdjusted auditdomain.AuditAction = "PASS_ADJUSTED_BY_ADMIN"
+	// KindOffTopicToComplaint, KindWhatsAppNumberIgnored and
+	// KindOffTopicDeleted are the « Hors Kergui » section's gestures (issue
+	// #166): a WhatsApp message made a complaint (« C'est une plainte »), a
+	// number whose messages go straight there, and a message deleted.
+	// KindComplaintNotForKergui is a « numéro inconnu » complaint set aside
+	// there (« Pas pour Kergui »).
+	KindOffTopicToComplaint   auditdomain.AuditAction = "WHATSAPP_OFFTOPIC_TO_COMPLAINT"
+	KindWhatsAppNumberIgnored auditdomain.AuditAction = "WHATSAPP_NUMBER_IGNORED"
+	KindOffTopicDeleted       auditdomain.AuditAction = "WHATSAPP_OFFTOPIC_DELETED"
+	KindComplaintNotForKergui auditdomain.AuditAction = "COMPLAINT_NOT_FOR_KERGUI"
 )
 
 // Kinds is every admin gesture kind: the log's read side shows these and
@@ -93,6 +103,7 @@ var Kinds = []auditdomain.AuditAction{
 	KindRemindersSet,
 	KindCatalogueEdited,
 	KindPassAdjusted,
+	KindOffTopicToComplaint, KindWhatsAppNumberIgnored, KindOffTopicDeleted, KindComplaintNotForKergui,
 }
 
 // IsKind reports whether s is an admin gesture kind.
@@ -120,6 +131,8 @@ const (
 	// TargetCatalogue is a pass of the catalogue; it has no UUID, its code
 	// is in the details.
 	TargetCatalogue = "catalogue"
+	// TargetOffTopic is a WhatsApp message of « Hors Kergui » (issue #166).
+	TargetOffTopic = "offtopic"
 )
 
 // Metadata keys the read side lifts out of the details.

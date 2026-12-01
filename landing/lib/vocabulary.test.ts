@@ -56,6 +56,7 @@ test('no device is « inconnu »: it is « à vérifier »', () => {
   assert.deepEqual(
     offending(files, /inconnu/i, [
       { path: 'app/admin/actions.ts', line: "'Action inconnue.'", why: 'a back-office form sent a wrong action' },
+      { path: 'lib/format.ts', line: "unknownNumberLabel = 'numéro inconnu'", why: 'a sender, not a device: the complaints\' mark (#166)' },
     ]),
     [],
   );
@@ -83,6 +84,8 @@ test('« plainte » sounds like the courts: the customer makes a « demande » (
       { path: 'lib/format.ts', line: "'Plainte close'", why: 'back-office journal label' },
       { path: 'lib/format.ts', line: "'Numéros admin (plaintes) changés'", why: 'back-office journal label' },
       { path: 'lib/format.ts', line: "complaint: 'Plainte'", why: 'back-office journal target' },
+      { path: 'lib/format.ts', line: "'Message « Hors Kergui » rangé en plainte'", why: 'back-office journal label (#166)' },
+      { path: 'lib/format.ts', line: "'Plainte rangée « Pas pour Kergui »'", why: 'back-office journal label (#166)' },
       { path: 'lib/hub.ts', line: '« plainte n° 12 »', why: 'a comment on the hub type' },
     ]),
     [],
