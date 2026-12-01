@@ -103,3 +103,47 @@ func TestTimeoutFor(t *testing.T) {
 		t.Errorf("lockWriteTimeout = %v: 80 rules at 1.5 s are two minutes", lockWriteTimeout)
 	}
 }
+
+// One network ticked through the core (#167): the close carries networks,
+// the 2.4 GHz network is never written, and the state says which one is
+// reserved.
+func TestWiFiLock_OneNetworkThroughTheCore(t *testing.T) {
+	c, _, box := lockCore(t)
+	touched := box.WiFiTouches(lockAP1)
+	status, body := call(t, c, "POST", "/api/wifi/lock/close", `{"preview":true,"networks":["`+lockAP5+`"]}`)
+	if status != http.StatusOK {
+		t.Fatalf("preview = %d %s", status, body)
+	}
+	var p struct {
+		ClosedAPs []string `json:"closed_aps"`
+		Networks  []string `json:"networks"`
+	}
+	if err := json.Unmarshal([]byte(body), &p); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.Networks, []string{lockAP5}) || !slices.Equal(p.ClosedAPs, []string{lockAP1, lockAP5}) {
+		t.Fatalf("preview networks %v of %v", p.Networks, p.ClosedAPs)
+	}
+	if status, body := call(t, c, "POST", "/api/wifi/lock/close", `{"networks":["`+lockAP5+`"]}`); status != http.StatusOK {
+		t.Fatalf("close = %d %s", status, body)
+	}
+	if box.WiFiPolicy(lockAP5) != "Allow" || box.WiFiPolicy(lockAP1) != "Disabled" || box.WiFiTouches(lockAP1) != touched {
+		t.Fatalf("AP1 %s (%d writes), AP5 %s; want AP5 alone reserved", box.WiFiPolicy(lockAP1),
+			box.WiFiTouches(lockAP1)-touched, box.WiFiPolicy(lockAP5))
+	}
+	var st struct {
+		State    string   `json:"state"`
+		Networks []string `json:"networks"`
+	}
+	_, body = call(t, c, "GET", "/api/wifi/lock", "")
+	if err := json.Unmarshal([]byte(body), &st); err != nil || st.State != "closed" || !slices.Equal(st.Networks, []string{lockAP5}) {
+		t.Fatalf("state = %+v (%v)", st, err)
+	}
+	if status, body := call(t, c, "POST", "/api/wifi/lock/open", ""); status != http.StatusOK {
+		t.Fatalf("open = %d %s", status, body)
+	}
+	if box.WiFiTouches(lockAP1) != touched {
+		t.Errorf("the reopening wrote AP1")
+	}
+	noHazard(t, box)
+}

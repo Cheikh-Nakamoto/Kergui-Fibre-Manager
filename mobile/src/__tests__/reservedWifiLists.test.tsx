@@ -3,7 +3,10 @@
 // network of the house, the devices seen on it checked, the protected ones
 // checked for good, a live counter of the box's shared places and
 // « Réserver » off beyond them; « Autoriser » while reserved asks on which
-// network(s), by default the one the device connects to.
+// network(s), by default the one the device connects to. And the networks
+// themselves (#167): a box per network of the house, only this phone's
+// ticked by default, « Réserver » off with none, and a network left out
+// never sent.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { Alert, Text } from 'react-native';
@@ -90,17 +93,18 @@ let lock: WiFiLockStatus;
 let slots: number;
 const approved = new Set([PC, TV, TABLET]);
 
-/** The phone's core: a preview network by network (#160). */
-function core(o: { lock?: WiFiLockStatus; slots?: number } = {}) {
+/** The phone's core: a preview network by network (#160). selfSSID: the network this phone is on. */
+function core(o: { lock?: WiFiLockStatus; slots?: number; selfSSID?: string } = {}) {
   lock = o.lock ?? lockStatus();
   slots = o.slots ?? 34;
+  const selfSSID = o.selfSSID ?? 'MonWiFi-2G';
   request.mockImplementation(async (method: string, path: string, raw: string) => {
     const ok = (v: unknown = {}) => ({ status: 200, body: JSON.stringify(v) });
     const body = raw ? JSON.parse(raw) : {};
     if (method === 'GET' && path === '/api/devices')
       return ok(
         [
-          dev(SELF, { Mark: 'Self', Hostname: 'Mon-Telephone' }),
+          dev(SELF, { Mark: 'Self', Hostname: 'Mon-Telephone', SSID: selfSSID }),
           dev(RELAY, { Hostname: 'Relais' }),
           dev(PC, { Hostname: 'Laptop-Bureau', SSID: 'MonWiFi-5G' }),
           dev(TV, { CustomName: 'TV salon' }),
@@ -116,6 +120,7 @@ function core(o: { lock?: WiFiLockStatus; slots?: number } = {}) {
         household_aps: [AP1, AP5],
         visitor_aps: [],
         closed_aps: [AP1, AP5],
+        networks: body.networks ?? [AP1, AP5],
         visitors_closed: false,
         devices: [...always, PC, TV, TABLET],
         always,
@@ -224,12 +229,69 @@ async function openPanel() {
   return r;
 }
 
+/** Ticks (or unticks) the network ap. */
+const tickNetwork = async (r: Root, ap: string) => {
+  await press(byId(r, `lock-net-${ap}`));
+  await settle();
+};
+
+describe('choosing the networks to reserve (#167)', () => {
+  it('a box per network of the house; this phone\'s network alone ticked, the other one\'s devices hidden', async () => {
+    core();
+    const r = await openPanel();
+    expect(texts(byId(r, `lock-net-${AP1}`)).join('')).toContain('MonWiFi-2G (2,4 GHz)');
+    expect(texts(byId(r, `lock-net-${AP5}`)).join('')).toContain('MonWiFi-5G (5 GHz)');
+    expect(checked(r, `lock-net-${AP1}`)).toBe(true);
+    expect(checked(r, `lock-net-${AP5}`)).toBe(false);
+    expect(byId(r, `lock-list-${AP1}-${TV}`)).toBeDefined();
+    expect(byId(r, `lock-list-${AP5}-${PC}`)).toBeUndefined();
+    // Only the ticked network counts: this phone, the relay, the TV.
+    expect(texts(byId(r, 'lock-count')).join('')).toBe('3 appareils sur 34 places');
+    // The preview is asked for the ticked network, for its free places.
+    expect(calls('POST', '/api/wifi/lock/close').some(([, , b]) => JSON.stringify(JSON.parse(b).networks) === JSON.stringify([AP1]))).toBe(
+      true,
+    );
+    await tickNetwork(r, AP5);
+    expect(checked(r, `lock-net-${AP5}`)).toBe(true);
+    expect(byId(r, `lock-list-${AP5}-${PC}`)).toBeDefined();
+    expect(texts(byId(r, 'lock-count')).join('')).toBe('7 appareils sur 34 places');
+  });
+
+  it('no network ticked: « Réserver » off, and why', async () => {
+    core();
+    const r = await openPanel();
+    expect(disabled(r, 'lock-reserve')).toBe(false);
+    await tickNetwork(r, AP1);
+    expect(checked(r, `lock-net-${AP1}`)).toBe(false);
+    expect(disabled(r, 'lock-reserve')).toBe(true);
+    expect(texts(byId(r, 'lock-networks-none')).join('')).toBe('Cochez au moins un réseau à réserver.');
+  });
+
+  it('this phone on no network of the house: nothing ticked', async () => {
+    core({ selfSSID: 'Voisin' });
+    const r = await openPanel();
+    expect(checked(r, `lock-net-${AP1}`)).toBe(false);
+    expect(checked(r, `lock-net-${AP5}`)).toBe(false);
+    expect(disabled(r, 'lock-reserve')).toBe(true);
+  });
+
+  it('« Réserver » sends the network ticked alone, and its list alone', async () => {
+    core();
+    const r = await openPanel();
+    await press(byId(r, 'lock-reserve'));
+    await settle(() => calls('POST', '/api/wifi/lock/close').some(([, , b]) => !JSON.parse(b).preview));
+    const sent = JSON.parse(calls('POST', '/api/wifi/lock/close').find(([, , b]) => !JSON.parse(b).preview)![2]);
+    expect(sent.networks).toEqual([AP1]);
+    expect(Object.keys(sent.allow)).toEqual([AP1]);
+    expect(new Set(sent.allow[AP1])).toEqual(new Set([SELF, RELAY, TV]));
+  });
+});
+
 describe('reserving network by network (#160)', () => {
   it('one list per network, the devices seen there checked, the protected ones checked for good, a live counter', async () => {
     core();
     const r = await openPanel();
-    expect(texts(byId(r, `lock-list-${AP1}-title`)).join('')).toBe('MonWiFi-2G (2,4 GHz)');
-    expect(texts(byId(r, `lock-list-${AP5}-title`)).join('')).toBe('MonWiFi-5G (5 GHz)');
+    await tickNetwork(r, AP5);
     // Seen on the 2.4 GHz network: the TV only; on the 5 GHz one, the laptop and the tablet.
     expect(checked(r, `lock-list-${AP1}-${TV}`)).toBe(true);
     expect(checked(r, `lock-list-${AP1}-${PC}`)).toBe(false);
@@ -256,18 +318,21 @@ describe('reserving network by network (#160)', () => {
   it('« Réserver » sends the lists of each network', async () => {
     core();
     const r = await openPanel();
+    await tickNetwork(r, AP5);
     await press(byId(r, `lock-list-${AP1}-${PC}`));
     await press(byId(r, 'lock-reserve'));
     await settle(() => calls('POST', '/api/wifi/lock/close').some(([, , b]) => !JSON.parse(b).preview));
     const sent = JSON.parse(calls('POST', '/api/wifi/lock/close').find(([, , b]) => !JSON.parse(b).preview)![2]);
     expect(new Set(sent.allow[AP1])).toEqual(new Set([SELF, RELAY, TV, PC]));
     expect(new Set(sent.allow[AP5])).toEqual(new Set([SELF, RELAY, PC, TABLET]));
+    expect(new Set(sent.networks)).toEqual(new Set([AP1, AP5]));
     expect(alert.mock.calls[0][1]).toContain('Seuls les 5 appareils autorisés');
   });
 
   it('beyond the free places: « Réserver » off, and how many to uncheck', async () => {
     core({ slots: 6 });
     const r = await openPanel();
+    await tickNetwork(r, AP5);
     expect(texts(byId(r, 'lock-count')).join('')).toBe('7 appareils sur 6 places');
     expect(texts(byId(r, 'lock-slots-over')).join('')).toBe('La box n’a que 6 places. Décochez encore 1 appareil.');
     expect(byId(r, 'lock-reserve').props.accessibilityState?.disabled).toBe(true);

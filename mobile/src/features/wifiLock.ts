@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import * as SecureStore from 'expo-secure-store';
 import { useEffect } from 'react';
 import { create } from 'zustand';
@@ -199,6 +199,9 @@ export function useReservePreview(req: WiFiLockCloseRequest, enabled: boolean) {
     enabled,
     queryFn: () => api.wifiLockPreview(req),
     retry: false,
+    // A network ticked or unticked asks again (#167): the panel keeps the
+    // last answer meanwhile, rather than its lists vanishing.
+    placeholderData: keepPreviousData,
   });
 }
 

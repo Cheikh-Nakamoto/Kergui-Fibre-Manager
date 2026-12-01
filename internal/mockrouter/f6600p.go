@@ -145,6 +145,9 @@ type F6600P struct {
 	wifiBreakIn int
 	wifiBroken  bool
 	wifiLost    map[string]bool
+	// wifiTouched counts, per access point, the writes that changed it: a
+	// rule added or deleted, a mode switched (WiFiTouches, #167).
+	wifiTouched map[string]int
 	apEnabled   map[string]bool
 	ssids       []ssidEntry
 	// stations are the devices present on the box. The Wi-Fi client, DHCP and
@@ -651,10 +654,12 @@ func (s *F6600P) applyWiFiRule(w http.ResponseWriter, vals url.Values) {
 			ap:   vals.Get("Interface"),
 			name: vals.Get("Name"),
 		})
+		s.touch(vals.Get("Interface"))
 		xmlError(w, "SUCC")
 	case "Delete":
 		for i := range s.wifiRules {
 			if s.wifiRuleID(i) == vals.Get("_InstID") {
+				s.touch(s.wifiRules[i].ap)
 				s.deleteWiFiRule(i)
 				xmlError(w, "SUCC")
 				return

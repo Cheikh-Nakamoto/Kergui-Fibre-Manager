@@ -22,8 +22,11 @@ import {
   defaultSelection,
   lockView,
   networkRows,
+  onNetworks,
+  phoneNetworks,
   reserveCheck,
   selectionCount,
+  toggleNetwork,
   toggleSelection,
   visitorCandidates,
   type LockView,
@@ -482,9 +485,14 @@ function Open({ status, view, onClose }: { status: WiFiLockStatus; view: LockVie
   const ask = candidates.filter((c) => !answers[c.name] || answers[c.name] === 'unsure');
   const unanswered = candidates.some((c) => !answers[c.name]);
   const visitorIds = candidates.filter((c) => answers[c.name] === 'yes' || answers[c.name] === 'unsure').flatMap((c) => c.ids);
-  const req: WiFiLockCloseRequest = candidates.length
+  const base: WiFiLockCloseRequest = candidates.length
     ? { visitor_aps: visitorIds, visitors_closed: visitorIds.length > 0 && visitorsClosed }
     : {};
+  // The networks ticked (#167), for the networks offered (rowsKey): by
+  // default the one this phone is on, when it is the house's. A network left
+  // out is never sent: the core never writes it.
+  const [nets, setNets] = useState<{ key: string; ids: string[] } | null>(null);
+  const req: WiFiLockCloseRequest = nets?.ids.length ? { ...base, networks: nets.ids } : base;
   const preview = useReservePreview(req, view.state === 'open');
   // Network by network (#160): each closed network's boxes, checked by
   // default for the devices seen on it; the counter counts them all, the
@@ -493,8 +501,13 @@ function Open({ status, view, onClose }: { status: WiFiLockStatus; view: LockVie
   const rowsKey = preview.data ? preview.data.closed_aps.join(',') : '';
   const [sel, setSel] = useState<{ key: string; sel: Selection } | null>(null);
   if (preview.data && rows && sel?.key !== rowsKey) setSel({ key: rowsKey, sel: defaultSelection(preview.data) });
-  const chosen = rows && sel?.key === rowsKey ? sel.sel : null;
+  const selfSSID = devices?.find((d) => d.Mark === 'Self')?.SSID;
+  if (preview.data && rows && devices && nets?.key !== rowsKey)
+    setNets({ key: rowsKey, ids: phoneNetworks(preview.data.closed_aps, status.aps, selfSSID) });
+  const ticked = rows && nets?.key === rowsKey ? nets.ids : null;
+  const chosen = rows && sel?.key === rowsKey && ticked ? onNetworks(sel.sel, ticked) : null;
   const counted = chosen && preview.data ? selectionCount(chosen, preview.data) : null;
+  const noNetwork = !!ticked && ticked.length === 0;
   // With lists, the room is the counter's: the preview's « liste pleine »
   // is for the lists it would write by default.
   const check = preview.data
@@ -519,14 +532,14 @@ function Open({ status, view, onClose }: { status: WiFiLockStatus; view: LockVie
           confirmLabel: t('lock.confirmYes'),
           icon: 'home-lock',
         });
-        if (yes) act.mutate({ kind: 'reserve', req: chosen ? { ...req, allow: chosen } : req });
+        if (yes) act.mutate({ kind: 'reserve', req: chosen && ticked ? { ...base, networks: ticked, allow: chosen } : req });
       },
       t('lock.reserve'),
     );
 
   const answer = (c: VisitorCandidate, a: VisitorAnswer) => void prefs.update(box, { visitors: { [c.name]: a } });
   const over = counted?.over ?? 0;
-  const off = view.state === 'busy' || !check?.ok || unanswered || act.isPending || over > 0;
+  const off = view.state === 'busy' || !check?.ok || unanswered || act.isPending || over > 0 || noNetwork;
 
   return (
     <View style={styles.actions}>
@@ -558,13 +571,20 @@ function Open({ status, view, onClose }: { status: WiFiLockStatus; view: LockVie
           <Switch value={visitorsClosed} onValueChange={setVisitorsClosed} testID="lock-visitors-close" />
         </View>
       ) : null}
-      {rows && chosen && preview.data ? (
+      {rows && chosen && ticked && sel && preview.data ? (
         <NetworkLists
           rows={rows}
-          sel={chosen}
+          sel={sel.sel}
+          ticked={ticked}
           devices={devices ?? []}
-          onToggle={(ap, mac) => setSel({ key: rowsKey, sel: toggleSelection(chosen, preview.data!, ap, mac) })}
+          onNetwork={(ap) => setNets({ key: rowsKey, ids: toggleNetwork(ticked, ap) })}
+          onToggle={(ap, mac) => setSel({ key: rowsKey, sel: toggleSelection(sel.sel, preview.data!, ap, mac) })}
         />
+      ) : null}
+      {noNetwork ? (
+        <Text variant="bodyMedium" testID="lock-networks-none">
+          {t('lock.networksNone')}
+        </Text>
       ) : null}
       {counted ? (
         <Text variant="bodyMedium" testID="lock-count">
@@ -645,19 +665,24 @@ function Open({ status, view, onClose }: { status: WiFiLockStatus; view: LockVie
 }
 
 /**
- * The reservation's lists, network by network (#160): a box per device on
- * each network; this phone, the relays and the owner's phones checked and
- * locked (#106, D5).
+ * The reservation's lists, network by network (#160): a box per network of
+ * the house, the ones ticked reserved (#167), and under each one ticked a box
+ * per device; this phone, the relays and the owner's phones checked and
+ * locked (#106, D5). A network unticked shows no device: it is not written.
  */
 function NetworkLists({
   rows,
   sel,
+  ticked,
   devices,
+  onNetwork,
   onToggle,
 }: {
   rows: NetworkRows[];
   sel: Selection;
+  ticked: string[];
   devices: Device[];
+  onNetwork: (ap: string) => void;
   onToggle: (ap: string, mac: string) => void;
 }) {
   const names = useMemo(() => {
@@ -668,13 +693,20 @@ function NetworkLists({
   return (
     <View style={styles.actions} testID="lock-lists">
       <Text variant="titleSmall">{t('lock.listsTitle')}</Text>
+      <Muted variant="bodySmall">{t('lock.networksHint')}</Muted>
       <Muted variant="bodySmall">{t('lock.listsHint')}</Muted>
       {rows.map((n) => (
         <View key={n.id} testID={`lock-list-${n.id}`}>
-          <Text variant="titleSmall" testID={`lock-list-${n.id}-title`}>
-            {n.title}
-          </Text>
-          {n.rows.map((r) => {
+          <Checkbox.Item
+            label={n.title}
+            status={ticked.includes(n.id) ? 'checked' : 'unchecked'}
+            onPress={() => onNetwork(n.id)}
+            position="leading"
+            labelVariant="titleSmall"
+            labelStyle={styles.left}
+            testID={`lock-net-${n.id}`}
+          />
+          {(ticked.includes(n.id) ? n.rows : []).map((r) => {
             const on = r.locked || (sel[n.id] ?? []).includes(r.mac);
             return (
               <Checkbox.Item

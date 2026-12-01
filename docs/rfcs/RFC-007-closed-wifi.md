@@ -260,6 +260,26 @@ window runs or is due, and the core did not open it (« Rouvrir » clears the in
   reservation, or the next read of the state, takes off the rules Kergui left there.
 - Measured on the mock at the real ratio (1.5 s a write, `KERGUI_SLOW_BOX=1`): see the ticket.
 
+**The networks the household ticks** (#167, measured on 0.3.2 on 2026-12-01: « Réserver »
+reserved both networks of the house at once):
+
+- The panel has a box per network a reservation may close (the household's, and the visitors'
+  with « Réserver aussi le Wi-Fi des visiteurs »). By default only the network this phone is on is
+  ticked, when it is one of them; otherwise none, and « Réserver » is off until one is. Under each
+  network ticked, its devices (above); a network unticked shows none, and the counter counts the
+  ticked ones only.
+- `POST /api/wifi/lock/close` (and its preview) takes `networks: ["<ap>", …]`. The preview keeps
+  `closed_aps` (every network offered, with `suggested` for each) and says in `networks` the ones
+  the reservation writes, on which `lists`, `rules` and `slots` are counted. Without `networks`: the
+  ones ticked last time (« Le refermer »), or every one when the household never chose, as before.
+  An empty list is refused.
+- The choice is kept (`wifi_lock.networks`, migration 0018) and the intent's closed networks are
+  those only: a network left out is never written, neither by the reservation, its return to the
+  previous state, the add window, « Rouvrir » (and its refusals written back), nor « Le refermer ».
+  The state (`GET /api/wifi/lock`) says them in `networks`; « Sur quel réseau réservé ? » offers
+  them. Through the relay the owner's signed wish carries them (`WiFiIntent.networks`), so the
+  relay watches and reserves again those networks only.
+
 ### D5. Bloqué: « Couper internet », and optionally « Le déconnecter aussi du Wi-Fi »
 
 Two ways to block, chosen per device:

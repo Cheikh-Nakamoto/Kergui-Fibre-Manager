@@ -221,6 +221,11 @@ export type WiFiLockStatus = {
    * network id; null (older cores: absent) when it never chose.
    */
   lists?: Record<string, string[]> | null;
+  /**
+   * The networks the reservation covers (#167): the ones the household
+   * ticked, or every one it closes when it never chose (older cores: absent).
+   */
+  networks?: string[];
 };
 
 /** POST /api/wifi/lock/close: the preview (write-free) or what was closed. */
@@ -228,6 +233,11 @@ export type WiFiLockPreview = {
   household_aps: string[];
   visitor_aps: string[];
   closed_aps: string[];
+  /**
+   * The ones of closed_aps the reservation writes (#167; older cores:
+   * absent): the lists, the rules and the free places are counted on them.
+   */
+  networks?: string[];
   visitors_closed: boolean;
   /** The allow list that would be written. */
   devices: string[];
@@ -269,4 +279,10 @@ export type WiFiLockCloseRequest = {
    * every authorised device when the household never chose.
    */
   allow?: Record<string, string[]>;
+  /**
+   * The networks ticked (#167), by id: a network left out is never written.
+   * Absent: the ones ticked last time, or every one when the household
+   * never chose.
+   */
+  networks?: string[];
 };

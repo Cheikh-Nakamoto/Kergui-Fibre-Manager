@@ -22,12 +22,12 @@ func NewWiFiLockRepo(db *DB) *WiFiLockRepo { return &WiFiLockRepo{db: db.SQL()} 
 // WiFiLockIntent returns the box's intent, open when never saved.
 func (r *WiFiLockRepo) WiFiLockIntent(ctx context.Context, routerID string) (domain.WiFiLockIntent, error) {
 	var closed, visitorsClosed int
-	var household, visitors, lists, pending string
+	var household, visitors, lists, pending, networks string
 	var until, start, since, foundOpen int64
 	err := r.db.QueryRowContext(ctx, `
-SELECT closed, household_aps, visitor_aps, visitors_closed, window_until, window_start, since, found_open, lists, pending
+SELECT closed, household_aps, visitor_aps, visitors_closed, window_until, window_start, since, found_open, lists, pending, networks
 FROM wifi_lock WHERE router_id=?`, routerID).Scan(&closed, &household, &visitors, &visitorsClosed, &until, &start, &since, &foundOpen,
-		&lists, &pending)
+		&lists, &pending, &networks)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.WiFiLockIntent{}, nil
 	}
@@ -54,6 +54,12 @@ FROM wifi_lock WHERE router_id=?`, routerID).Scan(&closed, &household, &visitors
 	if i.Lists, err = decodeLists(lists); err != nil {
 		return domain.WiFiLockIntent{}, err
 	}
+	if networks != "" {
+		i.Networks = []string{}
+		if err := json.Unmarshal([]byte(networks), &i.Networks); err != nil {
+			return domain.WiFiLockIntent{}, err
+		}
+	}
 	return i, nil
 }
 
@@ -77,16 +83,23 @@ func (r *WiFiLockRepo) SaveWiFiLockIntent(ctx context.Context, routerID string, 
 	if err != nil {
 		return err
 	}
+	// The networks ticked (#167): '' when the household never chose.
+	var networks string
+	if i.Networks != nil {
+		if networks, err = encodeAPs(i.Networks); err != nil {
+			return err
+		}
+	}
 	_, err = r.db.ExecContext(ctx, `
-INSERT INTO wifi_lock (router_id, closed, household_aps, visitor_aps, visitors_closed, window_until, window_start, since, found_open, lists, pending)
-VALUES (?,?,?,?,?,?,?,?,?,?,?)
+INSERT INTO wifi_lock (router_id, closed, household_aps, visitor_aps, visitors_closed, window_until, window_start, since, found_open, lists, pending, networks)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(router_id) DO UPDATE SET
   closed=excluded.closed, household_aps=excluded.household_aps, visitor_aps=excluded.visitor_aps,
   visitors_closed=excluded.visitors_closed, window_until=excluded.window_until,
   window_start=excluded.window_start, since=excluded.since, found_open=excluded.found_open,
-  lists=excluded.lists, pending=excluded.pending`,
+  lists=excluded.lists, pending=excluded.pending, networks=excluded.networks`,
 		routerID, boolToInt(i.Closed), household, visitors, boolToInt(i.VisitorsClosed),
-		unixOrZero(i.WindowUntil), unixOrZero(i.WindowStart), unixOrZero(i.Since), unixOrZero(i.FoundOpen), lists, pending)
+		unixOrZero(i.WindowUntil), unixOrZero(i.WindowStart), unixOrZero(i.Since), unixOrZero(i.FoundOpen), lists, pending, networks)
 	return err
 }
 

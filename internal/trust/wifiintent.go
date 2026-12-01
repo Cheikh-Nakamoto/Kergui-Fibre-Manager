@@ -32,6 +32,10 @@ type WiFiIntent struct {
 	HouseholdAPs   []string `json:"household_aps,omitempty"`
 	VisitorAPs     []string `json:"visitor_aps,omitempty"`
 	VisitorsClosed bool     `json:"visitors_closed,omitempty"`
+	// Networks are the networks the household ticked to reserve (#167);
+	// absent when it never chose (every one). The relay never reserves, nor
+	// watches, a network left out.
+	Networks []string `json:"networks,omitempty"`
 	// Since is when the household last reserved or opened it.
 	Since time.Time `json:"since"`
 }

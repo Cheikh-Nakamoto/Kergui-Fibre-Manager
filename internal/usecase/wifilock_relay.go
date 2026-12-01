@@ -258,7 +258,7 @@ func (uc *WiFiLock) AdoptIntent(ctx context.Context, baseURL string, w domain.Wi
 		return false, err
 	}
 	next := domain.WiFiLockIntent{Closed: w.Closed, HouseholdAPs: w.HouseholdAPs, VisitorAPs: w.VisitorAPs,
-		VisitorsClosed: w.VisitorsClosed, Since: w.Since}
+		VisitorsClosed: w.VisitorsClosed, Networks: w.Networks, Since: w.Since}
 	if err := uc.store.SaveWiFiLockIntent(ctx, key, next); err != nil {
 		return false, err
 	}

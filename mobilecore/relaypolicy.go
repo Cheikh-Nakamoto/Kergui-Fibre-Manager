@@ -204,7 +204,7 @@ func (c *Core) relayIntent(box string) *trust.WiFiIntent {
 		return nil
 	}
 	return &trust.WiFiIntent{Box: box, Reserved: intent.Closed, HouseholdAPs: intent.HouseholdAPs,
-		VisitorAPs: intent.VisitorAPs, VisitorsClosed: intent.VisitorsClosed, Since: intent.Since.UTC()}
+		VisitorAPs: intent.VisitorAPs, VisitorsClosed: intent.VisitorsClosed, Networks: intent.Networks, Since: intent.Since.UTC()}
 }
 
 func sameIntent(a, b *trust.WiFiIntent) bool {
@@ -212,5 +212,6 @@ func sameIntent(a, b *trust.WiFiIntent) bool {
 		return a == b
 	}
 	return a.Box == b.Box && a.Reserved == b.Reserved && a.VisitorsClosed == b.VisitorsClosed && a.Since.Equal(b.Since) &&
-		slices.Equal(a.HouseholdAPs, b.HouseholdAPs) && slices.Equal(a.VisitorAPs, b.VisitorAPs)
+		slices.Equal(a.HouseholdAPs, b.HouseholdAPs) && slices.Equal(a.VisitorAPs, b.VisitorAPs) &&
+		slices.Equal(a.Networks, b.Networks)
 }

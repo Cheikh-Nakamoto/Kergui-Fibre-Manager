@@ -10,7 +10,8 @@
 #   - « Voir les appareils de la maison » the first time (R5, R8): two
 #     groups, « Autoriser ces N appareils » (nothing new ticked here);
 #   - « Gérer »: the visitors' question once (R9), the private address
-#     advice (R10), « Réserver mon Wi-Fi à la maison », one confirmation;
+#     advice (R10), « Réserver mon Wi-Fi à la maison », one confirmation
+#     (the network this phone is on is ticked by default, #167);
 #   - the add window: « Ajout d'appareil : encore N min » (R12), « Encore
 #     5 min », the QR code from a typed password, « Refermer maintenant »;
 #   - « Rouvrir avec le mot de passe » (free);
@@ -207,17 +208,24 @@ appId: org.kergui.app
     label: "« Refermer maintenant »: reserved again"
 
 # « Rouvrir avec le mot de passe »: free. The panel stays open on the new
-# state, as it does after « Réserver »; « Annuler » closes it.
+# state, as it does after « Réserver »; « Annuler » closes it. Since #160
+# the open panel lists the networks and their devices above « Réserver »,
+# below the fold of a 320×640 screen: wait for the state, then scroll to it
+# (#167: waiting for « Réserver » itself never scrolled, and failed).
 - tapOn:
     id: lock-reopen
 - extendedWaitUntil:
     visible:
-      id: lock-reserve
+      id: lock-panel-state
+      text: "Ouvert avec mot de passe"
     timeout: 30000
-    label: "Open with the password again: « Réserver » is offered"
-- assertVisible:
-    id: lock-panel-state
-    text: "Ouvert avec mot de passe"
+    label: "Open with the password again"
+- scrollUntilVisible:
+    element:
+      id: lock-reserve
+    direction: DOWN
+    timeout: 20000
+    label: "« Réserver » is offered again"
 - scrollUntilVisible:
     element:
       id: lock-panel-cancel

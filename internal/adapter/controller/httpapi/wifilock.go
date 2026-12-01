@@ -16,8 +16,9 @@ import (
 // and, with the same paths, the relay (#109).
 //
 //	GET  /api/wifi/lock          the box's state, the intent, the places, the window
-//	POST /api/wifi/lock/close    {"preview", "visitor_aps", "visitors_closed", "allow"}: Max, the preview free;
-//	                             allow: {"<ap>": ["<mac>", …]}, the devices of each network (#160)
+//	POST /api/wifi/lock/close    {"preview", "visitor_aps", "visitors_closed", "allow", "networks"}: Max, the preview free;
+//	                             allow: {"<ap>": ["<mac>", …]}, the devices of each network (#160);
+//	                             networks: ["<ap>", …], the networks ticked, the others never written (#167)
 //	POST /api/wifi/lock/open     free, even with a lapsed pass
 //	POST /api/wifi/lock/window   {"action": "open" | "extend" | "close"}: open and extend Max
 //
@@ -27,7 +28,7 @@ import (
 //	POST /api/wifi/lock/admit     {"mac", "aps"}: one address added (« OK » in a window, a co-owner away)
 //	POST /api/wifi/lock/withdraw  {"mac"}: one address taken off (« 1 » on a reserved Wi-Fi)
 //	POST /api/wifi/lock/reclose   {"aps"}: the signed window's networks closed again at its deadline
-//	POST /api/wifi/lock/adopt     {"reserved", "household_aps", "visitor_aps", "visitors_closed", "since"}:
+//	POST /api/wifi/lock/adopt     {"reserved", "household_aps", "visitor_aps", "visitors_closed", "networks", "since"}:
 //	                              the household's wish the owner signed, the later one wins (#132)
 //	POST /api/wifi/lock/reserve-again  « Le refermer » from WhatsApp: a box found open, back to Allow (#132)
 //
@@ -73,6 +74,8 @@ type wifiLockStatusView struct {
 	// Lists are the devices the household chose for each reserved network
 	// (#160), by access point; null when it never chose.
 	Lists map[string][]string `json:"lists"`
+	// Networks are the networks the reservation covers (#167).
+	Networks []string `json:"networks"`
 }
 
 type wifiLockFullView struct {
@@ -86,8 +89,10 @@ type wifiLockPreviewView struct {
 	VisitorAPs     []string `json:"visitor_aps"`
 	ClosedAPs      []string `json:"closed_aps"`
 	VisitorsClosed bool     `json:"visitors_closed"`
-	Devices        []string `json:"devices"`
-	Always         []string `json:"always"`
+	// Networks are the ones of closed_aps the reservation writes (#167).
+	Networks []string `json:"networks"`
+	Devices  []string `json:"devices"`
+	Always   []string `json:"always"`
 	// Relays are the relays whose address is known; none while the
 	// household has one is « relais inconnu ».
 	Relays      []string          `json:"relays"`
@@ -156,7 +161,7 @@ func windowView(w usecase.WiFiWindow) wifiWindowView {
 func previewView(p usecase.WiFiLockPreview) wifiLockPreviewView {
 	v := wifiLockPreviewView{
 		HouseholdAPs: orEmpty(p.HouseholdAPs), VisitorAPs: orEmpty(p.VisitorAPs), ClosedAPs: orEmpty(p.ClosedAPs),
-		VisitorsClosed: p.VisitorsClosed, Devices: macList(p.Devices), Always: macList(p.Always),
+		Networks: orEmpty(p.Networks), VisitorsClosed: p.VisitorsClosed, Devices: macList(p.Devices), Always: macList(p.Always),
 		Relays: macList(p.Relays), SelfPrivate: p.SelfPrivate, Places: p.Places, PlacesKnown: p.PlacesKnown,
 	}
 	if !p.Self.IsZero() {
@@ -201,6 +206,7 @@ func (s *Server) wifiLockStatus(w http.ResponseWriter, r *http.Request) {
 		VisitorsClosed: st.VisitorsClosed, Window: windowView(st.Window), Allowed: st.Allowed,
 		Places: st.Places, PlacesKnown: st.PlacesKnown, FoundOpen: st.FoundOpen, FoundOpenSince: stamp(st.FoundOpenSince),
 		Intended: st.Closed, Since: stamp(st.Since), Cut: macList(st.Cut), Lists: macLists(st.Lists),
+		Networks: orEmpty(st.Networks),
 	}
 	for _, ap := range st.APs {
 		v.APs = append(v.APs, wifiAPView{ID: ap.ID, Band: ap.Band, Name: ap.Name, Mode: ap.Mode, Visitors: ap.Visitors})
@@ -218,6 +224,9 @@ func (s *Server) wifiLockClose(w http.ResponseWriter, r *http.Request) {
 		// Allow: the devices chosen for each network (#160), by access
 		// point; absent keeps the lists kept, or every approved device.
 		Allow map[string][]string `json:"allow"`
+		// Networks: the networks ticked (#167); absent keeps the last ones,
+		// or every one when the household never chose.
+		Networks []string `json:"networks"`
 	}
 	if err := decodeOptional(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -227,7 +236,8 @@ func (s *Server) wifiLockClose(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, domain.ErrNotImplemented)
 		return
 	}
-	in := usecase.WiFiCloseInput{MACFilterInput: s.filterInput(), VisitorAPs: req.VisitorAPs, VisitorsClosed: req.VisitorsClosed}
+	in := usecase.WiFiCloseInput{MACFilterInput: s.filterInput(), VisitorAPs: req.VisitorAPs, VisitorsClosed: req.VisitorsClosed,
+		Networks: req.Networks}
 	if req.Allow != nil {
 		in.Allow = map[string][]domain.MAC{}
 		for ap, raw := range req.Allow {
@@ -433,6 +443,7 @@ func (s *Server) wifiLockAdopt(w http.ResponseWriter, r *http.Request) {
 		HouseholdAPs   []string `json:"household_aps"`
 		VisitorAPs     []string `json:"visitor_aps"`
 		VisitorsClosed bool     `json:"visitors_closed"`
+		Networks       []string `json:"networks"`
 		Since          string   `json:"since"`
 	}
 	if err := decodeOptional(w, r, &req); err != nil {
@@ -450,7 +461,7 @@ func (s *Server) wifiLockAdopt(w http.ResponseWriter, r *http.Request) {
 	}
 	changed, err := s.svc.WiFiLock.AdoptIntent(r.Context(), s.cfg.BaseURL, domain.WiFiLockIntent{
 		Closed: req.Reserved, HouseholdAPs: req.HouseholdAPs, VisitorAPs: req.VisitorAPs,
-		VisitorsClosed: req.VisitorsClosed, Since: since,
+		VisitorsClosed: req.VisitorsClosed, Networks: req.Networks, Since: since,
 	})
 	if err != nil {
 		s.writeErr(w, err)

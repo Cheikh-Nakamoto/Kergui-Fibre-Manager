@@ -207,6 +207,7 @@ func (s *F6600P) setWiFiMode(ap, mode string) {
 	}
 	s.wifiACL[ap] = mode
 	s.wifiInert[ap] = false
+	s.touch(ap)
 	for i := range s.wifiRules {
 		if s.wifiRules[i].ap == ap && mode != "Disabled" {
 			s.wifiRules[i].admitted = mode == "Allow"
@@ -249,6 +250,24 @@ func (s *F6600P) dropUnlisted(ap string) {
 			st.LinkSecs = 0
 		}
 	}
+}
+
+// WiFiTouches counts the writes that changed the access point ap since the
+// mock started: each rule added to it or deleted from it, each switch of its
+// mode (one that leaves the mode as it was is not counted). A network the
+// household did not choose to reserve stays at what it was (#167).
+func (s *F6600P) WiFiTouches(ap string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.wifiTouched[ap]
+}
+
+// touch records a write that changed ap. The caller holds s.mu.
+func (s *F6600P) touch(ap string) {
+	if s.wifiTouched == nil {
+		s.wifiTouched = map[string]int{}
+	}
+	s.wifiTouched[ap]++
 }
 
 // hazard records a write that read a list the wrong way. The caller holds s.mu.

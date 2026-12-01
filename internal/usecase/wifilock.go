@@ -172,11 +172,22 @@ func (s *lockSession) closedAPs() []string {
 	}
 	out := make([]string, 0, len(want))
 	for _, id := range want {
-		if _, ok := s.box.AP(id); ok {
+		if _, ok := s.box.AP(id); ok && (s.intent.Networks == nil || slices.Contains(s.intent.Networks, id)) {
 			out = append(out, id)
 		}
 	}
 	return out
+}
+
+// refusalAPs are the networks whose Wi-Fi refusals a reopening writes back
+// (D4): the household's, only the ones it reserved when it chose (#167): a
+// network it left out is not the reservation's to write.
+func (s *lockSession) refusalAPs() []string {
+	aps := s.householdAPs()
+	if s.intent.Networks == nil {
+		return aps
+	}
+	return slices.DeleteFunc(aps, func(ap string) bool { return !slices.Contains(s.intent.Networks, ap) })
 }
 
 // householdAPs are the household's access points, as the box has them.
@@ -316,6 +327,11 @@ type WiFiCloseInput struct {
 	// device on every network, as before. Through the relay they are the
 	// owner's, in the signed command: the relay never builds them (D9).
 	Allow map[string][]domain.MAC
+	// Networks are the networks the household ticked to reserve (#167),
+	// among the ones a close shuts; a network left out is never written.
+	// Nil: the ones it ticked last time (« Le refermer »), or every one
+	// when it never chose, as before. Empty: none, refused.
+	Networks []string
 }
 
 // WiFiLockPreview is what a close would write, read before any write
@@ -323,6 +339,11 @@ type WiFiCloseInput struct {
 type WiFiLockPreview struct {
 	HouseholdAPs, VisitorAPs, ClosedAPs []string
 	VisitorsClosed                      bool
+	// Networks are the ones of ClosedAPs the reservation writes (#167): the
+	// household's ticks. The rules, the places and the lists are counted on
+	// them; what the screen offers (Seen, Suggested) is for every one of
+	// ClosedAPs, so it can tick another.
+	Networks []string
 	// Devices is the allow list; Always are the ones in it that cannot be
 	// unchecked: this phone, the relays, the Owner phones.
 	Devices, Always []domain.MAC
@@ -375,8 +396,13 @@ func (uc *WiFiLock) preview(ctx context.Context, s *lockSession, in WiFiCloseInp
 	if visitors == nil {
 		visitors = s.intent.VisitorAPs
 	}
-	household, guests, closed := lockAPs(s.box, visitors, in.VisitorsClosed)
-	p := WiFiLockPreview{HouseholdAPs: household, VisitorAPs: guests, ClosedAPs: closed, VisitorsClosed: in.VisitorsClosed}
+	household, guests, offered := lockAPs(s.box, visitors, in.VisitorsClosed)
+	p := WiFiLockPreview{HouseholdAPs: household, VisitorAPs: guests, ClosedAPs: offered, VisitorsClosed: in.VisitorsClosed}
+	closed, err := chosenNetworks(offered, in.Networks, s.intent.Networks)
+	if err != nil {
+		return p, domain.WiFiLockTarget{}, members{}, err
+	}
+	p.Networks = closed
 	lists := in.Allow
 	if lists == nil {
 		lists = s.intent.Lists // the household's last choice (« Le refermer »)
@@ -384,9 +410,6 @@ func (uc *WiFiLock) preview(ctx context.Context, s *lockSession, in WiFiCloseInp
 	lists = onlyOn(lists, closed)
 	if lists == nil && uc.approvals == nil {
 		return p, domain.WiFiLockTarget{}, members{}, ErrNoApprovals
-	}
-	if len(closed) == 0 {
-		return p, domain.WiFiLockTarget{}, members{}, fmt.Errorf("%w: aucun réseau Wi-Fi de la maison à fermer", domain.ErrInvalidInput)
 	}
 	m, err := uc.members(ctx, s)
 	if err != nil {
@@ -410,12 +433,45 @@ func (uc *WiFiLock) preview(ctx context.Context, s *lockSession, in WiFiCloseInp
 	for _, ap := range closed {
 		p.Lists[ap] = target.On(ap)
 	}
-	uc.suggest(ctx, s, &p, m, closed)
+	uc.suggest(ctx, s, &p, m, offered)
 	var full *domain.AccessListFullError
 	if errors.As(s.box.CheckFits(target), &full) {
 		p.Full = full
 	}
 	return p, target, m, nil
+}
+
+// errNoNetwork refuses a reservation with no network ticked.
+var errNoNetwork = fmt.Errorf("%w: aucun réseau Wi-Fi de la maison à fermer", domain.ErrInvalidInput)
+
+// chosenNetworks are the networks of offered a reservation writes (#167):
+// the ones ticked (asked), or, when the request names none, the ones ticked
+// last time (kept) still offered, or every one when it never chose.
+func chosenNetworks(offered, asked, kept []string) ([]string, error) {
+	pick := func(want []string) []string {
+		out := []string{}
+		for _, ap := range offered {
+			if slices.Contains(want, ap) {
+				out = append(out, ap)
+			}
+		}
+		return out
+	}
+	var out []string
+	switch {
+	case asked != nil:
+		out = pick(asked)
+	case kept != nil:
+		if out = pick(kept); len(out) == 0 {
+			out = offered
+		}
+	default:
+		out = offered
+	}
+	if len(out) == 0 {
+		return nil, errNoNetwork
+	}
+	return out, nil
 }
 
 // onlyOn keeps the lists of the networks aps, nil when none is left.
@@ -555,7 +611,7 @@ func (uc *WiFiLock) Close(ctx context.Context, in WiFiCloseInput) (WiFiLockPrevi
 	// D4 step 3: the refusals leave the box and stay recorded in kergui,
 	// to be written back at the next open.
 	kept := 0
-	for _, mac := range banRefusals(s.box, p.ClosedAPs) {
+	for _, mac := range banRefusals(s.box, p.Networks) {
 		if m.always.has(mac) || m.cut.has(mac) {
 			continue
 		}
@@ -595,11 +651,14 @@ func (uc *WiFiLock) Close(ctx context.Context, in WiFiCloseInput) (WiFiLockPrevi
 		Closed: true, HouseholdAPs: p.HouseholdAPs, VisitorAPs: p.VisitorAPs, VisitorsClosed: p.VisitorsClosed,
 		Since: uc.clock.Now(), Lists: target.Lists,
 	}
+	if in.Networks != nil || s.intent.Networks != nil {
+		intent.Networks = p.Networks // the household's ticks (#167)
+	}
 	if err := uc.store.SaveWiFiLockIntent(keep, s.routerID, intent); err != nil {
 		return p, err
 	}
 	uc.log.Infof("Wi-Fi fermé : %d appareil(s) autorisé(s) sur %s ; les autres en sont retirés dans moins d'une minute",
-		len(p.Devices), s.names(p.ClosedAPs))
+		len(p.Devices), s.names(p.Networks))
 	return p, nil
 }
 
@@ -623,7 +682,9 @@ func (uc *WiFiLock) Open(ctx context.Context, in MACFilterInput) (WiFiOpenResult
 	}
 	var toOpen []string
 	for _, ap := range s.box.APs {
-		if ap.Mode == domain.WiFiModeAllow {
+		// The networks the household left out of its reservation are not
+		// the reopening's (#167).
+		if ap.Mode == domain.WiFiModeAllow && (s.intent.Networks == nil || slices.Contains(s.intent.Networks, ap.ID)) {
 			toOpen = append(toOpen, ap.ID)
 		}
 	}
@@ -686,20 +747,19 @@ func (uc *WiFiLock) RestoreWiFiRefusals(ctx context.Context, in MACFilterInput) 
 	if len(m.cut) == 0 {
 		return nil
 	}
-	if err := uc.writeRefusals(ctx, s, m, domain.MAC{}, domain.MAC{}); err != nil {
+	if err := uc.writeRefusals(ctx, s, m, s.refusalAPs(), domain.MAC{}, domain.MAC{}); err != nil {
 		return err
 	}
 	uc.log.Infof("Refus Wi-Fi rétablis pour %d appareil(s) déconnecté(s) du Wi-Fi", len(m.cut))
 	return nil
 }
 
-// writeRefusals converges the household's networks of an open Wi-Fi to the
+// writeRefusals converges the networks aps of an open Wi-Fi to the
 // devices « déconnectés du Wi-Fi » plus add, minus drop, plus the refusals
 // the box already holds there (D5), through ApplyWiFiLock in Ban. A full
 // table purges the stale refusals and tries again; the devices whose
 // refusals the purge removed are no longer « déconnectés du Wi-Fi ».
-func (uc *WiFiLock) writeRefusals(ctx context.Context, s *lockSession, m members, add, drop domain.MAC) error {
-	aps := s.householdAPs()
+func (uc *WiFiLock) writeRefusals(ctx context.Context, s *lockSession, m members, aps []string, add, drop domain.MAC) error {
 	spare := m.always.list()
 	deny := func(box domain.WiFiLockBox) []domain.MAC {
 		cut, err := uc.store.WiFiCutMACs(ctx, s.routerID)
@@ -1035,6 +1095,9 @@ type WiFiLockStatus struct {
 	// Lists are the devices the household chose for each reserved network
 	// (#160), nil when it never chose: every approved device on each.
 	Lists map[string][]domain.MAC
+	// Networks are the networks the reservation covers (#167): the ones the
+	// household ticked, or every one it closes when it never chose.
+	Networks []string
 }
 
 // Status reads the box and the stored intent. It writes nothing on the box;
@@ -1048,7 +1111,7 @@ func (uc *WiFiLock) Status(ctx context.Context, in MACFilterInput) (WiFiLockStat
 	st := WiFiLockStatus{
 		APs: s.box.APs, HouseholdAPs: s.householdAPs(), VisitorAPs: s.intent.VisitorAPs,
 		VisitorsClosed: s.intent.VisitorsClosed, Window: uc.window(s.intent),
-		Closed: s.intent.Closed, Since: s.intent.Since, Lists: s.intent.Lists,
+		Closed: s.intent.Closed, Since: s.intent.Since, Lists: s.intent.Lists, Networks: closed,
 	}
 	if len(s.intent.Pending) > 0 {
 		// A try that could not be undone left rules: the next read clears
@@ -1265,7 +1328,7 @@ func (uc *WiFiLock) SetTrust(ctx context.Context, in WiFiTrustInput) error {
 // ApplyWiFiLock on a box with an allow list (#106), WiFiBlock elsewhere.
 func (uc *WiFiLock) refuse(ctx context.Context, s *lockSession, m members, mac domain.MAC) error {
 	if s.al != nil {
-		return uc.writeRefusals(ctx, s, m, mac, domain.MAC{})
+		return uc.writeRefusals(ctx, s, m, s.householdAPs(), mac, domain.MAC{})
 	}
 	w, ok := s.gw.(port.WiFiAccessControl)
 	if !ok {
@@ -1277,7 +1340,7 @@ func (uc *WiFiLock) refuse(ctx context.Context, s *lockSession, m members, mac d
 // unrefuse removes mac's Wi-Fi refusal while the Wi-Fi is open.
 func (uc *WiFiLock) unrefuse(ctx context.Context, s *lockSession, m members, mac domain.MAC) error {
 	if s.al != nil {
-		return uc.writeRefusals(ctx, s, m, domain.MAC{}, mac)
+		return uc.writeRefusals(ctx, s, m, s.householdAPs(), domain.MAC{}, mac)
 	}
 	w, ok := s.gw.(port.WiFiAccessControl)
 	if !ok {

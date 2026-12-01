@@ -29,6 +29,8 @@ func TestWiFiLockRepo_Intent(t *testing.T) {
 		Since:          time.Unix(1_800_000_000, 0),
 		// Found open outside Kergui (#132).
 		FoundOpen: time.Unix(1_800_000_120, 0),
+		// The network ticked (#167).
+		Networks: []string{"DEV.WIFI.AP5"},
 	}
 	if err := repo.SaveWiFiLockIntent(ctx, "r", closed); err != nil {
 		t.Fatal(err)
@@ -41,8 +43,8 @@ func TestWiFiLockRepo_Intent(t *testing.T) {
 	if err := repo.SaveWiFiLockIntent(ctx, "r", open); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := repo.WiFiLockIntent(ctx, "r"); !intentEqual(got, open) {
-		t.Fatalf("after opening = %+v, want %+v", got, open)
+	if got, _ := repo.WiFiLockIntent(ctx, "r"); !intentEqual(got, open) || got.Networks != nil {
+		t.Fatalf("after opening = %+v, want %+v, no networks chosen (every one)", got, open)
 	}
 	if other, _ := repo.WiFiLockIntent(ctx, "other"); other.Closed || len(other.HouseholdAPs) != 0 {
 		t.Fatal("the intent leaked to another box")
@@ -54,7 +56,8 @@ func intentEqual(a, b domain.WiFiLockIntent) bool {
 		a.WindowUntil.Equal(b.WindowUntil) && a.WindowStart.Equal(b.WindowStart) && a.Since.Equal(b.Since) &&
 		a.FoundOpen.Equal(b.FoundOpen) &&
 		reflect.DeepEqual(nonNil(a.HouseholdAPs), nonNil(b.HouseholdAPs)) &&
-		reflect.DeepEqual(nonNil(a.VisitorAPs), nonNil(b.VisitorAPs))
+		reflect.DeepEqual(nonNil(a.VisitorAPs), nonNil(b.VisitorAPs)) &&
+		(a.Networks == nil) == (b.Networks == nil) && reflect.DeepEqual(nonNil(a.Networks), nonNil(b.Networks))
 }
 
 func nonNil(s []string) []string {
@@ -110,7 +113,7 @@ func TestMigration_WiFiLockOnAnOlderDatabase(t *testing.T) {
 	for _, q := range []string{
 		`DROP TABLE wifi_lock`,
 		`DROP TABLE wifi_cut_devices`,
-		`DELETE FROM schema_migrations WHERE name IN ('0013_wifi_lock.sql', '0014_wifi_window_start.sql', '0015_wifi_found_open.sql', '0017_wifi_lists.sql')`,
+		`DELETE FROM schema_migrations WHERE name IN ('0013_wifi_lock.sql', '0014_wifi_window_start.sql', '0015_wifi_found_open.sql', '0017_wifi_lists.sql', '0018_wifi_networks.sql')`,
 	} {
 		if _, err := db.SQL().Exec(q); err != nil {
 			t.Fatalf("%s: %v", q, err)

@@ -293,8 +293,12 @@ func (a *Agent) adoptWish(ctx context.Context) {
 	if !ok || a.lock.wished && sameWish(a.lock.wish, w) {
 		return
 	}
-	body, _ := json.Marshal(map[string]any{"reserved": w.Reserved, "household_aps": w.HouseholdAPs,
-		"visitor_aps": w.VisitorAPs, "visitors_closed": w.VisitorsClosed, "since": w.Since.UTC().Format(time.RFC3339)})
+	wish := map[string]any{"reserved": w.Reserved, "household_aps": w.HouseholdAPs,
+		"visitor_aps": w.VisitorAPs, "visitors_closed": w.VisitorsClosed, "since": w.Since.UTC().Format(time.RFC3339)}
+	if w.Networks != nil {
+		wish["networks"] = w.Networks // the networks ticked (#167)
+	}
+	body, _ := json.Marshal(wish)
 	status, out := a.call(ctx, http.MethodPost, routeLockAdopt, body)
 	switch {
 	case status == http.StatusNotImplemented:
@@ -309,7 +313,8 @@ func (a *Agent) adoptWish(ctx context.Context) {
 
 func sameWish(a, b trust.WiFiIntent) bool {
 	return a.Box == b.Box && a.Reserved == b.Reserved && a.VisitorsClosed == b.VisitorsClosed && a.Since.Equal(b.Since) &&
-		slices.Equal(a.HouseholdAPs, b.HouseholdAPs) && slices.Equal(a.VisitorAPs, b.VisitorAPs)
+		slices.Equal(a.HouseholdAPs, b.HouseholdAPs) && slices.Equal(a.VisitorAPs, b.VisitorAPs) &&
+		slices.Equal(a.Networks, b.Networks)
 }
 
 // guardHubReserve is WhatsApp « Le refermer » (#132): the relay's core finds

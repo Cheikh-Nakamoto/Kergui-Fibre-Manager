@@ -977,6 +977,8 @@ export const fr = {
   'lock.listsHint': 'Cochés : les appareils déjà vus sur ce réseau. Ce téléphone, le relais et les téléphones des propriétaires restent toujours cochés.',
   'lock.listsNetwork': '{name} ({band})',
   'lock.listsAlways': 'Toujours autorisé',
+  'lock.networksHint': 'Cochez les réseaux à réserver. Un réseau non coché reste ouvert avec son mot de passe, Kergui n’y touche pas.',
+  'lock.networksNone': 'Cochez au moins un réseau à réserver.',
   'lock.slots': '{count} {count|appareil|appareils} sur {places} places',
   'lock.slotsCount': '{count} {count|appareil coché|appareils cochés}',
   'lock.slotsOver': 'La box n’a que {places} places. Décochez encore {n} {n|appareil|appareils}.',

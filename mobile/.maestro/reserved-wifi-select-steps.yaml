@@ -1,13 +1,15 @@
-# The reserved Wi-Fi network by network (#160), on the demo F6600P: before
-# reserving, « Gérer » shows, for each network of the house, the authorised
-# devices with a box each:
-#   - « Qui peut se connecter, réseau par réseau », one list per network
-#     with its name and band;
+# The reserved Wi-Fi network by network (#160, #167), on the demo F6600P:
+# before reserving, « Gérer » shows a box per network of the house, and
+# under each one ticked the authorised devices with a box each:
+#   - « Qui peut se connecter, réseau par réseau », a box per network with
+#     its name and band; the one this phone is on (MonWiFi-2G) ticked, the
+#     other (MonWiFi-5G) not, its devices hidden until it is ticked;
 #   - the devices seen on that network checked, the others not; this phone,
 #     the relay and the owners' phones checked for good (« Toujours
 #     autorisé », the box disabled);
 #   - the counter of the box's shared places, « N appareils sur M places »,
-#     every box of every network counted, which moves at each box;
+#     every box of every network ticked counted, which moves at each box
+#     and at each network ticked;
 #   - « Annuler »: nothing is written, on the demo or on any box.
 # « Autoriser » asking « Sur quel réseau réservé ? » needs a device that is
 # not authorised on a reserved Wi-Fi: the Jest tests cover it
@@ -62,7 +64,7 @@ appId: org.kergui.app
       - tapOn:
           id: lock-visitors-0-no
 
-# One list per network of the house.
+# A box per network of the house: this phone's ticked, the other not.
 - scrollUntilVisible:
     element:
       id: lock-lists
@@ -72,7 +74,7 @@ appId: org.kergui.app
 - assertVisible: "Qui peut se connecter, réseau par réseau"
 - scrollUntilVisible:
     element:
-      id: "lock-list-DEV\\.WIFI\\.AP1-title"
+      id: "lock-net-DEV\\.WIFI\\.AP1"
     direction: DOWN
     timeout: 20000
 - assertVisible: ".* \\(2,4 GHz\\)"
@@ -86,7 +88,8 @@ appId: org.kergui.app
     enabled: false
 - takeScreenshot: reserved-wifi-select-lists
 
-# The counter moves with each box: unchecked, then checked again.
+# The counter moves with each box: unchecked, then checked again (the
+# laptop of the demo, on the network ticked).
 - scrollUntilVisible:
     element:
       id: lock-count
@@ -99,13 +102,11 @@ appId: org.kergui.app
     id: lock-count
 - scrollUntilVisible:
     element:
-      id: "lock-list-DEV\\.WIFI\\.AP1-.*"
-      enabled: true
+      id: "lock-list-DEV\\.WIFI\\.AP1-ac:bb:cc:00:00:22"
     direction: UP
     timeout: 20000
 - tapOn:
-    id: "lock-list-DEV\\.WIFI\\.AP1-.*"
-    enabled: true
+    id: "lock-list-DEV\\.WIFI\\.AP1-ac:bb:cc:00:00:22"
 - scrollUntilVisible:
     element:
       id: lock-count
@@ -114,13 +115,47 @@ appId: org.kergui.app
 - assertNotVisible: ${maestro.copiedText}
 - scrollUntilVisible:
     element:
-      id: "lock-list-DEV\\.WIFI\\.AP1-.*"
-      enabled: true
+      id: "lock-list-DEV\\.WIFI\\.AP1-ac:bb:cc:00:00:22"
     direction: UP
     timeout: 20000
 - tapOn:
-    id: "lock-list-DEV\\.WIFI\\.AP1-.*"
-    enabled: true
+    id: "lock-list-DEV\\.WIFI\\.AP1-ac:bb:cc:00:00:22"
+- scrollUntilVisible:
+    element:
+      id: lock-count
+    direction: DOWN
+    timeout: 20000
+- assertVisible: ${maestro.copiedText}
+
+# The other network, MonWiFi-5G: not ticked, nothing of it counted; ticked,
+# its devices appear and the counter moves; unticked again, as it was.
+- scrollUntilVisible:
+    element:
+      id: "lock-net-DEV\\.WIFI\\.AP5"
+    direction: DOWN
+    timeout: 20000
+- assertVisible: ".* \\(5 GHz\\)"
+- tapOn:
+    id: "lock-net-DEV\\.WIFI\\.AP5"
+- scrollUntilVisible:
+    element:
+      id: "lock-list-DEV\\.WIFI\\.AP5-fa:4b:47:00:00:86"
+    direction: DOWN
+    timeout: 20000
+    label: "Its devices, this phone checked for good"
+- scrollUntilVisible:
+    element:
+      id: lock-count
+    direction: DOWN
+    timeout: 20000
+- assertNotVisible: ${maestro.copiedText}
+- scrollUntilVisible:
+    element:
+      id: "lock-net-DEV\\.WIFI\\.AP5"
+    direction: UP
+    timeout: 20000
+- tapOn:
+    id: "lock-net-DEV\\.WIFI\\.AP5"
 - scrollUntilVisible:
     element:
       id: lock-count

@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -462,6 +463,11 @@ type WiFiLockIntent struct {
 	// « Le refermer », the relay's signed command and the clean-up of a
 	// failed try read them.
 	Lists map[string][]MAC
+	// Networks are the networks the household ticked to reserve (#167),
+	// among the ones it may close; nil when it never chose (every one, as
+	// before). A network left out is never written by the reservation, its
+	// return to the previous state, the add window or the reopening.
+	Networks []string
 	// Pending are the networks a reservation was writing when it could not
 	// be undone (the return to the previous state failed too), with the
 	// devices each listed before it: the next try, or the next read, takes
@@ -511,11 +517,15 @@ var (
 )
 
 // ClosedAPs are the access points the household closes: its own, plus the
-// visitors' with « Fermer aussi le Wi-Fi des visiteurs » (D2).
+// visitors' with « Fermer aussi le Wi-Fi des visiteurs » (D2), only the ones
+// it ticked when it chose (Networks, #167).
 func (i WiFiLockIntent) ClosedAPs() []string {
 	out := append([]string(nil), i.HouseholdAPs...)
 	if i.VisitorsClosed {
 		out = append(out, i.VisitorAPs...)
+	}
+	if i.Networks != nil {
+		out = slices.DeleteFunc(out, func(ap string) bool { return !slices.Contains(i.Networks, ap) })
 	}
 	return out
 }

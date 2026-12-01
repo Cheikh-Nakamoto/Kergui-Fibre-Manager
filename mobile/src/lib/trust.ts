@@ -367,11 +367,37 @@ export function selectionCount(sel: Selection, p: WiFiLockPreview): { count: num
   return { count, devices, text, over };
 }
 
-/** The reserved networks of a reserved Wi-Fi: the household's, and the visitors' when closed too. */
+/**
+ * The reserved networks of a reserved Wi-Fi: the ones the household ticked
+ * (#167), or, from an older core, the household's, and the visitors' when
+ * closed too.
+ */
 export function reservedNetworks(s: WiFiLockStatus | null | undefined): WiFiLockAP[] {
   if (!s) return [];
-  const ids = new Set([...s.household_aps, ...(s.visitors_closed ? s.visitor_aps : [])]);
+  const ids = new Set(s.networks ?? [...s.household_aps, ...(s.visitors_closed ? s.visitor_aps : [])]);
   return s.aps.filter((a) => ids.has(a.id));
+}
+
+/**
+ * The networks ticked by default before reserving (#167): the one this
+ * phone is on, when it is one of the networks offered; none otherwise.
+ */
+export function phoneNetworks(offered: string[], aps: WiFiLockAP[], ssid: string | undefined): string[] {
+  const name = (ssid ?? '').trim().toLowerCase();
+  if (!name) return [];
+  return offered.filter((id) => (aps.find((a) => a.id === id)?.name ?? '').trim().toLowerCase() === name);
+}
+
+/** A network ticked or unticked (#167). */
+export function toggleNetwork(ids: string[], id: string): string[] {
+  return ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+}
+
+/** The lists of the networks ticked alone (#167): the others are never sent nor counted. */
+export function onNetworks(sel: Selection, ids: string[]): Selection {
+  const out: Selection = {};
+  for (const id of ids) if (sel[id]) out[id] = sel[id];
+  return out;
 }
 
 /** « Sur quel réseau ? »: by default the network the device connects to, every one when unknown. */
