@@ -16,7 +16,8 @@ import (
 // and, with the same paths, the relay (#109).
 //
 //	GET  /api/wifi/lock          the box's state, the intent, the places, the window
-//	POST /api/wifi/lock/close    {"preview", "visitor_aps", "visitors_closed"}: Max, the preview free
+//	POST /api/wifi/lock/close    {"preview", "visitor_aps", "visitors_closed", "allow"}: Max, the preview free;
+//	                             allow: {"<ap>": ["<mac>", …]}, the devices of each network (#160)
 //	POST /api/wifi/lock/open     free, even with a lapsed pass
 //	POST /api/wifi/lock/window   {"action": "open" | "extend" | "close"}: open and extend Max
 //
@@ -69,6 +70,9 @@ type wifiLockStatusView struct {
 	Intended bool     `json:"intended"`
 	Since    string   `json:"since"`
 	Cut      []string `json:"cut"`
+	// Lists are the devices the household chose for each reserved network
+	// (#160), by access point; null when it never chose.
+	Lists map[string][]string `json:"lists"`
 }
 
 type wifiLockFullView struct {
@@ -94,6 +98,31 @@ type wifiLockPreviewView struct {
 	Full        *wifiLockFullView `json:"full"`
 	// Closed: the box was closed (false for a preview).
 	Closed bool `json:"closed"`
+	// Network by network (#160): what each closed network gets (lists),
+	// whether that is the household's own choice (per_network), the devices
+	// offered (candidates), the ones seen on each network and the ones
+	// checked by default, the free rules of the shared table (slots) and how
+	// many the reservation writes (rules).
+	Lists      map[string][]string `json:"lists"`
+	PerNetwork bool                `json:"per_network"`
+	Candidates []string            `json:"candidates"`
+	Seen       map[string][]string `json:"seen"`
+	Suggested  map[string][]string `json:"suggested"`
+	Slots      int                 `json:"slots"`
+	SlotsKnown bool                `json:"slots_known"`
+	Rules      int                 `json:"rules"`
+}
+
+// macLists is lists by access point, as JSON; nil stays nil.
+func macLists(lists map[string][]domain.MAC) map[string][]string {
+	if lists == nil {
+		return nil
+	}
+	out := make(map[string][]string, len(lists))
+	for ap, l := range lists {
+		out[ap] = macList(l)
+	}
+	return out
 }
 
 func macList(ms []domain.MAC) []string {
@@ -136,12 +165,15 @@ func previewView(p usecase.WiFiLockPreview) wifiLockPreviewView {
 	if p.Full != nil {
 		v.Full = &wifiLockFullView{Kind: p.Full.Kind, Limit: p.Full.Limit, Used: p.Full.Used}
 	}
+	v.Lists, v.PerNetwork, v.Candidates = macLists(p.Lists), p.PerNetwork, macList(p.Candidates)
+	v.Seen, v.Suggested = macLists(p.Seen), macLists(p.Suggested)
+	v.Slots, v.SlotsKnown, v.Rules = p.Slots, p.SlotsKnown, p.Rules
 	return v
 }
 
 // decodeOptional reads an optional JSON body into v: an empty body keeps v.
 func decodeOptional(w http.ResponseWriter, r *http.Request, v any) error {
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 	if err != nil {
 		return err
 	}
@@ -168,7 +200,7 @@ func (s *Server) wifiLockStatus(w http.ResponseWriter, r *http.Request) {
 		State: st.State, APs: []wifiAPView{}, HouseholdAPs: orEmpty(st.HouseholdAPs), VisitorAPs: orEmpty(st.VisitorAPs),
 		VisitorsClosed: st.VisitorsClosed, Window: windowView(st.Window), Allowed: st.Allowed,
 		Places: st.Places, PlacesKnown: st.PlacesKnown, FoundOpen: st.FoundOpen, FoundOpenSince: stamp(st.FoundOpenSince),
-		Intended: st.Closed, Since: stamp(st.Since), Cut: macList(st.Cut),
+		Intended: st.Closed, Since: stamp(st.Since), Cut: macList(st.Cut), Lists: macLists(st.Lists),
 	}
 	for _, ap := range st.APs {
 		v.APs = append(v.APs, wifiAPView{ID: ap.ID, Band: ap.Band, Name: ap.Name, Mode: ap.Mode, Visitors: ap.Visitors})
@@ -183,6 +215,9 @@ func (s *Server) wifiLockClose(w http.ResponseWriter, r *http.Request) {
 		// visiteurs ? »; absent keeps the answer stored.
 		VisitorAPs     []string `json:"visitor_aps"`
 		VisitorsClosed bool     `json:"visitors_closed"`
+		// Allow: the devices chosen for each network (#160), by access
+		// point; absent keeps the lists kept, or every approved device.
+		Allow map[string][]string `json:"allow"`
 	}
 	if err := decodeOptional(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -193,6 +228,20 @@ func (s *Server) wifiLockClose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := usecase.WiFiCloseInput{MACFilterInput: s.filterInput(), VisitorAPs: req.VisitorAPs, VisitorsClosed: req.VisitorsClosed}
+	if req.Allow != nil {
+		in.Allow = map[string][]domain.MAC{}
+		for ap, raw := range req.Allow {
+			in.Allow[ap] = []domain.MAC{}
+			for _, m := range raw {
+				mac, err := domain.ParseMAC(m)
+				if err != nil {
+					s.writeErr(w, err)
+					return
+				}
+				in.Allow[ap] = append(in.Allow[ap], mac)
+			}
+		}
+	}
 	if req.Preview {
 		p, err := s.svc.WiFiLock.Preview(r.Context(), in)
 		if err != nil {

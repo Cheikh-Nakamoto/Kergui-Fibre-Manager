@@ -36,6 +36,7 @@ func main() {
 	model := flag.String("model", "f660", "router model to imitate: f660 or f6600p")
 	useTLS := flag.Bool("tls", false, "serve HTTPS with a throwaway self-signed certificate")
 	newBox := flag.Bool("new-box", false, "f6600p only: demand a new admin password after the first sign-in, as a new box does")
+	wifiDelay := flag.Duration("wifi-write-delay", 0, "f6600p only: how long each Wi-Fi access-control write takes (the real box: about 1.5s, #160)")
 	flag.Parse()
 
 	var handler http.Handler
@@ -47,6 +48,7 @@ func main() {
 		if *newBox {
 			box.RequirePasswordChange()
 		}
+		box.SetWiFiWriteDelay(*wifiDelay)
 		handler = box.Handler()
 	default:
 		log.Fatalf("unknown -model %q: want f660 or f6600p", *model)

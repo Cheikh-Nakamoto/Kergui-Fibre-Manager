@@ -27,6 +27,14 @@ export const NOT_ENTITLED = 'not_entitled';
 /** The code of the core's 409 when the box's list is full (httpapi.AccessListFullCode). */
 export const ACCESS_LIST_FULL = 'access_list_full';
 
+/**
+ * A reservation that could not finish (#160): the box is back as it was,
+ * read back (httpapi.LockUndoneCode), or that return failed too
+ * (LockNotUndoneCode) and the next try clears what was left.
+ */
+export const LOCK_UNDONE = 'lock_undone';
+export const LOCK_NOT_UNDONE = 'lock_not_undone';
+
 /** The code of the core's 409 when a write would cut this phone off the box (httpapi.SelfLockoutCode, #113). */
 export const SELF_LOCKOUT = 'self_lockout';
 
@@ -82,6 +90,16 @@ export class ApiError extends Error {
    */
   get selfLockout() {
     return this.status === 409 && this.code === SELF_LOCKOUT;
+  }
+
+  /** The reservation could not finish; the box is back as it was (#160). */
+  get lockUndone() {
+    return this.code === LOCK_UNDONE;
+  }
+
+  /** The reservation could not finish, and the box could not be put back (#160). */
+  get lockNotUndone() {
+    return this.code === LOCK_NOT_UNDONE;
   }
 
   /** How many devices the full list takes; 0 when the box never said. */
@@ -400,7 +418,8 @@ export const api = {
   /** Replaces the list with the household's (the hub's): all synced. */
   setApprovals: (macs: string[]) => call('PUT', '/api/approvals', { macs }),
   /** « Autoriser »: the device never alerts again. */
-  approve: (m: string) => call('PUT', `/api/approvals/${mac(m)}`),
+  /** aps: while the Wi-Fi is reserved, the reserved networks it is added to (#160); none, every one. */
+  approve: (m: string, aps?: string[]) => call('PUT', `/api/approvals/${mac(m)}`, aps?.length ? { aps } : undefined),
   withdrawApproval: (m: string) => call('DELETE', `/api/approvals/${mac(m)}`),
   /**
    * The owner's phones as the hub lists them (#87): the core marks them

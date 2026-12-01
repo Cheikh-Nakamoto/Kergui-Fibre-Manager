@@ -216,6 +216,11 @@ export type WiFiLockStatus = {
   since: string;
   /** The devices « déconnectés du Wi-Fi » kept by Kergui (D5). */
   cut: string[];
+  /**
+   * The devices the household chose for each reserved network (#160), by
+   * network id; null (older cores: absent) when it never chose.
+   */
+  lists?: Record<string, string[]> | null;
 };
 
 /** POST /api/wifi/lock/close: the preview (write-free) or what was closed. */
@@ -237,7 +242,31 @@ export type WiFiLockPreview = {
   places_known: boolean;
   full: { kind: string; limit: number; used: number } | null;
   closed: boolean;
+  /**
+   * Network by network (#160; older cores: absent). What each closed
+   * network gets, whether that is the household's own choice, the devices
+   * offered, the ones seen on each network and the ones checked by default,
+   * the free rules of the box's shared table and how many this writes.
+   */
+  lists?: Record<string, string[]> | null;
+  per_network?: boolean;
+  candidates?: string[];
+  seen?: Record<string, string[]> | null;
+  suggested?: Record<string, string[]> | null;
+  slots?: number;
+  slots_known?: boolean;
+  rules?: number;
 };
 
 /** The body of a close (and of its preview). */
-export type WiFiLockCloseRequest = { visitor_aps?: string[]; visitors_closed?: boolean };
+export type WiFiLockCloseRequest = {
+  visitor_aps?: string[];
+  visitors_closed?: boolean;
+  /**
+   * The devices chosen for each network, by network id (#160): this phone,
+   * the relays and the owner's phones are added by the core all the same.
+   * Absent: the lists kept from the last reservation (« Le refermer »), or
+   * every authorised device when the household never chose.
+   */
+  allow?: Record<string, string[]>;
+};

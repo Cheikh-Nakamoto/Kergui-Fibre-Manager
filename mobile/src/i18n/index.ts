@@ -39,6 +39,10 @@ function knownErrorMessage(e: unknown): string | null {
     // problems, and so is a core that did not start: saying "erreur" with a
     // Go sentence under it helps nobody.
     if (e.coreUnreachable) return t('error.core');
+    // A reservation cut midway (#160): whether the box is as before says
+    // more than the timeout or the box's answer that stopped it.
+    if (e.lockNotUndone) return t('error.lockNotUndone');
+    if (e.lockUndone && !e.accessListFull) return t('error.lockUndone');
     if (e.timedOut) return t('error.timeout');
     if (e.accessListFull) return e.listLimit > 0 ? t('error.listFull', { count: e.listLimit }) : t('error.listFullUnknown');
     if (e.selfLockout && isLockoutReason(e.details.reason)) return t(`error.selfLockout.${e.details.reason}`);

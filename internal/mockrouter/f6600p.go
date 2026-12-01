@@ -50,6 +50,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/fixtures"
 )
@@ -129,6 +130,9 @@ type F6600P struct {
 	// counts the Wi-Fi access control writes (f6600p_rules.go).
 	fwLimit, wifiLimit int
 	wifiWrites         int
+	// wifiDelay is how long each Wi-Fi access-control write takes
+	// (SetWiFiWriteDelay): about 1.5 s on the real box (#160).
+	wifiDelay time.Duration
 	// wifiKeepIDs: rule ids stay after a delete, leaving holes, instead of
 	// being renumbered (RFC-007 R6, KeepWiFiRuleIDs).
 	wifiKeepIDs bool
@@ -138,6 +142,8 @@ type F6600P struct {
 	wifiInert   map[string]bool
 	wifiHazards []string
 	wifiFailIn  int
+	wifiBreakIn int
+	wifiBroken  bool
 	wifiLost    map[string]bool
 	apEnabled   map[string]bool
 	ssids       []ssidEntry
@@ -546,6 +552,12 @@ func (s *F6600P) menuDataWrite(w http.ResponseWriter, r *http.Request, tag strin
 		return
 	}
 
+	if tag == wlanRuleTag || tag == wlanPolicyTag {
+		s.mu.Lock()
+		slow := s.wifiDelay
+		s.mu.Unlock()
+		time.Sleep(slow) // a slow box (SetWiFiWriteDelay)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch tag {

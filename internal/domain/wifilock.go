@@ -40,6 +40,15 @@ func ValidWiFiMode(mode string) bool {
 // everyone. Neither may be asked of the box.
 var ErrEmptyAllowList = errors.New("wifi lock: an access point in Allow needs at least one device")
 
+// A reservation the box could not finish (#160). Either the box was put back
+// as it was before, read back to check it, or that return failed too, and
+// rules Kergui wrote may stay on it until the next try clears them. The
+// error that stopped it is wrapped with them.
+var (
+	ErrWiFiLockUndone    = errors.New("the reservation could not finish, the box is back as it was")
+	ErrWiFiLockNotUndone = errors.New("the reservation could not finish, and the box could not be put back as it was")
+)
+
 // WiFiLockAP is one access point as the box reports it.
 type WiFiLockAP struct {
 	ID   string // router reference, e.g. DEV.WIFI.AP1
@@ -106,14 +115,44 @@ func (b WiFiLockBox) Places(closed []string) (places int, known bool) {
 }
 
 // CheckFits refuses, before any write, a target the table cannot hold, with
-// an *AccessListFullError counting devices (RFC-007 D4 step 1). A box whose
-// limit is unknown is not refused here: the box answers when it is full.
+// an *AccessListFullError (RFC-007 D4 step 1). One list for every network
+// counts devices against the places; lists per network (#160) count rules
+// against the free slots (FreeSlots), every box of every network. A box
+// whose limit is unknown is not refused here: the box answers when it is
+// full.
 func (b WiFiLockBox) CheckFits(t WiFiLockTarget) error {
+	if t.Lists != nil {
+		free, known := b.FreeSlots(t.APs)
+		if !known || t.RuleCount() <= free {
+			return nil
+		}
+		return &AccessListFullError{Kind: AccessListWiFi, Limit: free, Used: t.RuleCount()}
+	}
 	places, known := b.Places(t.APs)
 	if !known || len(t.MACs) <= places {
 		return nil
 	}
 	return &AccessListFullError{Kind: AccessListWiFi, Limit: places, Used: len(t.MACs)}
+}
+
+// FreeSlots is how many rules the networks closed can hold between them
+// (#160): the table's size minus the rules on every other network. known is
+// false when the limit is unknown or nothing is closed.
+func (b WiFiLockBox) FreeSlots(closed []string) (free int, known bool) {
+	if b.Limit <= 0 || len(closed) == 0 {
+		return 0, false
+	}
+	shut := map[string]bool{}
+	for _, id := range closed {
+		shut[id] = true
+	}
+	free = b.Limit
+	for ap, macs := range b.Rules {
+		if !shut[ap] {
+			free -= len(macs)
+		}
+	}
+	return max(free, 0), true
 }
 
 // CheckModeSwitch refuses a mode flip the box would get wrong: an access
@@ -138,17 +177,57 @@ func (b WiFiLockBox) CheckModeSwitch(aps []string, mode string) error {
 }
 
 // WiFiLockTarget is what kergui wants on the household's access points: one
-// mode for all of them and one list of devices, the allow list in Allow and
-// Disabled, the deny list in Ban (RFC-007 D4).
+// mode for all of them and their devices, the allow list in Allow and
+// Disabled, the deny list in Ban (RFC-007 D4). MACs is one list for every
+// network; Lists, when set, is each network's own list (#160), and MACs is
+// then unused.
 type WiFiLockTarget struct {
-	APs  []string
-	Mode string
-	MACs []MAC
+	APs   []string
+	Mode  string
+	MACs  []MAC
+	Lists map[string][]MAC
+}
+
+// On is the list of the access point ap.
+func (t WiFiLockTarget) On(ap string) []MAC {
+	if t.Lists != nil {
+		return t.Lists[ap]
+	}
+	return t.MACs
+}
+
+// RuleCount is how many rules the target holds: one per device per network.
+func (t WiFiLockTarget) RuleCount() int {
+	n := 0
+	for _, ap := range t.APs {
+		n += len(t.On(ap))
+	}
+	return n
+}
+
+// Devices are the distinct devices of every network's list, sorted.
+func (t WiFiLockTarget) Devices() []MAC {
+	set := map[string]MAC{}
+	for _, ap := range t.APs {
+		for _, m := range t.On(ap) {
+			set[m.String()] = m
+		}
+	}
+	return sortedMACs(set)
+}
+
+func sortedMACs(set map[string]MAC) []MAC {
+	out := make([]MAC, 0, len(set))
+	for _, m := range set {
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].String() < out[j].String() })
+	return out
 }
 
 // Validate refuses a target the box cannot be asked for: no access point, an
 // unknown mode, an unknown or repeated device, and above all Allow with an
-// empty list (ErrEmptyAllowList).
+// empty list on any network (ErrEmptyAllowList).
 func (t WiFiLockTarget) Validate() error {
 	if !ValidWiFiMode(t.Mode) {
 		return fmt.Errorf("%w: %q", ErrInvalidAccessMode, t.Mode)
@@ -166,18 +245,28 @@ func (t WiFiLockTarget) Validate() error {
 		}
 		aps[id] = true
 	}
-	seen := map[string]bool{}
-	for _, m := range t.MACs {
-		if m.IsZero() {
-			return fmt.Errorf("%w: an unknown address in the list", ErrInvalidMAC)
+	for ap := range t.Lists {
+		if !aps[ap] {
+			return fmt.Errorf("%w: a list for %s, which is not closed", ErrInvalidInput, ap)
 		}
-		if seen[m.String()] {
-			return fmt.Errorf("%w: %s twice in the list", ErrInvalidInput, m)
-		}
-		seen[m.String()] = true
 	}
-	if t.Mode == WiFiModeAllow && len(t.MACs) == 0 {
-		return ErrEmptyAllowList
+	for _, ap := range t.APs {
+		seen := map[string]bool{}
+		for _, m := range t.On(ap) {
+			if m.IsZero() {
+				return fmt.Errorf("%w: an unknown address in the list", ErrInvalidMAC)
+			}
+			if seen[m.String()] {
+				return fmt.Errorf("%w: %s twice in the list", ErrInvalidInput, m)
+			}
+			seen[m.String()] = true
+		}
+		if t.Mode == WiFiModeAllow && len(t.On(ap)) == 0 {
+			if t.Lists == nil {
+				return ErrEmptyAllowList
+			}
+			return fmt.Errorf("%w: %s", ErrEmptyAllowList, ap)
+		}
 	}
 	return nil
 }
@@ -237,6 +326,48 @@ func HouseholdAllowList(aps []string, mode string, h WiFiHousehold) (WiFiLockTar
 	}
 	sort.Slice(macs, func(i, j int) bool { return macs[i].String() < macs[j].String() })
 	t := WiFiLockTarget{APs: append([]string(nil), aps...), Mode: mode, MACs: macs}
+	if err := t.Validate(); err != nil {
+		return WiFiLockTarget{}, err
+	}
+	return t, nil
+}
+
+// HouseholdAllowLists builds the target with one list per network (#160):
+// on each network of aps, the devices lists names for it, the blocked ones
+// left out, plus this phone, every relay and every Owner phone, which are
+// always on every network and cannot be left out. A network lists does not
+// name gets every approved device (HouseholdAllowList's list). The lists are
+// taken as given otherwise: through the relay they are the owner's, signed,
+// and the relay never rebuilds them (D9).
+func HouseholdAllowLists(aps []string, mode string, h WiFiHousehold, lists map[string][]MAC) (WiFiLockTarget, error) {
+	all, err := HouseholdAllowList(aps, mode, h)
+	if err != nil {
+		return WiFiLockTarget{}, err
+	}
+	blocked := map[string]bool{}
+	for _, m := range h.Blocked {
+		blocked[m.String()] = true
+	}
+	t := WiFiLockTarget{APs: all.APs, Mode: mode, Lists: map[string][]MAC{}}
+	for _, ap := range aps {
+		want, ok := lists[ap]
+		if !ok {
+			t.Lists[ap] = append([]MAC(nil), all.MACs...)
+			continue
+		}
+		set := map[string]MAC{}
+		for _, m := range append([]MAC{h.Self}, append(append([]MAC(nil), h.Relays...), h.Owners...)...) {
+			if !m.IsZero() {
+				set[m.String()] = m
+			}
+		}
+		for _, m := range want {
+			if !m.IsZero() && !blocked[m.String()] {
+				set[m.String()] = m
+			}
+		}
+		t.Lists[ap] = sortedMACs(set)
+	}
 	if err := t.Validate(); err != nil {
 		return WiFiLockTarget{}, err
 	}
@@ -326,6 +457,16 @@ type WiFiLockIntent struct {
 	// opening, and auto-reject runs meanwhile. Zero otherwise. Kergui never
 	// closes such a box on its own (D4).
 	FoundOpen time.Time
+	// Lists are the devices the household chose for each reserved network
+	// (#160), nil when it never chose (every approved device on each).
+	// « Le refermer », the relay's signed command and the clean-up of a
+	// failed try read them.
+	Lists map[string][]MAC
+	// Pending are the networks a reservation was writing when it could not
+	// be undone (the return to the previous state failed too), with the
+	// devices each listed before it: the next try, or the next read, takes
+	// off the rules Kergui left there (#160). Nil otherwise.
+	Pending map[string][]MAC
 }
 
 // AutoRejectPaused reports whether auto-reject has nothing to do (RFC-007

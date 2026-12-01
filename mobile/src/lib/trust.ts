@@ -300,3 +300,83 @@ export function doneKey(to: Trust, reserved: boolean): MessageKey {
   if (to === 'authorised') return 'trust.done.authorised';
   return reserved ? 'trust.done.remove' : 'trust.done.check';
 }
+
+// --- Network by network (#160) ------------------------------------------------
+
+/** One reserved network of the reservation screen: its devices and their boxes. */
+export type NetworkRows = {
+  id: string;
+  /** « MonWiFi (5 GHz) ». */
+  title: string;
+  rows: { mac: string; locked: boolean }[];
+};
+
+/** What each network's boxes hold: the devices checked, by network id. */
+export type Selection = Record<string, string[]>;
+
+/**
+ * The reservation screen's lists (#160): for each network the reservation
+ * closes, every device offered (the authorised ones and the protected ones),
+ * the protected ones locked. Null from a core that cannot choose network by
+ * network: the screen then shows the count alone, as before.
+ */
+export function networkRows(p: WiFiLockPreview, aps: WiFiLockAP[]): NetworkRows[] | null {
+  if (!p.candidates || !p.suggested) return null;
+  const always = new Set(p.always.map(lower));
+  const cands = [...p.candidates].map(lower).sort((a, b) => Number(always.has(b)) - Number(always.has(a)) || a.localeCompare(b));
+  return p.closed_aps.map((id) => {
+    const ap = aps.find((a) => a.id === id);
+    const band = ap ? (BAND[ap.band] ?? ap.band) : '';
+    const name = ap?.name || id;
+    return {
+      id,
+      title: band ? t('lock.listsNetwork', { name, band }) : name,
+      rows: cands.map((mac) => ({ mac, locked: always.has(mac) })),
+    };
+  });
+}
+
+/** The boxes checked by default (#160): seen on that network, chosen there last time, or protected. */
+export function defaultSelection(p: WiFiLockPreview): Selection {
+  const always = p.always.map(lower);
+  const out: Selection = {};
+  for (const id of p.closed_aps) out[id] = [...new Set([...always, ...(p.suggested?.[id] ?? []).map(lower)])];
+  return out;
+}
+
+/** One box checked or unchecked; a protected device stays checked. */
+export function toggleSelection(sel: Selection, p: WiFiLockPreview, id: string, mac: string): Selection {
+  const m = lower(mac);
+  if (p.always.some((a) => lower(a) === m)) return sel;
+  const cur = sel[id] ?? [];
+  return { ...sel, [id]: cur.includes(m) ? cur.filter((x) => x !== m) : [...cur, m] };
+}
+
+/**
+ * The live counter (#160): every box of every network, since the box's
+ * table is shared; over: how many to uncheck, 0 when it fits or the box
+ * never said its size.
+ */
+export function selectionCount(sel: Selection, p: WiFiLockPreview): { count: number; devices: number; text: string; over: number } {
+  const count = Object.values(sel).reduce((n, l) => n + l.length, 0);
+  const devices = new Set(Object.values(sel).flat()).size;
+  const known = !!p.slots_known;
+  const slots = p.slots ?? 0;
+  const over = known ? Math.max(0, count - slots) : 0;
+  const text = known ? t('lock.slots', { count, places: slots }) : t('lock.slotsCount', { count });
+  return { count, devices, text, over };
+}
+
+/** The reserved networks of a reserved Wi-Fi: the household's, and the visitors' when closed too. */
+export function reservedNetworks(s: WiFiLockStatus | null | undefined): WiFiLockAP[] {
+  if (!s) return [];
+  const ids = new Set([...s.household_aps, ...(s.visitors_closed ? s.visitor_aps : [])]);
+  return s.aps.filter((a) => ids.has(a.id));
+}
+
+/** « Sur quel réseau ? »: by default the network the device connects to, every one when unknown. */
+export function defaultNetworks(nets: WiFiLockAP[], ssid: string | undefined): string[] {
+  const name = (ssid ?? '').trim().toLowerCase();
+  const on = nets.filter((a) => name && a.name.trim().toLowerCase() === name).map((a) => a.id);
+  return on.length ? on : nets.map((a) => a.id);
+}

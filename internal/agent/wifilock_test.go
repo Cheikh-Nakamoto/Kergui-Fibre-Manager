@@ -701,3 +701,19 @@ func TestLock_HubReserveAgain(t *testing.T) {
 		}
 	})
 }
+
+// TestLock_TheOwnersListsTravelInTheSignedCommand (#160): « Réserver » from
+// away carries the devices the owner chose for each network in the command
+// the owner signed; the relay hands that body to its core as it is, never a
+// list of its own (D9).
+func TestLock_TheOwnersListsTravelInTheSignedCommand(t *testing.T) {
+	w := newLockWorld(t, true)
+	body := `{"allow":{"DEV.WIFI.AP1":["02:aa:bb:00:00:01"],"DEV.WIFI.AP5":[]}}`
+	if status, out := w.send(w.owner, http.MethodPost, "/api/wifi/lock/close", body); status != http.StatusOK {
+		t.Fatalf("close = %d %s", status, out)
+	}
+	got := w.box.writes()
+	if len(got) != 1 || got[0] != "POST /api/wifi/lock/close "+body {
+		t.Fatalf("the core got %v, want the owner's body as signed", got)
+	}
+}

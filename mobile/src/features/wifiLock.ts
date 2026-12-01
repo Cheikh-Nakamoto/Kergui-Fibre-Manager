@@ -8,7 +8,7 @@ import { ApiError, api } from '../core/client';
 import type { Device, WiFiLockCloseRequest, WiFiLockStatus } from '../core/types';
 import { useEntitlement } from '../licensing/entitlement';
 import { useSession } from '../session/store';
-import { lockView, type Trust } from '../lib/trust';
+import { lockView, reservedNetworks, type Trust } from '../lib/trust';
 import { approvals } from './approvals';
 import { EVERY, useCatchUp } from './cadence';
 import { hubBackup } from './hubBackup';
@@ -253,7 +253,16 @@ export type TrustFrom = {
   legacyCut: boolean;
 };
 
-export type TrustChange = { mac: string; name: string; to: Trust; cutWiFi: boolean; from: TrustFrom; reserved: boolean };
+export type TrustChange = {
+  mac: string;
+  name: string;
+  to: Trust;
+  cutWiFi: boolean;
+  from: TrustFrom;
+  reserved: boolean;
+  /** Authorised while the Wi-Fi is reserved: the reserved networks it is added to (#160); none, every one. */
+  aps?: string[];
+};
 
 type TrustState = {
   /** The devices whose change waits for the box to be read again (« En cours… »). */
@@ -305,7 +314,7 @@ async function applyTrust(c: TrustChange, h: RemoteHousehold | null): Promise<vo
     if (from.legacyCut) await api.wifiUnblock(mac);
   }
   if (to === 'authorised') {
-    await approvals.approve(mac);
+    await (c.aps?.length ? approvals.approve(mac, { aps: c.aps }) : approvals.approve(mac));
     useArrivals.getState().dismiss(mac);
     // Under auto-reject, accepted too.
     await api.acceptDevice(mac).catch(() => undefined);
@@ -371,6 +380,8 @@ export function useTrustContext() {
     /** The box can reserve its Wi-Fi (D11); in remote mode, as last read at home (#136). */
     capable: lock.capable,
     reserved: !!view?.reserved,
+    /** The reserved networks (#160): « Autoriser » asks on which ones when there are several. */
+    networks: view?.reserved ? reservedNetworks(lock.data) : [],
     /** The box can refuse a device at the Wi-Fi: the switch is offered (D11). */
     wifiControl: Array.isArray(denied.data),
     from: (d: Pick<Device, 'MAC' | 'Blocked' | 'Approved'>): TrustFrom => {

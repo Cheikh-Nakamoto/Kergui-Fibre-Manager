@@ -932,10 +932,20 @@ const (
 	// self_network, last_network or, once the closed Wi-Fi ships (RFC-007),
 	// allow_list (domain.SelfLockout*).
 	SelfLockoutCode = "self_lockout"
+	// LockUndoneCode: the reservation could not finish and the box is back
+	// as it was, read back (#160); LockNotUndoneCode: and that return
+	// failed too, rules may stay until the next try clears them. "error"
+	// says what stopped it.
+	LockUndoneCode    = "lock_undone"
+	LockNotUndoneCode = "lock_not_undone"
 )
 
 func errCode(err error) string {
 	switch {
+	case errors.Is(err, domain.ErrWiFiLockNotUndone):
+		return LockNotUndoneCode
+	case errors.Is(err, domain.ErrWiFiLockUndone):
+		return LockUndoneCode
 	case errors.Is(err, domain.ErrPasswordChangeRequired):
 		return PasswordChangeRequiredCode
 	case errors.Is(err, domain.ErrWeakPassword):

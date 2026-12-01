@@ -323,7 +323,7 @@ func TestWiFiLock_CloseRollsBack(t *testing.T) {
 	if r.intent(t).Closed {
 		t.Fatal("a failed close was recorded as closed")
 	}
-	if r.log.count("Fermeture du Wi-Fi annulée") != 1 {
+	if r.log.count("La réservation n'a pas pu se terminer, la box est remise comme avant") != 1 {
 		t.Errorf("journal: %v", r.log.lines)
 	}
 	r.noHazard(t)

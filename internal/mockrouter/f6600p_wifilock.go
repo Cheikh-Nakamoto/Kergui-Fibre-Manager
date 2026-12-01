@@ -22,6 +22,7 @@ package mockrouter
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // WiFiPolicy is the mode of one access point: Disabled, Ban or Allow.
@@ -59,6 +60,15 @@ func (s *F6600P) WiFiHazards() []string {
 	return append([]string(nil), s.wifiHazards...)
 }
 
+// SetWiFiWriteDelay makes each Wi-Fi access-control write (a rule, a mode)
+// take d before the box answers, as the real box, which takes about 1.5 s
+// per rule (#160). 0: at once.
+func (s *F6600P) SetWiFiWriteDelay(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.wifiDelay = d
+}
+
 // FailWiFiWrite makes the n-th Wi-Fi access-control write from now (1: the
 // next one, rule or mode) answer FAIL and change nothing, as a box that
 // refuses a form. 0 cancels.
@@ -66,6 +76,16 @@ func (s *F6600P) FailWiFiWrite(n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.wifiFailIn = n
+}
+
+// BreakWiFiWritesAfter lets the next n Wi-Fi access-control writes through,
+// then answers FAIL to every one after, as a box that stops taking forms
+// midway, the return to the previous state included (#160). A negative n
+// mends it.
+func (s *F6600P) BreakWiFiWritesAfter(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.wifiBreakIn, s.wifiBroken = n, n >= 0
 }
 
 // LoseWiFiRules makes the box accept every add of mac and keep none of them,
@@ -95,6 +115,12 @@ func (s *F6600P) RemoveWiFiRule(mac, ap string) {
 // failWiFiWrite counts down FailWiFiWrite and reports whether this write is
 // the one to refuse. The caller holds s.mu.
 func (s *F6600P) failWiFiWrite() bool {
+	if s.wifiBroken {
+		if s.wifiBreakIn <= 0 {
+			return true
+		}
+		s.wifiBreakIn--
+	}
 	if s.wifiFailIn <= 0 {
 		return false
 	}

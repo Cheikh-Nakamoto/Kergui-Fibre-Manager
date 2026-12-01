@@ -70,6 +70,12 @@ const (
 	// login plus a read is a handful of round trips at routerTimeout each,
 	// and anything beyond this is a box that is not answering.
 	requestTimeout = 30 * time.Second
+	// lockWriteTimeout bounds a call that writes the reserved Wi-Fi's lists
+	// (#160): one rule per device and per network, about 1.5 s each on the
+	// F6600P, two minutes for 40 devices on two networks. It is a ceiling
+	// only: the adapter gives each run, and its return to the previous
+	// state, a bound counted from the writes it makes.
+	lockWriteTimeout = 15 * time.Minute
 	// routerTimeout bounds one HTTP round trip to the box. Without it the
 	// router client fell back to httpkit's own default, which is the same
 	// 15 s for a LAN that either answers in milliseconds or not at all.
@@ -315,7 +321,7 @@ func Open(dataDir, vaultKey string, logger Logger) (*Core, error) {
 	// the owner's phones always in the allow list, built from the approvals.
 	// Its clock dates the add window, so the tests can move it.
 	c.wifiLockUC = usecase.NewWiFiLock(factory, vlt, known, c.wifiLock, meterClock, log).
-		WithSelf(self).WithApprovals(c.coreApprovals()).WithHousehold(coreHousehold{c}).WithPurge(purge).
+		WithSelf(self).WithApprovals(c.coreApprovals()).WithHousehold(coreHousehold{c}).WithPurge(purge).WithHistory(devices).
 		WithBackground(c.spawnLocked)
 	c.svc = httpapi.Services{
 		Discover: usecase.NewDiscoverRouter(disco),
@@ -417,7 +423,7 @@ func (c *Core) Request(method, path, body string) (*Response, error) {
 	if !strings.HasPrefix(path, "/") {
 		return nil, fmt.Errorf("mobilecore: path must start with /: %q", path)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeoutFor(strings.ToUpper(method), path))
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, strings.ToUpper(method), "http://core.local"+path, strings.NewReader(body))
 	if err != nil {
@@ -442,6 +448,25 @@ func (c *Core) Request(method, path, body string) (*Response, error) {
 	}
 	c.io.Unlock()
 	return &Response{Status: rec.status, Body: rec.body.String()}, nil
+}
+
+// timeoutFor is how long one Request may take: requestTimeout, or
+// lockWriteTimeout for a call that may rewrite the reserved Wi-Fi's lists
+// (#160): a reservation, its window, an authorisation or a block while the
+// Wi-Fi is reserved.
+func timeoutFor(method, path string) time.Duration {
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		path = path[:i]
+	}
+	switch {
+	case method == http.MethodGet:
+		return requestTimeout
+	case strings.HasPrefix(path, "/api/wifi/lock/"),
+		strings.HasPrefix(path, "/api/approvals/"),
+		strings.HasPrefix(path, "/api/devices/") && (strings.HasSuffix(path, "/block") || strings.HasSuffix(path, "/unblock")):
+		return lockWriteTimeout
+	}
+	return requestTimeout
 }
 
 // boxReads are the reads that reach the box: one that waited behind a call

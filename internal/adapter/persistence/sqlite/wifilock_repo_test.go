@@ -110,7 +110,7 @@ func TestMigration_WiFiLockOnAnOlderDatabase(t *testing.T) {
 	for _, q := range []string{
 		`DROP TABLE wifi_lock`,
 		`DROP TABLE wifi_cut_devices`,
-		`DELETE FROM schema_migrations WHERE name IN ('0013_wifi_lock.sql', '0014_wifi_window_start.sql', '0015_wifi_found_open.sql')`,
+		`DELETE FROM schema_migrations WHERE name IN ('0013_wifi_lock.sql', '0014_wifi_window_start.sql', '0015_wifi_found_open.sql', '0017_wifi_lists.sql')`,
 	} {
 		if _, err := db.SQL().Exec(q); err != nil {
 			t.Fatalf("%s: %v", q, err)

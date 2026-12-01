@@ -146,7 +146,15 @@ func (c *Core) approveThroughLock(w http.ResponseWriter, r *http.Request, mac st
 			}
 		}
 	}
-	if err := c.wifiLockUC.SetTrust(ctx, usecase.WiFiTrustInput{MACFilterInput: in, MAC: m, To: to}); err != nil {
+	// « Sur quel réseau ? » (#160): the reserved networks the household
+	// adds it to; none said, every reserved network.
+	var req struct {
+		APs []string `json:"aps"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req)
+	}
+	if err := c.wifiLockUC.SetTrust(ctx, usecase.WiFiTrustInput{MACFilterInput: in, MAC: m, To: to, APs: req.APs}); err != nil {
 		httpapi.WriteError(w, c.log, err)
 		return false
 	}

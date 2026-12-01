@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { Button, Card, List, Modal, Portal, Switch, Text, useTheme } from 'react-native-paper';
+import { Button, Card, Checkbox, List, Modal, Portal, Switch, Text, useTheme } from 'react-native-paper';
 
 import { api } from '../core/client';
 import type { Device, WiFiLockCloseRequest, WiFiLockStatus } from '../core/types';
@@ -17,7 +17,20 @@ import {
 } from '../features/wifiLock';
 import { ageWords, freshness } from '../features/remote';
 import { t } from '../i18n';
-import { lockView, reserveCheck, visitorCandidates, type LockView, type VisitorCandidate } from '../lib/trust';
+import { displayName } from '../lib/format';
+import {
+  defaultSelection,
+  lockView,
+  networkRows,
+  reserveCheck,
+  selectionCount,
+  toggleSelection,
+  visitorCandidates,
+  type LockView,
+  type NetworkRows,
+  type Selection,
+  type VisitorCandidate,
+} from '../lib/trust';
 import { useNow } from '../lib/useNow';
 import { wifiQrValue } from '../lib/wifiQr';
 import { useGate } from '../licensing/useGate';
@@ -473,7 +486,20 @@ function Open({ status, view, onClose }: { status: WiFiLockStatus; view: LockVie
     ? { visitor_aps: visitorIds, visitors_closed: visitorIds.length > 0 && visitorsClosed }
     : {};
   const preview = useReservePreview(req, view.state === 'open');
-  const check = preview.data ? reserveCheck(preview.data, { viaRelay: false, hasRelay: !!mode.household }) : null;
+  // Network by network (#160): each closed network's boxes, checked by
+  // default for the devices seen on it; the counter counts them all, the
+  // box's table being shared. A core that cannot choose shows the count.
+  const rows = preview.data ? networkRows(preview.data, status.aps) : null;
+  const rowsKey = preview.data ? preview.data.closed_aps.join(',') : '';
+  const [sel, setSel] = useState<{ key: string; sel: Selection } | null>(null);
+  if (preview.data && rows && sel?.key !== rowsKey) setSel({ key: rowsKey, sel: defaultSelection(preview.data) });
+  const chosen = rows && sel?.key === rowsKey ? sel.sel : null;
+  const counted = chosen && preview.data ? selectionCount(chosen, preview.data) : null;
+  // With lists, the room is the counter's: the preview's « liste pleine »
+  // is for the lists it would write by default.
+  const check = preview.data
+    ? reserveCheck(counted ? { ...preview.data, full: null } : preview.data, { viaRelay: false, hasRelay: !!mode.household })
+    : null;
   const approved = (devices ?? []).filter((d) => d.Approved && !d.Mark).length;
 
   const reserve = () =>
@@ -486,20 +512,21 @@ function Open({ status, view, onClose }: { status: WiFiLockStatus; view: LockVie
           router.push({ pathname: '/house-devices', params: { then: 'reserve' } });
           return;
         }
-        const n = preview.data?.devices.length ?? 0;
+        const n = counted?.devices ?? preview.data?.devices.length ?? 0;
         const yes = await confirm({
           title: t('lock.confirmTitle'),
           message: t('lock.confirmBody', { n }),
           confirmLabel: t('lock.confirmYes'),
           icon: 'home-lock',
         });
-        if (yes) act.mutate({ kind: 'reserve', req });
+        if (yes) act.mutate({ kind: 'reserve', req: chosen ? { ...req, allow: chosen } : req });
       },
       t('lock.reserve'),
     );
 
   const answer = (c: VisitorCandidate, a: VisitorAnswer) => void prefs.update(box, { visitors: { [c.name]: a } });
-  const off = view.state === 'busy' || !check?.ok || unanswered || act.isPending;
+  const over = counted?.over ?? 0;
+  const off = view.state === 'busy' || !check?.ok || unanswered || act.isPending || over > 0;
 
   return (
     <View style={styles.actions}>
@@ -531,9 +558,26 @@ function Open({ status, view, onClose }: { status: WiFiLockStatus; view: LockVie
           <Switch value={visitorsClosed} onValueChange={setVisitorsClosed} testID="lock-visitors-close" />
         </View>
       ) : null}
-      {preview.data ? (
+      {rows && chosen && preview.data ? (
+        <NetworkLists
+          rows={rows}
+          sel={chosen}
+          devices={devices ?? []}
+          onToggle={(ap, mac) => setSel({ key: rowsKey, sel: toggleSelection(chosen, preview.data!, ap, mac) })}
+        />
+      ) : null}
+      {counted ? (
+        <Text variant="bodyMedium" testID="lock-count">
+          {counted.text}
+        </Text>
+      ) : preview.data ? (
         <Text variant="bodyMedium" testID="lock-count">
           {t('lock.count', { n: preview.data.devices.length })}
+        </Text>
+      ) : null}
+      {over > 0 && preview.data ? (
+        <Text variant="bodyMedium" testID="lock-slots-over">
+          {t('lock.slotsOver', { places: preview.data.slots ?? 0, n: over })}
         </Text>
       ) : null}
       {check?.warnings.map((w) => (
@@ -600,7 +644,59 @@ function Open({ status, view, onClose }: { status: WiFiLockStatus; view: LockVie
   );
 }
 
+/**
+ * The reservation's lists, network by network (#160): a box per device on
+ * each network; this phone, the relays and the owner's phones checked and
+ * locked (#106, D5).
+ */
+function NetworkLists({
+  rows,
+  sel,
+  devices,
+  onToggle,
+}: {
+  rows: NetworkRows[];
+  sel: Selection;
+  devices: Device[];
+  onToggle: (ap: string, mac: string) => void;
+}) {
+  const names = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const d of devices) m.set(d.MAC.toLowerCase(), d.Mark === 'Self' ? t('houseDevices.thisPhone') : displayName(d));
+    return m;
+  }, [devices]);
+  return (
+    <View style={styles.actions} testID="lock-lists">
+      <Text variant="titleSmall">{t('lock.listsTitle')}</Text>
+      <Muted variant="bodySmall">{t('lock.listsHint')}</Muted>
+      {rows.map((n) => (
+        <View key={n.id} testID={`lock-list-${n.id}`}>
+          <Text variant="titleSmall" testID={`lock-list-${n.id}-title`}>
+            {n.title}
+          </Text>
+          {n.rows.map((r) => {
+            const on = r.locked || (sel[n.id] ?? []).includes(r.mac);
+            return (
+              <Checkbox.Item
+                key={r.mac}
+                label={r.locked ? `${names.get(r.mac) ?? r.mac} · ${t('lock.listsAlways')}` : (names.get(r.mac) ?? r.mac)}
+                status={on ? 'checked' : 'unchecked'}
+                disabled={r.locked}
+                onPress={() => onToggle(n.id, r.mac)}
+                position="leading"
+                labelStyle={styles.left}
+                testID={`lock-list-${n.id}-${r.mac}`}
+              />
+            );
+          })}
+        </View>
+      ))}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  left: { textAlign: 'left' },
   cardWrap: { marginHorizontal: 12, marginTop: 12 },
   content: { gap: 8, paddingTop: 12 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 12 },

@@ -21,7 +21,8 @@ export type ApprovalsDeps = {
   core: {
     list: () => Promise<{ macs: string[]; unsynced: string[] }>;
     replace: (macs: string[]) => Promise<void>;
-    approve: (mac: string) => Promise<void>;
+    /** aps: the reserved networks it is added to (#160); none, every one. */
+    approve: (mac: string, aps?: string[]) => Promise<void>;
     withdraw: (mac: string) => Promise<void>;
   };
   hub: {
@@ -126,8 +127,8 @@ export function createApprovals(d: ApprovalsDeps) {
 
   return {
     sync,
-    approve: async (mac: string, { remote = false }: { remote?: boolean } = {}) => {
-      if (!remote) await d.core.approve(norm(mac));
+    approve: async (mac: string, { remote = false, aps }: { remote?: boolean; aps?: string[] } = {}) => {
+      if (!remote) await (aps?.length ? d.core.approve(norm(mac), aps) : d.core.approve(norm(mac)));
       if (remote || d.hub.signedIn()) await d.hub.approve(norm(mac));
       lastHubRead = -Infinity;
       remoteCache = null;
@@ -167,7 +168,7 @@ export const approvals = createApprovals({
   core: {
     list: () => api.approvals(),
     replace: async (macs) => void (await api.setApprovals(macs)),
-    approve: async (mac) => void (await api.approve(mac)),
+    approve: async (mac, aps) => void (await api.approve(mac, aps)),
     withdraw: async (mac) => void (await api.withdrawApproval(mac)),
   },
   hub: {

@@ -931,6 +931,9 @@ export const fr = {
   'error.selfLockout.allow_list': 'Kergui ne trouve ni ce téléphone ni le relais sur la box : en réservant le Wi-Fi à la maison, plus personne de la maison ne pourrait s’y connecter. Rien n’a changé.',
   'error.listFullLink': 'Voir les appareils bloqués absents',
   'error.core': 'Le moteur de l’app n’a pas pu être joint. Fermez puis rouvrez Kergui.',
+  'error.lockUndone': 'La réservation n’a pas pu se terminer, la box est remise comme avant. Réessayez.',
+  'error.lockNotUndone':
+    'La réservation n’a pas pu se terminer, et la box n’a pas pu être remise comme avant. Kergui retire ce qu’il a laissé à la prochaine réservation : recommencez quand la box répond.',
   'error.timeout': 'La box n’a pas répondu à temps. Vérifiez que vous êtes sur son Wi-Fi, puis réessayez.',
   // The closed Wi-Fi (RFC-007, #108), named by its effect (#111, R2): open
   // « avec mot de passe », or « réservé à la maison ». Never « liste
@@ -970,6 +973,17 @@ export const fr = {
   // The list is full (#146): the way to the list where devices are taken out.
   'lock.fullRemove': 'Retirez encore {n} {n|appareil|appareils}.',
   'lock.fullChoose': 'Choisir les appareils de la maison',
+  'lock.listsTitle': 'Qui peut se connecter, réseau par réseau',
+  'lock.listsHint': 'Cochés : les appareils déjà vus sur ce réseau. Ce téléphone, le relais et les téléphones des propriétaires restent toujours cochés.',
+  'lock.listsNetwork': '{name} ({band})',
+  'lock.listsAlways': 'Toujours autorisé',
+  'lock.slots': '{count} {count|appareil|appareils} sur {places} places',
+  'lock.slotsCount': '{count} {count|appareil coché|appareils cochés}',
+  'lock.slotsOver': 'La box n’a que {places} places. Décochez encore {n} {n|appareil|appareils}.',
+  'lock.whichNetworks': 'Sur quel réseau réservé ?',
+  'lock.whichNetworksHint': 'Il pourra se connecter aux réseaux cochés. Par défaut, celui où il se connecte.',
+  'lock.whichNetworksGo': 'Autoriser sur ces réseaux',
+  'lock.whichNetworksNone': 'Cochez au moins un réseau.',
   // Always in « Gérer » (#146): who is of the house, and the visitors' networks.
   'lock.houseTitle': 'Appareils de la maison',
   'lock.houseHint': 'Les appareils qui peuvent toujours se connecter.',

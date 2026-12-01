@@ -20,6 +20,7 @@ type DeviceRepo struct {
 var (
 	_ port.DeviceRepository = (*DeviceRepo)(nil)
 	_ port.LabelRepository  = (*DeviceRepo)(nil)
+	_ port.NetworkHistory   = (*DeviceRepo)(nil)
 )
 
 // NewDeviceRepo wires the repository.
@@ -52,7 +53,38 @@ ON CONFLICT(router_id, mac) DO UPDATE SET
 	if err != nil {
 		return false, err
 	}
+	if d.SSID != "" {
+		// The network it is seen on, kept (#160).
+		if _, err := r.db.ExecContext(ctx, `
+INSERT INTO device_networks (router_id, mac, ssid, last_seen) VALUES (?,?,?,?)
+ON CONFLICT(router_id, mac, ssid) DO UPDATE SET last_seen=excluded.last_seen`,
+			d.RouterID, d.MAC.String(), d.SSID, unixOrZero(d.LastSeen)); err != nil {
+			return false, err
+		}
+	}
 	return !existed, nil
+}
+
+// SeenNetworks implements port.NetworkHistory: by MAC, the Wi-Fi networks
+// (broadcast names) each device of the box was seen on (#160).
+func (r *DeviceRepo) SeenNetworks(ctx context.Context, routerID string) (map[string][]string, error) {
+	rows, err := r.db.QueryContext(ctx, `
+SELECT mac, ssid FROM device_networks WHERE router_id=?
+UNION SELECT mac, ssid FROM devices WHERE router_id=? AND ssid<>''
+ORDER BY 1, 2`, routerID, routerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var mac, ssid string
+		if err := rows.Scan(&mac, &ssid); err != nil {
+			return nil, err
+		}
+		out[mac] = append(out[mac], ssid)
+	}
+	return out, rows.Err()
 }
 
 // FindByMAC looks up a single device.

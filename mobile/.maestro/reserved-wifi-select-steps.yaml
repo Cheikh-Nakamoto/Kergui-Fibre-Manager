@@ -1,0 +1,143 @@
+# The reserved Wi-Fi network by network (#160), on the demo F6600P: before
+# reserving, « Gérer » shows, for each network of the house, the authorised
+# devices with a box each:
+#   - « Qui peut se connecter, réseau par réseau », one list per network
+#     with its name and band;
+#   - the devices seen on that network checked, the others not; this phone,
+#     the relay and the owners' phones checked for good (« Toujours
+#     autorisé », the box disabled);
+#   - the counter of the box's shared places, « N appareils sur M places »,
+#     every box of every network counted, which moves at each box;
+#   - « Annuler »: nothing is written, on the demo or on any box.
+# « Autoriser » asking « Sur quel réseau réservé ? » needs a device that is
+# not authorised on a reserved Wi-Fi: the Jest tests cover it
+# (reservedWifiLists.test.tsx), as the counter beyond the places.
+# Starts in the tabs and ends on the Wi-Fi tab with the panel closed and the
+# demo's Wi-Fi « Ouvert avec mot de passe », as it started.
+# No clearState: runs after lock-panel-links-steps.yaml, within demo.yaml or
+# demo-device.yaml (whose data is kept: each one-time step is guarded).
+appId: org.kergui.app
+---
+- runFlow:
+    when:
+      notVisible:
+        id: tab-wifi
+    commands:
+      - back
+- tapOn:
+    id: tab-wifi
+- runFlow: wifi-top-steps.yaml
+- scrollUntilVisible:
+    element:
+      id: lock-card
+    direction: DOWN
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "Ouvert avec mot de passe"
+    timeout: 30000
+    label: "The demo's Wi-Fi is « Ouvert avec mot de passe »"
+- scrollUntilVisible:
+    element:
+      id: lock-manage
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: lock-manage
+- extendedWaitUntil:
+    visible:
+      id: lock-panel-state
+    timeout: 20000
+    label: "The panel at the bottom of the screen"
+# The other network, asked once (R9): it is the household's.
+- runFlow:
+    when:
+      visible:
+        id: lock-visitors-0
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: lock-visitors-0-no
+          direction: DOWN
+          timeout: 20000
+      - tapOn:
+          id: lock-visitors-0-no
+
+# One list per network of the house.
+- scrollUntilVisible:
+    element:
+      id: lock-lists
+    direction: DOWN
+    timeout: 20000
+    label: "The lists, network by network"
+- assertVisible: "Qui peut se connecter, réseau par réseau"
+- scrollUntilVisible:
+    element:
+      id: "lock-list-DEV\\.WIFI\\.AP1-title"
+    direction: DOWN
+    timeout: 20000
+- assertVisible: ".* \\(2,4 GHz\\)"
+# This phone, checked for good.
+- scrollUntilVisible:
+    element: "Ce téléphone · Toujours autorisé"
+    direction: DOWN
+    timeout: 20000
+- assertVisible:
+    text: "Ce téléphone · Toujours autorisé"
+    enabled: false
+- takeScreenshot: reserved-wifi-select-lists
+
+# The counter moves with each box: unchecked, then checked again.
+- scrollUntilVisible:
+    element:
+      id: lock-count
+    direction: DOWN
+    timeout: 20000
+- assertVisible:
+    id: lock-count
+    text: "\\d+ appareils? sur \\d+ places"
+- copyTextFrom:
+    id: lock-count
+- scrollUntilVisible:
+    element:
+      id: "lock-list-DEV\\.WIFI\\.AP1-.*"
+      enabled: true
+    direction: UP
+    timeout: 20000
+- tapOn:
+    id: "lock-list-DEV\\.WIFI\\.AP1-.*"
+    enabled: true
+- scrollUntilVisible:
+    element:
+      id: lock-count
+    direction: DOWN
+    timeout: 20000
+- assertNotVisible: ${maestro.copiedText}
+- scrollUntilVisible:
+    element:
+      id: "lock-list-DEV\\.WIFI\\.AP1-.*"
+      enabled: true
+    direction: UP
+    timeout: 20000
+- tapOn:
+    id: "lock-list-DEV\\.WIFI\\.AP1-.*"
+    enabled: true
+- scrollUntilVisible:
+    element:
+      id: lock-count
+    direction: DOWN
+    timeout: 20000
+- assertVisible: ${maestro.copiedText}
+
+# Nothing reserved: « Annuler ».
+- scrollUntilVisible:
+    element:
+      id: lock-panel-cancel
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: lock-panel-cancel
+- extendedWaitUntil:
+    notVisible:
+      id: lock-panel-state
+    timeout: 20000
+- assertVisible: "Ouvert avec mot de passe"

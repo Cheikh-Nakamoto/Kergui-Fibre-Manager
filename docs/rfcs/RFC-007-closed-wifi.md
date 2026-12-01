@@ -232,6 +232,34 @@ window runs or is due, and the core did not open it (« Rouvrir » clears the in
 - with a relay, the hub tells the household once per opening on WhatsApp and in a notification,
   and « REFERMER » reserves it again through the relay (D9, RFC-005).
 
+**Network by network, and a reservation that takes time** (#160, seen on the phone on
+2026-11-30: 40 devices on one network cut at 30 s, the rollback on the same expired deadline,
+15 rules left on the box):
+
+- The household chooses the devices **of each network**. Before reserving, the panel lists, per
+  closed network, the authorised devices with a box each, checked by default when the device was
+  seen on that network (`device_networks`, kept as the device list is saved), or chosen there last
+  time; this phone, the relays and the Owner phones are checked and cannot be unchecked. The
+  counter counts every box of every network against the table's free rules (`FreeSlots`:
+  limit − rules on the networks that stay open), and « Réserver » is off beyond them.
+- `POST /api/wifi/lock/close` (and its preview) takes `allow: {"<ap>": ["<mac>", …]}`. Without
+  it, the lists kept from the last reservation (« Le refermer »), or, when the household never
+  chose, every approved device on every network, as before. Through the relay the lists travel
+  in the command the owner signed; the relay's core, which keeps no approvals, reserves only with
+  them and never builds them (D9).
+- The lists are kept per network (`wifi_lock.lists`). « Autoriser » while reserved asks on which
+  reserved network(s), by default the one the device connects to (`PUT /api/approvals/{mac}`
+  `{"aps"}`); it and « À vérifier » write only that device's rules.
+- A reservation is no longer bound by a fixed delay: the adapter gives the run, and its return
+  to the previous state, each a bound of its own counted from the writes (30 s + 10 s a write),
+  which the caller's deadline does not cut. The phone's core gives the calls that may rewrite the
+  lists a 15-minute ceiling instead of 30 s. The return is read back.
+- The error says which: `lock_undone` (« La réservation n'a pas pu se terminer, la box est
+  remise comme avant ») or `lock_not_undone` (the return failed too). Then the networks being
+  written are kept as pending with what each listed before (`wifi_lock.pending`), and the next
+  reservation, or the next read of the state, takes off the rules Kergui left there.
+- Measured on the mock at the real ratio (1.5 s a write, `KERGUI_SLOW_BOX=1`): see the ticket.
+
 ### D5. Bloqué: « Couper internet », and optionally « Le déconnecter aussi du Wi-Fi »
 
 Two ways to block, chosen per device:

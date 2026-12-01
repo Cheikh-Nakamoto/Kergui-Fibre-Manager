@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/domain"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/usecase/port"
@@ -616,7 +617,61 @@ func (t apTarget) wants(mac domain.MAC) bool {
 	return false
 }
 
-// ApplyWiFiLock implements port.WiFiAllowList (see the steps above).
+// The time a reservation is given (#160). It writes one rule per device and
+// per network, about 1.5 s each on a real F6600P: 40 devices on two
+// networks are 80 writes, two minutes. A fixed bound on the request (the
+// app's core gave every call 30 s) cut it in the middle. So the forward run
+// and the return to the previous state each get a bound of their own,
+// counted from the writes they have to make; the caller's deadline does not
+// cut them (an explicit cancel still stops the forward run, and the return
+// then runs anyway). Variables for the tests.
+var (
+	lockBudgetBase     = 30 * time.Second
+	lockBudgetPerWrite = 10 * time.Second
+)
+
+// lockBudget is the time for writes writes, the reads around them included.
+func lockBudget(writes int) time.Duration {
+	return lockBudgetBase + time.Duration(writes)*lockBudgetPerWrite
+}
+
+// outlive is a context for a run of d that the parent's deadline does not
+// cut: only an explicit cancel of the parent stops it before d.
+func outlive(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), d)
+	stop := context.AfterFunc(parent, func() {
+		if !errors.Is(parent.Err(), context.DeadlineExceeded) {
+			cancel()
+		}
+	})
+	return ctx, func() { stop(); cancel() }
+}
+
+// writesTo counts the writes converging the box acl to plan takes at most:
+// each rule added or removed, and two mode switches.
+func writesTo(acl wlanACL, plan []apTarget) int {
+	n := 0
+	for _, p := range plan {
+		got := acl.on(p.ap)
+		for _, r := range p.rules {
+			if !slices.ContainsFunc(got, r.MAC.Equal) {
+				n++
+			}
+		}
+		for _, m := range got {
+			if !p.wants(m) {
+				n++
+			}
+		}
+		n += 2
+	}
+	return n
+}
+
+// ApplyWiFiLock implements port.WiFiAllowList (see the steps above). A run
+// the box could not finish is undone on a bound of its own, and the error
+// says whether the box is back as it was (domain.ErrWiFiLockUndone) or not
+// (domain.ErrWiFiLockNotUndone), wrapping what stopped it.
 func (g *Gateway) ApplyWiFiLock(ctx context.Context, t domain.WiFiLockTarget) error {
 	if err := t.Validate(); err != nil {
 		return err
@@ -644,7 +699,7 @@ func (g *Gateway) ApplyWiFiLock(ctx context.Context, t domain.WiFiLockTarget) er
 	back := make([]apTarget, 0, len(t.APs))
 	for _, ap := range t.APs {
 		w := apTarget{ap: ap, mode: t.Mode}
-		for _, m := range t.MACs {
+		for _, m := range t.On(ap) {
 			w.rules = append(w.rules, wlanRule{MAC: m, Interface: ap, Name: wlanRuleName(m, ap)})
 		}
 		want = append(want, w)
@@ -657,25 +712,32 @@ func (g *Gateway) ApplyWiFiLock(ctx context.Context, t domain.WiFiLockTarget) er
 		back = append(back, b)
 	}
 
-	g.log.Infof("f6600p: Wi-Fi lock: %v to %s with %d devices", t.APs, t.Mode, len(t.MACs))
-	err = g.withSessionRetry(ctx, "Wi-Fi lock", func() error { return g.converge(ctx, want, t.APs) })
+	writes := writesTo(snap, want)
+	g.log.Infof("f6600p: Wi-Fi lock: %v to %s with %d rules (%d writes at most)", t.APs, t.Mode, t.RuleCount(), writes)
+	fwd, cancel := outlive(ctx, lockBudget(writes))
+	err = g.withSessionRetry(fwd, "Wi-Fi lock", func() error { return g.converge(fwd, want, t.APs, t.Lists != nil) })
+	cancel()
 	if err == nil {
 		g.log.Infof("f6600p: Wi-Fi lock: %v in %s, verified on the router", t.APs, t.Mode)
 		return nil
 	}
 	g.log.Errorf("f6600p: Wi-Fi lock failed (%v), back to the snapshot", err)
-	if rbErr := g.withSessionRetry(ctx, "Wi-Fi lock rollback", func() error { return g.converge(ctx, back, t.APs) }); rbErr != nil {
+	// The return runs on a bound of its own: the one of the forward run, or
+	// the caller's, may be what stopped it (#160). It reads the box back.
+	rb, rbCancel := context.WithTimeout(context.WithoutCancel(ctx), lockBudget(writes))
+	defer rbCancel()
+	if rbErr := g.withSessionRetry(rb, "Wi-Fi lock rollback", func() error { return g.converge(rb, back, t.APs, t.Lists != nil) }); rbErr != nil {
 		g.log.Errorf("f6600p: Wi-Fi lock rollback failed: %v", rbErr)
-		return fmt.Errorf("%w; and the return to the previous state failed: %w", err, rbErr)
+		return fmt.Errorf("%w: %w; and the return to the previous state failed: %w", domain.ErrWiFiLockNotUndone, err, rbErr)
 	}
 	g.log.Infof("f6600p: Wi-Fi lock: back to the snapshot, verified on the router")
-	return err
+	return fmt.Errorf("%w: %w", domain.ErrWiFiLockUndone, err)
 }
 
 // converge brings the APs of plan to their target, from whatever state the
 // box is in (see the steps above). aps are the target's APs, for a full
-// answer counted in places.
-func (g *Gateway) converge(ctx context.Context, plan []apTarget, aps []string) error {
+// answer counted in places, or in slots with lists per network (bySlots).
+func (g *Gateway) converge(ctx context.Context, plan []apTarget, aps []string, bySlots bool) error {
 	acl, err := g.readACL(ctx)
 	if err != nil {
 		return err
@@ -700,7 +762,7 @@ func (g *Gateway) converge(ctx context.Context, plan []apTarget, aps []string) e
 	if err := g.deleteExtras(ctx, plan, func(p apTarget) bool { return !inAllow(p) }); err != nil {
 		return err
 	}
-	if err := g.addMissing(ctx, plan, inAllow, aps); err != nil {
+	if err := g.addMissing(ctx, plan, inAllow, aps, bySlots); err != nil {
 		return err
 	}
 	if err := g.deleteExtras(ctx, plan, inAllow); err != nil {
@@ -845,8 +907,8 @@ func (g *Gateway) deleteWLANRule(ctx context.Context, r wlanRule) error {
 // addMissing adds each target device an AP of plan does not list. On an AP
 // held in Allow, with the table full, an extra rule on such an AP goes first
 // (never its last). A « plein » answer is an *AccessListFullError counted in
-// places over aps, as the box holds them.
-func (g *Gateway) addMissing(ctx context.Context, plan []apTarget, inAllow func(apTarget) bool, aps []string) error {
+// places over aps, as the box holds them (in slots, bySlots).
+func (g *Gateway) addMissing(ctx context.Context, plan []apTarget, inAllow func(apTarget) bool, aps []string, bySlots bool) error {
 	rules, err := g.wlanRules(ctx)
 	if err != nil {
 		return err
@@ -869,7 +931,7 @@ func (g *Gateway) addMissing(ctx context.Context, plan []apTarget, inAllow func(
 			r := wlanRule{InstID: "-1", Name: want.Name, Interface: p.ap, MAC: want.MAC}
 			err := g.postSigned(ctx, "/?_type=menuData&_tag="+wlanRuleTag, wlanRuleForm("Apply", r, g.sessionToken), domain.ErrUnexpectedResponse)
 			if errors.Is(err, errBoxFull) {
-				return g.fullError(ctx, aps, planDevices(plan))
+				return g.fullError(ctx, aps, plan, bySlots)
 			}
 			if err != nil {
 				return err
@@ -893,9 +955,19 @@ func planDevices(plan []apTarget) int {
 	return len(seen)
 }
 
+// planRules counts the rules plan holds.
+func planRules(plan []apTarget) int {
+	n := 0
+	for _, p := range plan {
+		n += len(p.rules)
+	}
+	return n
+}
+
 // fullError turns the box's « plein » into places: the table holds as many
-// rules as it can, minus those on the APs that stay open, shared by aps.
-func (g *Gateway) fullError(ctx context.Context, aps []string, used int) error {
+// rules as it can, minus those on the APs that stay open, shared by aps;
+// with lists per network (bySlots), the free rules themselves.
+func (g *Gateway) fullError(ctx context.Context, aps []string, plan []apTarget, bySlots bool) error {
 	rules, err := g.wlanRules(ctx)
 	if err != nil {
 		return err
@@ -910,8 +982,11 @@ func (g *Gateway) fullError(ctx context.Context, aps []string, used int) error {
 			open++
 		}
 	}
+	if bySlots {
+		return &domain.AccessListFullError{Kind: domain.AccessListWiFi, Limit: len(rules) - open, Used: planRules(plan)}
+	}
 	places, _ := domain.WiFiPlaces(len(rules), open, len(aps))
-	return &domain.AccessListFullError{Kind: domain.AccessListWiFi, Limit: places, Used: used}
+	return &domain.AccessListFullError{Kind: domain.AccessListWiFi, Limit: places, Used: planDevices(plan)}
 }
 
 // SetWiFiMode implements port.WiFiAllowList: one policy POST, the rules kept

@@ -246,6 +246,13 @@ type WiFiLockRepository interface {
 	SetWiFiCut(ctx context.Context, routerID string, mac domain.MAC, cut bool) error
 }
 
+// NetworkHistory says on which Wi-Fi networks each device was seen: by MAC
+// (its String form), the broadcast names. The reservation checks by default,
+// on each network, the devices seen on it (#160).
+type NetworkHistory interface {
+	SeenNetworks(ctx context.Context, routerID string) (map[string][]string, error)
+}
+
 // HouseholdDevices names, per box, the devices the closed Wi-Fi always
 // admits besides the device running Kergui (RFC-007 D4 step 1): the
 // household's relays and the phones marked Owner (mobilecore/owners.go).

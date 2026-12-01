@@ -22,11 +22,12 @@ func NewWiFiLockRepo(db *DB) *WiFiLockRepo { return &WiFiLockRepo{db: db.SQL()} 
 // WiFiLockIntent returns the box's intent, open when never saved.
 func (r *WiFiLockRepo) WiFiLockIntent(ctx context.Context, routerID string) (domain.WiFiLockIntent, error) {
 	var closed, visitorsClosed int
-	var household, visitors string
+	var household, visitors, lists, pending string
 	var until, start, since, foundOpen int64
 	err := r.db.QueryRowContext(ctx, `
-SELECT closed, household_aps, visitor_aps, visitors_closed, window_until, window_start, since, found_open
-FROM wifi_lock WHERE router_id=?`, routerID).Scan(&closed, &household, &visitors, &visitorsClosed, &until, &start, &since, &foundOpen)
+SELECT closed, household_aps, visitor_aps, visitors_closed, window_until, window_start, since, found_open, lists, pending
+FROM wifi_lock WHERE router_id=?`, routerID).Scan(&closed, &household, &visitors, &visitorsClosed, &until, &start, &since, &foundOpen,
+		&lists, &pending)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.WiFiLockIntent{}, nil
 	}
@@ -47,6 +48,12 @@ FROM wifi_lock WHERE router_id=?`, routerID).Scan(&closed, &household, &visitors
 	if i.VisitorAPs, err = decodeAPs(visitors); err != nil {
 		return domain.WiFiLockIntent{}, err
 	}
+	if i.Pending, err = decodeLists(pending); err != nil {
+		return domain.WiFiLockIntent{}, err
+	}
+	if i.Lists, err = decodeLists(lists); err != nil {
+		return domain.WiFiLockIntent{}, err
+	}
 	return i, nil
 }
 
@@ -60,15 +67,26 @@ func (r *WiFiLockRepo) SaveWiFiLockIntent(ctx context.Context, routerID string, 
 	if err != nil {
 		return err
 	}
+	var pending string
+	if len(i.Pending) > 0 {
+		if pending, err = encodeLists(i.Pending); err != nil {
+			return err
+		}
+	}
+	lists, err := encodeLists(i.Lists)
+	if err != nil {
+		return err
+	}
 	_, err = r.db.ExecContext(ctx, `
-INSERT INTO wifi_lock (router_id, closed, household_aps, visitor_aps, visitors_closed, window_until, window_start, since, found_open)
-VALUES (?,?,?,?,?,?,?,?,?)
+INSERT INTO wifi_lock (router_id, closed, household_aps, visitor_aps, visitors_closed, window_until, window_start, since, found_open, lists, pending)
+VALUES (?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(router_id) DO UPDATE SET
   closed=excluded.closed, household_aps=excluded.household_aps, visitor_aps=excluded.visitor_aps,
   visitors_closed=excluded.visitors_closed, window_until=excluded.window_until,
-  window_start=excluded.window_start, since=excluded.since, found_open=excluded.found_open`,
+  window_start=excluded.window_start, since=excluded.since, found_open=excluded.found_open,
+  lists=excluded.lists, pending=excluded.pending`,
 		routerID, boolToInt(i.Closed), household, visitors, boolToInt(i.VisitorsClosed),
-		unixOrZero(i.WindowUntil), unixOrZero(i.WindowStart), unixOrZero(i.Since), unixOrZero(i.FoundOpen))
+		unixOrZero(i.WindowUntil), unixOrZero(i.WindowStart), unixOrZero(i.Since), unixOrZero(i.FoundOpen), lists, pending)
 	return err
 }
 
@@ -125,4 +143,40 @@ func decodeAPs(raw string) ([]string, error) {
 		return nil, nil
 	}
 	return aps, nil
+}
+
+// encodeLists stores the lists per network as JSON, ” for none.
+func encodeLists(lists map[string][]domain.MAC) (string, error) {
+	if lists == nil {
+		return "", nil
+	}
+	raw := make(map[string][]string, len(lists))
+	for ap, macs := range lists {
+		raw[ap] = []string{}
+		for _, m := range macs {
+			raw[ap] = append(raw[ap], m.String())
+		}
+	}
+	b, err := json.Marshal(raw)
+	return string(b), err
+}
+
+func decodeLists(s string) (map[string][]domain.MAC, error) {
+	if s == "" {
+		return nil, nil
+	}
+	var raw map[string][]string
+	if err := json.Unmarshal([]byte(s), &raw); err != nil {
+		return nil, err
+	}
+	out := make(map[string][]domain.MAC, len(raw))
+	for ap, macs := range raw {
+		out[ap] = []domain.MAC{}
+		for _, m := range macs {
+			if mac, err := domain.ParseMAC(m); err == nil {
+				out[ap] = append(out[ap], mac)
+			}
+		}
+	}
+	return out, nil
 }

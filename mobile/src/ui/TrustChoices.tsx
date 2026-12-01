@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { ActivityIndicator, Icon, List, Switch, Text, TouchableRipple, useTheme } from 'react-native-paper';
+import { ActivityIndicator, Button, Checkbox, Icon, List, Switch, Text, TouchableRipple, useTheme } from 'react-native-paper';
 
 import type { Device } from '../core/types';
 import { useRemoteMode } from '../features/queries';
 import { useSetTrust, useTrustContext, useTrustState, type TrustFrom } from '../features/wifiLock';
 import { t } from '../i18n';
-import { trustChoices, type Choice, type Trust } from '../lib/trust';
+import { defaultNetworks, trustChoices, type Choice, type Trust } from '../lib/trust';
 import { useGate } from '../licensing/useGate';
 import { ActionError } from './ActionError';
 import { Fold } from './Fold';
+import { Muted } from './Muted';
 import { useSemantic } from './theme';
 
 /**
@@ -28,7 +29,7 @@ export function TrustChoices({
   testID,
   onChosen,
 }: {
-  device: Pick<Device, 'MAC' | 'Blocked' | 'Approved' | 'Mark'>;
+  device: Pick<Device, 'MAC' | 'Blocked' | 'Approved' | 'Mark'> & { SSID?: string };
   name: string;
   testID: string;
   /** After a choice was sent (the pill's panel closes). */
@@ -48,10 +49,13 @@ export function TrustChoices({
   const [cutDraft, setCutDraft] = useState(false);
   const cutOn = from.trust === 'blocked' ? from.cut : cutDraft;
   const [more, setMore] = useState(from.cut);
+  // « Sur quel réseau réservé ? » (#160): the networks checked, null when not asked.
+  const [nets, setNets] = useState<string[] | null>(null);
   const busy = pending || set.isPending;
 
-  const send = (to: Trust, cutWiFi: boolean) => {
-    set.mutate({ mac: device.MAC, name, to, cutWiFi, from, reserved: ctx.reserved });
+  const send = (to: Trust, cutWiFi: boolean, aps?: string[]) => {
+    set.mutate({ mac: device.MAC, name, to, cutWiFi, from, reserved: ctx.reserved, ...(aps ? { aps } : {}) });
+    setNets(null);
     onChosen?.();
   };
 
@@ -59,6 +63,13 @@ export function TrustChoices({
     if (c.disabled || busy) return;
     if (c.trust === from.trust && c.trust !== 'blocked') return;
     if (c.trust === 'blocked' && from.trust === 'blocked') return;
+    // Authorised while the Wi-Fi is reserved on several networks, at home:
+    // on which ones, by default the one it connects to (#160).
+    if (c.trust === 'authorised' && ctx.reserved && ctx.networks.length > 1 && !remote) {
+      setNets(defaultNetworks(ctx.networks, device.SSID));
+      return;
+    }
+    if (c.trust !== 'authorised') setNets(null);
     const go = () => send(c.trust, c.trust === 'blocked' ? cutOn : false);
     if (c.feature) guard(c.feature, go, c.label);
     else go();
@@ -129,6 +140,37 @@ export function TrustChoices({
           </View>
         );
       })}
+      {nets ? (
+        <View style={styles.nets} testID={`${testID}-networks`}>
+          <Text variant="titleSmall">{t('lock.whichNetworks')}</Text>
+          <Muted variant="bodySmall">{t('lock.whichNetworksHint')}</Muted>
+          {ctx.networks.map((ap) => {
+            const on = nets.includes(ap.id);
+            return (
+              <Checkbox.Item
+                key={ap.id}
+                label={ap.name || ap.id}
+                status={on ? 'checked' : 'unchecked'}
+                onPress={() => setNets(on ? nets.filter((x) => x !== ap.id) : [...nets, ap.id])}
+                position="leading"
+                labelStyle={styles.netLabel}
+                testID={`${testID}-network-${ap.id}`}
+              />
+            );
+          })}
+          {nets.length === 0 ? <Muted variant="bodySmall">{t('lock.whichNetworksNone')}</Muted> : null}
+          <Button
+            mode="contained"
+            icon="check"
+            disabled={nets.length === 0 || busy}
+            onPress={() => send('authorised', false, nets)}
+            style={styles.netGo}
+            testID={`${testID}-networks-go`}
+          >
+            {t('lock.whichNetworksGo')}
+          </Button>
+        </View>
+      ) : null}
       {busy ? (
         <View style={styles.busy} testID={`${testID}-busy`}>
           <ActivityIndicator size="small" />
@@ -158,4 +200,7 @@ const styles = StyleSheet.create({
   words: { flex: 1, gap: 2 },
   fold: { paddingHorizontal: 0 },
   busy: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  nets: { gap: 4 },
+  netLabel: { textAlign: 'left' },
+  netGo: { alignSelf: 'flex-start' },
 });
