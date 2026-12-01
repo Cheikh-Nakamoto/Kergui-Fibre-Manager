@@ -121,6 +121,14 @@ func (g *Gateway) Login(ctx context.Context, creds domain.Credentials) error {
 	// A new session: what was read under the last one may have changed
 	// meanwhile, and the box forgets its views (pagecache.go).
 	g.cache.loggedIn()
+	// Step 0, on http only: the box answers its API on http but keeps its
+	// logged-in session on https, and only "/" says so (302). Ask it first,
+	// so the whole login happens where the session cookie will be.
+	if !g.sess.Secure() {
+		if _, _, err := g.sess.Get(ctx, "/"); err != nil {
+			return fmt.Errorf("%w: %v", domain.ErrRouterUnreachable, err)
+		}
+	}
 	// Step 1: get session token
 	body, status, err := g.sess.Get(ctx, "/?_type=loginData&_tag=login_entry")
 	if err != nil {
