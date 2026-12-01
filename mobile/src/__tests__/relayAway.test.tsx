@@ -174,12 +174,17 @@ let home = true;
 let calls: { call: string; at: number }[] = [];
 // The relay's reads, path by path, and when.
 let relayReads: { path: string; at: number }[] = [];
+// The household's kept names and authorised devices, as the core holds them (#161).
+let keptLabels: { mac: string; name: string; notes: string; at: string }[] = [];
+let approvedAway: string[] = [];
 
 beforeEach(() => {
   jest.useFakeTimers({ now: Date.parse('2026-11-29T15:59:00Z'), doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
   home = true;
   calls = [];
   relayReads = [];
+  keptLabels = [];
+  approvedAway = [];
   for (const m of Object.values(mockHub)) m.mockReset();
   for (const k of ['request', 'certificateFingerprint', 'remoteRelays', 'openDeviceSnapshot', 'signRemoteRequest', 'verifyCommandResult', 'watchAway']) core[k].mockReset();
   core.certificateFingerprint.mockImplementation(async (url: string) => {
@@ -199,9 +204,9 @@ beforeEach(() => {
     if (call === 'GET /api/wifi/ssids') return { status: 200, body: JSON.stringify(ssids(LOCAL_NET)) };
     if (call === 'GET /api/wifi/blocked') return { status: 200, body: '[]' };
     if (call === 'GET /api/blocked') return { status: 200, body: '{"devices":[]}' };
-    if (call === 'GET /api/labels') return { status: 200, body: '{"labels":[]}' };
+    if (call === 'GET /api/labels') return { status: 200, body: JSON.stringify({ labels: keptLabels }) };
     if (call === 'POST /api/labels') return { status: 200, body: '{"changed":[]}' };
-    if (call === 'GET /api/approvals') return { status: 200, body: '{"macs":[],"unsynced":[]}' };
+    if (call === 'GET /api/approvals') return { status: 200, body: JSON.stringify({ macs: approvedAway, unsynced: [] }) };
     if (call === 'GET /api/relay-devices') return { status: 200, body: '{"macs":[]}' };
     if (path === '/api/approvals' || path === '/api/owner-devices') return { status: 200, body: '{}' };
     return { status: 501, body: '{"error":"not implemented"}' };
@@ -335,5 +340,31 @@ describe('no error while the networks stay on screen', () => {
     expect(took).toBeLessThan(30_000);
     expect(blank).toBe(0);
     expect(errors).toBe(0);
+  });
+});
+
+// Issue #161: an authorised device the box no longer lists keeps its name.
+describe('an authorised device that is away keeps its name (#161)', () => {
+  const GONE = 'ac:bb:cc:00:00:55';
+  const NEVER = 'ac:bb:cc:00:00:66';
+  const open = async (r: Root) => {
+    await until(() => !!byId(r, 'devices-filter-allowed'));
+    await act(async () => void byId(r, 'devices-filter-allowed').props.onClick({ nativeEvent: {}, persist: () => undefined, stopPropagation: () => undefined }));
+    await until(() => !!byId(r, `device-${GONE}`), 20_000);
+  };
+
+  test('at home, and through the relay: its name in « Autorisés », « Appareil sans nom » for one never named', async () => {
+    approvedAway = [GONE, NEVER];
+    keptLabels = [{ mac: GONE, name: 'Télé de Mami', notes: '', at: '2026-11-30T10:00:00Z' }];
+    const r = await render();
+    await open(r);
+    expect(part(r, `device-${GONE}`)).toContain('Télé de Mami');
+    expect(part(r, `device-${GONE}`)).not.toContain(t('device.unnamed'));
+    expect(part(r, `device-${NEVER}`)).toContain(t('device.unnamed'));
+    // The same list through the relay, the box out of reach.
+    await leaveHome(r);
+    await until(() => !!byId(r, `device-${GONE}`), 20_000);
+    expect(part(r, `device-${GONE}`)).toContain('Télé de Mami');
+    expect(part(r, `device-${NEVER}`)).toContain(t('device.unnamed'));
   });
 });

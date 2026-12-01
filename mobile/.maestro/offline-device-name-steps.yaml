@@ -1,0 +1,132 @@
+# An authorised device that is offline keeps its name (#161): in « Autorisés »
+# and on its sheet, never « Appareil sans nom ». The demo visitor
+# (« Tablette-Visiteur », 02:4b:47:00:00:58) joins, is named « Tablette de
+# Mami » (a name authorises it, #58), then leaves the box's list: its row
+# in « Autorisés » and its sheet still carry the name. Left as it was: the
+# name given back, the approval withdrawn, the visitor gone.
+# No clearState, no launchApp: runs after the demo is open, alone
+# (local-e2e.sh --flow) or in demo.yaml / demo-device.yaml, on the phone's
+# core only. Starts on any tab, ends on the Devices tab.
+appId: org.kergui.app
+---
+- runFlow:
+    when:
+      notVisible:
+        id: tab-devices
+    commands:
+      - back
+- tapOn:
+    id: tab-devices
+- runFlow: devices-top-steps.yaml
+- scrollUntilVisible:
+    element: "Démo : faire .*"
+    direction: DOWN
+    timeout: 20000
+    label: "The demo device list"
+# The visitor joins and is named.
+- runFlow:
+    when:
+      visible:
+        id: demo-visitor-join
+    commands:
+      - tapOn:
+          id: demo-visitor-join
+      - extendedWaitUntil:
+          visible:
+            id: demo-visitor-leave
+          timeout: 20000
+- scrollUntilVisible:
+    element: Tablette-Visiteur
+    direction: DOWN
+    timeout: 20000
+- tapOn: Tablette-Visiteur
+- extendedWaitUntil:
+    visible:
+      id: device-rename-input
+    timeout: 10000
+- tapOn:
+    id: device-rename-input
+- inputText: "Tablette de Mami"
+- hideKeyboard
+- tapOn:
+    id: device-rename-save
+- extendedWaitUntil:
+    visible:
+      id: device-approved-badge
+    timeout: 10000
+    label: "The name authorised the device"
+- runFlow: trust-undo-close-steps.yaml
+- back
+# It leaves the box's list: still authorised, still named.
+- runFlow: devices-top-steps.yaml
+- tapOn:
+    id: demo-visitor-leave
+- extendedWaitUntil:
+    visible:
+      id: demo-visitor-join
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: devices-filter-allowed
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: devices-filter-allowed
+- scrollUntilVisible:
+    element: Tablette de Mami
+    direction: DOWN
+    timeout: 20000
+    label: "The offline authorised device keeps its name"
+- assertNotVisible: "Appareil sans nom"
+- tapOn: Tablette de Mami
+- extendedWaitUntil:
+    visible:
+      id: device-title
+      text: "Tablette de Mami"
+    timeout: 10000
+    label: "Its sheet is titled by its name"
+- back
+# Left as it was.
+- runFlow: devices-top-steps.yaml
+- tapOn:
+    id: demo-visitor-join
+- extendedWaitUntil:
+    visible:
+      id: demo-visitor-leave
+    timeout: 20000
+- scrollUntilVisible:
+    element: Tablette de Mami
+    direction: DOWN
+    timeout: 20000
+- tapOn: Tablette de Mami
+- extendedWaitUntil:
+    visible:
+      id: device-rename-input
+    timeout: 10000
+- tapOn:
+    id: device-rename-input
+- eraseText: 40
+- inputText: "Tablette-Visiteur"
+- hideKeyboard
+- tapOn:
+    id: device-rename-save
+- scrollUntilVisible:
+    element:
+      id: device-trust-check
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: device-trust-check
+- extendedWaitUntil:
+    visible:
+      id: device-not-approved-badge
+    timeout: 10000
+- runFlow: trust-undo-close-steps.yaml
+- back
+- runFlow: devices-top-steps.yaml
+- tapOn:
+    id: demo-visitor-leave
+- extendedWaitUntil:
+    visible:
+      id: demo-visitor-join
+    timeout: 20000

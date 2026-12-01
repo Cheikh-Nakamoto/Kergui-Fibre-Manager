@@ -291,3 +291,42 @@ test('a device the box no longer lists, cut off the Wi-Fi: never its MAC as the 
   expect(mockTitle).not.toHaveBeenCalledWith(PRIVATE);
   expect(byId(r, 'device-tech')).toBeDefined();
 });
+
+// Issue #161: the sheet of an authorised device that is away shows the name
+// kept for it, never « Appareil sans nom »; a device never named keeps that.
+test('the sheet of an away device: its kept name as title and header', async () => {
+  request.mockImplementation(async (method: string, path: string) => {
+    const ok = (b: unknown) => ({ status: 200, body: JSON.stringify(b) });
+    if (method === 'GET' && path === '/api/devices') return ok([]);
+    if (method === 'GET' && path === '/api/labels') return ok({ labels: [{ mac: PRIVATE, name: 'Télé de Mami', notes: '', at: '2026-11-30T10:00:00Z' }] });
+    return { status: 404, body: '{"error":"not found"}' };
+  });
+  const r = await render(<DeviceScreen />);
+  await settle(() => !!byId(r, 'device-title'));
+  expect(mockTitle).toHaveBeenLastCalledWith('Télé de Mami');
+  expect(text(byId(r, 'device-title'))).toBe('Télé de Mami');
+});
+
+test('the sheet of an away device cut off the Wi-Fi keeps its kept name; never named, it stays « Appareil sans nom »', async () => {
+  const mocks = (labels: unknown[]) =>
+    request.mockImplementation(async (method: string, path: string) => {
+      const ok = (b: unknown) => ({ status: 200, body: JSON.stringify(b) });
+      if (method === 'GET' && path === '/api/devices') return ok([]);
+      if (method === 'GET' && path === '/api/wifi/blocked') return ok([PRIVATE]);
+      if (method === 'GET' && path === '/api/labels') return ok({ labels });
+      return { status: 404, body: '{"error":"not found"}' };
+    });
+  mocks([{ mac: PRIVATE, name: 'Télé de Mami', notes: '', at: '2026-11-30T10:00:00Z' }]);
+  let r = await render(<DeviceScreen />);
+  await settle(() => !!byId(r, 'device-toggle-wifi-cut'));
+  expect(mockTitle).toHaveBeenLastCalledWith('Télé de Mami');
+  expect(text(byId(r, 'device-title'))).toBe('Télé de Mami');
+  await act(async () => root?.unmount());
+  qc?.clear();
+  mockTitle.mockReset();
+  mocks([]);
+  r = await render(<DeviceScreen />);
+  await settle(() => !!byId(r, 'device-toggle-wifi-cut'));
+  expect(mockTitle).toHaveBeenLastCalledWith('Appareil sans nom');
+  expect(text(byId(r, 'device-title'))).toBe('Appareil sans nom');
+});

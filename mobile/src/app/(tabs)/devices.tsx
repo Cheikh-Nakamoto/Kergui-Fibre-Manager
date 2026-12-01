@@ -12,6 +12,7 @@ import {
   boxNotThere,
   sameMac,
   useBlockedDevices,
+  useHouseholdLabels,
   useDemoListFull,
   useDemoListFullState,
   useDemoVisitor,
@@ -298,6 +299,8 @@ export default function Devices() {
     enabled: capable,
     queryFn: async () => (await api.approvals()).macs,
   });
+  // The names the household gave, kept by the phone's core: no read of the box (#161).
+  const names = useHouseholdLabels();
   const shownFilter = filter === 'allowed' && !capable ? 'connected' : filter;
 
   // The groups (#148, features/deviceGroups): the line above the tabs and
@@ -309,9 +312,10 @@ export default function Devices() {
       deny: denied.data ?? [],
       held: held.data ?? [],
       approvedMacs: approvedMacs.data ?? [],
+      names: names.data,
       query,
     }),
-    [data, listed, denied.data, held.data, query, approvedMacs.data],
+    [data, listed, denied.data, held.data, query, approvedMacs.data, names.data],
   );
   const groups = useMemo(() => groupDevices(groupInput), [groupInput]);
   const { list, cut, blocked, allowed, absent } = groups;

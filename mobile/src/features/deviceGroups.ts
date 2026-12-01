@@ -1,4 +1,4 @@
-import type { BlockedDevice, Device } from '../core/types';
+import type { BlockedDevice, Device, DeviceLabel } from '../core/types';
 import { isHidden, matchesDevice, sortDevices } from '../lib/format';
 
 // The groups of the Appareils tab, and what its line and its filter tabs
@@ -8,13 +8,13 @@ import { isHidden, matchesDevice, sortDevices } from '../lib/format';
 const sameMac = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** A device the Wi-Fi refuses that the box no longer lists: its MAC alone. */
-export function cutOnly(mac: string): Device {
+export function cutOnly(mac: string, name = ''): Device {
   return {
     ID: mac,
     MAC: mac,
     IP: '',
     Hostname: '',
-    CustomName: '',
+    CustomName: name,
     Vendor: '',
     SSID: '',
     FirstSeen: '',
@@ -36,6 +36,8 @@ export type GroupInput = {
   held: BlockedDevice[];
   /** The authorised devices, switched off or away included. */
   approvedMacs: string[];
+  /** The names the household gave, kept by MAC (#161): what an absent device is called. */
+  names?: DeviceLabel[];
   /** The search. */
   query: string;
 };
@@ -53,7 +55,12 @@ export type DeviceGroups = {
   absent: BlockedDevice[];
 };
 
-export function groupDevices({ devices: all, listed, deny, held, approvedMacs, query }: GroupInput): DeviceGroups {
+export function groupDevices({ devices: all, listed, deny, held, approvedMacs, names, query }: GroupInput): DeviceGroups {
+  // The name kept for a MAC, the latest one, '' when none was ever given (#161).
+  const kept = (m: string) =>
+    (names ?? [])
+      .filter((l) => sameMac(l.mac, m) && l.name)
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0]?.name ?? '';
   const matches = (d: Device) => matchesDevice(d, query);
   const isCut = (d: Device) => deny.some((m) => sameMac(m, d.MAC));
   // A cut device leaves the main list for the "Accès coupé" section, known
@@ -70,7 +77,7 @@ export function groupDevices({ devices: all, listed, deny, held, approvedMacs, q
   const isAbsent = (m: string) => absent.some((b) => sameMac(b.mac, m));
   const cutDevices = deny
     .filter((m) => !hidden(m) && !isAbsent(m))
-    .map((m) => all.find((d) => sameMac(d.MAC, m)) ?? cutOnly(m));
+    .map((m) => all.find((d) => sameMac(d.MAC, m)) ?? cutOnly(m, kept(m)));
   // Three groups, so it is clear at a glance who is on the network: the
   // devices whose Wi-Fi access is cut, those the box's MAC filter blocks,
   // and those with access.
@@ -78,7 +85,7 @@ export function groupDevices({ devices: all, listed, deny, held, approvedMacs, q
   // « Autorisés » (#108): switched off or away included.
   const away = approvedMacs
     .filter((m) => !listed?.some((d) => sameMac(d.MAC, m)))
-    .map((m) => ({ ...cutOnly(m), Approved: true }));
+    .map((m) => ({ ...cutOnly(m, kept(m)), Approved: true }));
   const allowed = [...rest.filter((d) => d.Approved && !d.Blocked), ...away.filter(matches)];
   return {
     list: sortDevices(rest.filter((d) => !d.Blocked)),

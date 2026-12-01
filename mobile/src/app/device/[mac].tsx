@@ -4,7 +4,7 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Text, TextInput } from 'react-native-paper';
 
 import type { Device } from '../../core/types';
-import { sameMac, useAutoReject, useDevices, useRename, useRemoteMode, useWiFiDenied } from '../../features/queries';
+import { sameMac, useAutoReject, useDevices, useHouseholdLabels, useRename, useRemoteMode, useWiFiDenied } from '../../features/queries';
 import { useTrustContext } from '../../features/wifiLock';
 import { t } from '../../i18n';
 import { deviceIcon, deviceSubline, isPrivateMac } from '../../lib/deviceName';
@@ -107,6 +107,12 @@ export default function DeviceScreen() {
   const { data } = useDevices();
   const device = data?.find((d) => sameMac(d.MAC, mac));
   const denied = useWiFiDenied();
+  // A device the box no longer lists keeps the name the household gave it (#161).
+  const keptName =
+    useHouseholdLabels()
+      .data?.filter((l) => l.name && sameMac(l.mac, mac))
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0]?.name ?? '';
+  const absentTitle = keptName || t('device.unnamed');
   const rename = useRename();
   const autoReject = useAutoReject();
   // Through the household's relay (#46): no box session from this phone.
@@ -136,14 +142,27 @@ export default function DeviceScreen() {
       <View style={styles.page}>
         <ScrollView contentContainerStyle={styles.body}>
           {/* Never its MAC as the title (#121): the MAC is in the details. */}
-          <Stack.Screen options={{ headerShown: true, title: t('device.unnamed') }} />
-          <DeviceHead title={t('device.unnamed')} mac={mac} icon={deviceIcon({})} role="cut" />
+          <Stack.Screen options={{ headerShown: true, title: absentTitle }} />
+          <DeviceHead title={absentTitle} mac={mac} icon={deviceIcon({})} role="cut" />
           <TrustState d={bare} />
           {/* The undo bar names it by its MAC, as its row does: it is all the app knows of it. */}
           <TrustChoices device={bare} name={mac} testID="device-trust" />
           <TechDetails mac={mac} />
         </ScrollView>
         <TrustUndo />
+      </View>
+    );
+  }
+
+  if (!device && keptName) {
+    // Authorised and away: the sheet shows its name, not « sans nom » (#161).
+    return (
+      <View style={styles.page}>
+        <ScrollView contentContainerStyle={styles.body}>
+          <Stack.Screen options={{ headerShown: true, title: keptName }} />
+          <DeviceHead title={keptName} mac={mac} icon={deviceIcon({})} />
+          <TechDetails mac={mac} />
+        </ScrollView>
       </View>
     );
   }

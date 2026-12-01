@@ -113,6 +113,7 @@ appId: org.kergui.app
 - runFlow: whatsapp-steps.yaml
 - runFlow: relay-names-steps.yaml
 - runFlow: device-approval-steps.yaml
+- runFlow: offline-device-name-steps.yaml
 - runFlow: vocabulary-steps.yaml
 - runFlow: device-sections-steps.yaml
 - runFlow: this-phone-steps.yaml
