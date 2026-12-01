@@ -14,8 +14,9 @@
 # « Autoriser » asking « Sur quel réseau réservé ? » needs a device that is
 # not authorised on a reserved Wi-Fi: the Jest tests cover it
 # (reservedWifiLists.test.tsx), as the counter beyond the places.
-# Starts in the tabs and ends on the Wi-Fi tab with the panel closed and the
-# demo's Wi-Fi « Ouvert avec mot de passe », as it started.
+# Starts in the tabs and ends on the demo device list (the next flows start
+# there) with the panel closed and the demo's Wi-Fi « Ouvert avec mot de
+# passe », as it started.
 # No clearState: runs after lock-panel-links-steps.yaml, within demo.yaml or
 # demo-device.yaml (whose data is kept: each one-time step is guarded).
 appId: org.kergui.app
@@ -176,3 +177,7 @@ appId: org.kergui.app
       id: lock-panel-state
     timeout: 20000
 - assertVisible: "Ouvert avec mot de passe"
+# Back to the device list, where the next flows start.
+- tapOn:
+    id: tab-devices
+- runFlow: devices-top-steps.yaml
