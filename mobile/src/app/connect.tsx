@@ -8,6 +8,7 @@ import { errorMessage, t } from '../i18n';
 import { relays } from '../licensing/relays';
 import { DEFAULT_BOX_ADDRESS, trustDecision } from '../lib/boxTrust';
 import { formatFingerprint, normaliseRouterUrl } from '../lib/format';
+import { askLocalNetwork } from '../lib/localNetwork';
 import { boxRole, type BoxRole } from '../session/boxOwner';
 import { knownBoxPin, rememberBoxPin } from '../session/boxPins';
 import { setupMACFilter } from '../session/filterSetup';
@@ -149,6 +150,8 @@ export default function Connect() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [refused, setRefused] = useState(false);
+  // Android 17's « réseau local » refused: said plainly, never « injoignable ».
+  const [localDenied, setLocalDenied] = useState(false);
   // « Adresse de la box » and « Identifiant » are pre-filled right (#122).
   const [advanced, setAdvanced] = useState(false);
   const [newBox, setNewBox] = useState<NewBox | null>(null);
@@ -166,7 +169,15 @@ export default function Connect() {
     setBusy(true);
     setError(null);
     setRefused(false);
+    setLocalDenied(false);
     try {
+      // Android 17 hides the box from an app without this permission: ask
+      // first, or every try below times out as « Box injoignable ».
+      if (!(await askLocalNetwork())) {
+        core.note('warn', 'connexion: accès au réseau local refusé');
+        setLocalDenied(true);
+        return;
+      }
       const target = await reach(address);
       if (target === REFUSED) {
         setRefused(true);
@@ -249,6 +260,9 @@ export default function Connect() {
         ) : null}
         {refused ? (
           <ErrorText message={t('connect.refused')} testID="connect-refused" />
+        ) : null}
+        {localDenied ? (
+          <ErrorText message={t('connect.localNetworkDenied')} testID="connect-local-network" />
         ) : null}
         <Fold
           title={t('connect.advanced')}

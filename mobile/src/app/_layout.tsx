@@ -21,6 +21,7 @@ import { pushToken } from '../alerts/push';
 import { useInboxFeed } from '../alerts/inboxFeed';
 import { queryRetry } from '../features/retry';
 import { useAlertTaps } from '../alerts/taps';
+import { askLocalNetwork } from '../lib/localNetwork';
 import { useAccount } from '../licensing/account';
 import { useEntitlement } from '../licensing/entitlement';
 import { useSession } from '../session/store';
@@ -76,6 +77,12 @@ export default function RootLayout() {
   useEffect(() => {
     if (ready && session?.mode === 'router') void resumeWatch();
   }, [ready, session]);
+
+  // A phone that moved to Android 17 after connecting never sees the
+  // connection screen again: ask here, or the box looks gone everywhere.
+  useEffect(() => {
+    if (ready && session?.mode === 'router') void askLocalNetwork();
+  }, [ready, session?.mode]);
 
   // Which box is this (its serial number binds a Pro pass), then what it is
   // entitled to. Once per box connection, then on every return to the app:
