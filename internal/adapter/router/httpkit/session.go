@@ -16,6 +16,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,6 +28,7 @@ const defaultTimeout = 15 * time.Second
 // Session is a stateful HTTP conversation with one router. The cookie jar keeps
 // the session (SID/CSRF) across requests, exactly as a browser would.
 type Session struct {
+	mu     sync.Mutex // guards base: a redirect to https moves it (follow)
 	base   *url.URL
 	client *http.Client
 }
@@ -80,15 +82,43 @@ func dialer(opts port.RouterOptions, timeout time.Duration) *net.Dialer {
 	return &net.Dialer{Timeout: connect, KeepAlive: 30 * time.Second, Control: opts.DialControl}
 }
 
-// BaseURL returns the configured base URL.
-func (s *Session) BaseURL() string { return s.base.String() }
+// BaseURL returns the base URL: the configured one, or its https form once
+// the router sent a request there (follow).
+func (s *Session) BaseURL() string { return s.baseURL().String() }
+
+// Secure reports whether the session talks to the router over https.
+func (s *Session) Secure() bool { return s.baseURL().Scheme == "https" }
+
+func (s *Session) baseURL() *url.URL {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := *s.base
+	return &u
+}
+
+// follow moves the session to https when the router redirected a request
+// there on its own host, as a browser stays on the page it was sent to. A
+// ZTE F6600P answers its API on http but sends "/" to https, where its
+// session cookie lives (SID_HTTPS_, Secure): a session left on http would
+// log in on one side and read the other, and never see that cookie.
+func (s *Session) follow(final *url.URL) {
+	if final == nil || final.Scheme != "https" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.base.Scheme == "http" && strings.EqualFold(final.Hostname(), s.base.Hostname()) {
+		s.base.Scheme = "https"
+		s.base.Host = final.Host
+	}
+}
 
 func (s *Session) resolve(rel string) (string, error) {
 	r, err := url.Parse(rel)
 	if err != nil {
 		return "", err
 	}
-	return s.base.ResolveReference(r).String(), nil
+	return s.baseURL().ResolveReference(r).String(), nil
 }
 
 // Get fetches a relative URL, returning the body and HTTP status.
@@ -156,6 +186,7 @@ func (s *Session) do(req *http.Request) ([]byte, int, error) {
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
+	s.follow(resp.Request.URL)
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20)) // cap at 8 MiB
 	if err != nil {
 		return nil, resp.StatusCode, err
@@ -195,7 +226,7 @@ func Probe(ctx context.Context, baseURL, rel string, opts port.RouterOptions) (s
 // HasCookie reports whether the jar holds a non-empty cookie with the given name
 // for the base URL — the usual signal that a login established a session.
 func (s *Session) HasCookie(name string) bool {
-	for _, c := range s.client.Jar.Cookies(s.base) {
+	for _, c := range s.client.Jar.Cookies(s.baseURL()) {
 		if c.Name == name && c.Value != "" {
 			return true
 		}

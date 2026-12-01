@@ -863,6 +863,12 @@ func (a *App) fail(err error) int {
 
 func friendly(err error) string {
 	switch {
+	// The box answered, but with its own self-signed certificate (an
+	// F6600P sends http to https): not a LAN problem, say what to pass.
+	// The cause is wrapped as text by the gateways, hence the match.
+	case errors.Is(err, domain.ErrRouterUnreachable) && strings.Contains(err.Error(), "tls: failed to verify certificate"):
+		return "the router answered with a self-signed certificate — rerun with --router-insecure " +
+			"(and --router-pin SHA256 to pin it) (" + err.Error() + ")"
 	case errors.Is(err, domain.ErrRouterUnreachable):
 		return "router unreachable — check --router and your LAN connection (" + err.Error() + ")"
 	case errors.Is(err, domain.ErrPasswordChangeRequired):
