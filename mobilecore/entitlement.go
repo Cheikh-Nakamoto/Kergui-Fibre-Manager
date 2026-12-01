@@ -32,13 +32,31 @@ func (c *Core) SetPublicKeys(keys string) error {
 	ks, err := entitlement.ParseKeySet(keys)
 	c.gate.mu.Lock()
 	c.gate.keys = ks // the zero set on error: fail closed
+	c.gate.keysSet = true
+	token := c.gate.token
+	now := c.gate.now()
 	c.gate.mu.Unlock()
 	if err != nil {
 		c.log.Warnf("core: licensing keys refused: %v", err)
 		return err
 	}
 	c.log.Infof("core: licensing keys set (%d: %v, revoked %v)", ks.Len(), ks.IDs(), ks.Revoked())
+	// A token that came first was kept unchecked: check it now.
+	if token != "" {
+		c.noteToken(ks, token, now)
+	}
 	return nil
+}
+
+// noteToken verifies token against keys and journals the outcome.
+func (c *Core) noteToken(keys entitlement.KeySet, token string, now time.Time) {
+	cl, inGrace, err := entitlement.Verify(keys, token, now)
+	if err != nil {
+		c.log.Warnf("core: entitlement token does not verify: %v", err)
+		return
+	}
+	c.log.Infof("core: entitlement %s for box %s until %s (grace=%t, key=%s)",
+		cl.Tier, cl.BoxID, cl.ExpiresAt.Format(time.RFC3339), inGrace, cl.KeyID)
 }
 
 // SetEntitlement hands the core the entitlement token the hub signed for
@@ -50,27 +68,28 @@ func (c *Core) SetPublicKeys(keys string) error {
 func (c *Core) SetEntitlement(token string) {
 	c.gate.mu.Lock()
 	c.gate.token = token
-	keys := c.gate.keys
+	keys, keysSet := c.gate.keys, c.gate.keysSet
 	now := c.gate.now()
 	c.gate.mu.Unlock()
 	if token == "" {
 		c.log.Infof("core: no entitlement token (free)")
 		return
 	}
-	cl, inGrace, err := entitlement.Verify(keys, token, now)
-	if err != nil {
-		c.log.Warnf("core: entitlement token does not verify: %v", err)
+	if !keysSet {
+		// The keys come after: SetPublicKeys checks the token then.
+		c.log.Infof("core: entitlement token kept, to verify when the keys arrive")
 		return
 	}
-	c.log.Infof("core: entitlement %s for box %s until %s (grace=%t, key=%s)",
-		cl.Tier, cl.BoxID, cl.ExpiresAt.Format(time.RFC3339), inGrace, cl.KeyID)
+	c.noteToken(keys, token, now)
 }
 
 // coreGate implements httpapi.Gate for the box the core is pointed at.
 type coreGate struct {
-	mu    sync.Mutex
-	keys  entitlement.KeySet
-	token string
+	mu   sync.Mutex
+	keys entitlement.KeySet
+	// keysSet: SetPublicKeys has been called at least once.
+	keysSet bool
+	token   string
 	// demo opens everything: the demo box is how people and store
 	// reviewers see what each tier does (the app's canUse does the same).
 	demo bool

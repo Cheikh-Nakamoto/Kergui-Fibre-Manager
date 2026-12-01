@@ -61,3 +61,20 @@ test('a core that is not open does not break anything', async () => {
   mockCore.setPublicKeys.mockRejectedValueOnce(new Error('Kergui core is not open'));
   await expect(syncCore()).resolves.toBeUndefined();
 });
+
+test('at start-up the keys reach the core before the token (issue #159)', async () => {
+  mockCore.setPublicKeys.mockClear();
+  mockCore.setEntitlement.mockClear();
+  useEntitlement.setState({ token: 'boot.token' });
+  await flush();
+  expect(mockCore.setEntitlement).toHaveBeenCalledWith('boot.token');
+  expect(mockCore.setPublicKeys).toHaveBeenCalled();
+  expect(mockCore.setPublicKeys.mock.invocationCallOrder[0]).toBeLessThan(mockCore.setEntitlement.mock.invocationCallOrder[0]);
+});
+
+test('syncCore sets the keys, then the token', async () => {
+  mockCore.setPublicKeys.mockClear();
+  mockCore.setEntitlement.mockClear();
+  await syncCore();
+  expect(mockCore.setPublicKeys.mock.invocationCallOrder[0]).toBeLessThan(mockCore.setEntitlement.mock.invocationCallOrder[0]);
+});

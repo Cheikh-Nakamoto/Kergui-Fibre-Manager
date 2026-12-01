@@ -247,7 +247,11 @@ useEntitlement.subscribe((s, prev) => {
       .catch(() => undefined);
   }
   if (s.token === prev.token) return;
+  // The keys go first, always: a token handed to the core before them would
+  // be checked against none (issue #159). Handing the same keys again is
+  // harmless.
   void Promise.resolve()
+    .then(() => core.setPublicKeys(coreKeyList(s.keys)))
     .then(() => core.setEntitlement(s.token ?? ''))
     .then(() => coreListeners.forEach((l) => l()))
     .catch(() => undefined);

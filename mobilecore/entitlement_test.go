@@ -490,3 +490,35 @@ func TestSSIDManagementGate(t *testing.T) {
 		}
 	})
 }
+
+// TestTokenBeforeKeys (issue #159): a token handed to the core before the
+// hub keys is kept without a false « unknown key » warning, and is verified
+// (and logged as such) the moment the keys arrive. A token of a really
+// unknown key still warns once the keys are known.
+func TestTokenBeforeKeys(t *testing.T) {
+	log := &captureLogger{}
+	c := newCore(t, log)
+	clk := &fakeClock{t: gateT0}
+	c.gate.now = clk.now
+	joined := func() string { log.mu.Lock(); defer log.mu.Unlock(); return strings.Join(log.lines, "\n") }
+
+	c.SetEntitlement(signToken(t, testPriv, entitlement.TierMax, mockSerial, gateT0))
+	if strings.Contains(joined(), "unknown key") || strings.Contains(joined(), "does not verify") {
+		t.Fatalf("a warning before the keys:\n%s", joined())
+	}
+	if err := c.SetPublicKeys(base64.StdEncoding.EncodeToString(testPub)); err != nil {
+		t.Fatal(err)
+	}
+	out := joined()
+	if strings.Contains(out, "unknown key") || strings.Contains(out, "does not verify") {
+		t.Fatalf("a warning once the keys came:\n%s", out)
+	}
+	if !strings.Contains(out, "core: entitlement max for box "+mockSerial) {
+		t.Fatalf("the token was not verified when the keys arrived:\n%s", out)
+	}
+
+	c.SetEntitlement(signToken(t, otherPriv, entitlement.TierMax, mockSerial, gateT0))
+	if !strings.Contains(joined(), "unknown key") {
+		t.Fatalf("a token of an unknown key must still warn:\n%s", joined())
+	}
+}
