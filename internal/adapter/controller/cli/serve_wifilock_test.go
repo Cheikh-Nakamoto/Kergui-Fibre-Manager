@@ -417,7 +417,7 @@ func TestServe_PCRelayRunsTheSignedAddWindow(t *testing.T) {
 	})
 
 	// A visitor joins during the window; « OK » on WhatsApp lets them in.
-	w.clock.set(pcT0.Add(time.Minute))
+	w.clock.set(pcT0.Add(30 * time.Second)) // inside the window and the 60 s lease
 	w.box.Join(mockrouter.Station{MAC: pcGuestMAC, IP: "192.168.1.46", AP: pcAP1})
 	if res := w.command(w.hubKey, http.MethodPut, "/api/approvals/"+pcGuestMAC); res.Status != http.StatusOK {
 		t.Fatalf("WhatsApp « OK » during the window = %d %s", res.Status, res.Body)
