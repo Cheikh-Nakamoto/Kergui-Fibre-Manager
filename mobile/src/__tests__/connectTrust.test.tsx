@@ -43,6 +43,8 @@ jest.mock('../session/store', () => ({
 jest.mock('../session/filterSetup', () => ({ setupMACFilter: jest.fn(() => Promise.resolve()) }));
 jest.mock('../licensing/relays', () => ({ relays: { afterBoxLogin: jest.fn(() => Promise.resolve()) } }));
 jest.mock('../session/boxOwner', () => ({ boxRole: jest.fn(async () => ({ owner: true })) }));
+const mockAskLocalNetwork = jest.fn();
+jest.mock('../lib/localNetwork', () => ({ askLocalNetwork: () => mockAskLocalNetwork() }));
 
 import { router } from 'expo-router';
 
@@ -117,6 +119,7 @@ beforeEach(() => {
   mockApi.discover.mockResolvedValue({ Reachable: true, Vendor: 'ZTE', Model: 'F6600P', AdapterID: 'zte_f6600p' });
   mockApi.login.mockResolvedValue({ status: 'ok' });
   mockConnected.mockResolvedValue(undefined);
+  mockAskLocalNetwork.mockReset().mockResolvedValue(true);
 });
 
 afterEach(async () => {
@@ -230,4 +233,15 @@ test('the password has an eye: shown, then hidden again', async () => {
   expect(input('connect-password')?.props.secureTextEntry).toBe(false);
   await press('connect-password-eye');
   expect(input('connect-password')?.props.secureTextEntry).toBe(true);
+});
+
+test('Android 17: a refused « réseau local » says where to allow it, and the box is not tried', async () => {
+  mockAskLocalNetwork.mockResolvedValue(false);
+  await render();
+  await connect();
+  expect(text()).toContain('accès au réseau local');
+  expect(text()).not.toContain('Box injoignable');
+  expect(mockCore.fingerprint).not.toHaveBeenCalled();
+  expect(mockCore.configure).not.toHaveBeenCalled();
+  expect(noted()).toContain('accès au réseau local refusé');
 });

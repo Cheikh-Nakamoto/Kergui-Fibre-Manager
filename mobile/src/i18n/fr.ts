@@ -47,6 +47,8 @@ export const fr = {
   'connect.fingerprint': 'Empreinte du certificat de la box :\n{fingerprint}',
   'connect.refused': 'Connexion annulée. Vérifiez que vous êtes sur le Wi-Fi de votre box.',
   'connect.unreachable': 'Box injoignable à cette adresse. Vérifiez que vous êtes sur son Wi-Fi.',
+  'connect.localNetworkDenied':
+    'Kergui a besoin de l’accès au réseau local pour parler à la box. Autorisez-le dans Paramètres › Applications › Kergui › Autorisations, puis réessayez.',
 
   // A new box that demands a new admin password (#93).
   'boxFirst.title': 'Nouveau mot de passe de la box',
