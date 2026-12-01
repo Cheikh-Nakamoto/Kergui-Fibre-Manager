@@ -455,7 +455,7 @@ func (a *App) cmdServe(ctx context.Context, args []string) int {
 	}
 	if svc.Meter != nil && meterEvery > 0 {
 		go a.runMeter(ctx, svc, usecase.MACFilterInput{BaseURL: cfg.Router, AdapterID: cfg.Adapter, Opts: opts},
-			usecase.ListDevicesInput{BaseURL: cfg.Router, AdapterID: cfg.Adapter, Opts: opts, Persist: true}, meterEvery)
+			usecase.ListDevicesInput{BaseURL: cfg.Router, AdapterID: cfg.Adapter, Opts: opts, Persist: true}, meterEvery, yield)
 	}
 	if svc.Billing != nil {
 		target := usecase.MACFilterInput{BaseURL: cfg.Router, AdapterID: cfg.Adapter, Opts: opts}
@@ -496,11 +496,18 @@ func (a *App) cmdServe(ctx context.Context, args []string) int {
 // interval until ctx ends. Refreshing the inventory here keeps the history page
 // complete even when nobody opens the devices tab: a newly connected phone is
 // recorded within one interval.
-func (a *App) runMeter(ctx context.Context, svc *Services, in usecase.MACFilterInput, list usecase.ListDevicesInput, every time.Duration) {
+func (a *App) runMeter(ctx context.Context, svc *Services, in usecase.MACFilterInput, list usecase.ListDevicesInput, every time.Duration, yield *agent.Yield) {
 	sample := func() {
+		// The owner holds the box at home and the relay is paused (#158): no
+		// inventory, no sample, until the relay looks at the box again.
+		if paused, _ := yield.Paused(); paused {
+			return
+		}
 		sctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
-		if _, err := svc.List.Execute(sctx, list); err != nil {
+		if _, err := svc.List.Execute(sctx, list); errors.Is(err, domain.ErrSessionHeld) {
+			return // the owner took the box as the relay looked: the pause begins
+		} else if err != nil {
 			svc.Logger.Warnf("metering: inventory refresh failed: %v", err)
 		} else if svc.Identity != nil {
 			if _, err := svc.Identity.Scan(sctx, in); err != nil {
@@ -509,6 +516,7 @@ func (a *App) runMeter(ctx context.Context, svc *Services, in usecase.MACFilterI
 		}
 		res, err := svc.Meter.Sample(sctx, in)
 		switch {
+		case errors.Is(err, domain.ErrSessionHeld):
 		case err != nil:
 			svc.Logger.Warnf("metering: sample failed: %v", err)
 		case res.Baseline:

@@ -205,6 +205,9 @@ func (s *Server) Handler() http.Handler {
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+	// expected marks a 5xx that is a normal state, not a fault (the box held
+	// by the owner, #158).
+	expected bool
 }
 
 func (r *statusRecorder) WriteHeader(code int) {
@@ -227,7 +230,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		next.ServeHTTP(rec, r.WithContext(ctx))
 		d := time.Since(start).Round(time.Millisecond)
 		switch {
-		case rec.status >= 500:
+		case rec.status >= 500 && !rec.expected:
 			s.svc.Logger.Errorf("HTTP %s %s -> %d (%s, %s)", r.Method, r.URL.Path, rec.status, d, BoxRequests(box.N()))
 		default:
 			s.svc.Logger.Infof("HTTP %s %s -> %d (%s, %s)", r.Method, r.URL.Path, rec.status, d, BoxRequests(box.N()))
@@ -866,7 +869,14 @@ func WriteError(w http.ResponseWriter, log port.Logger, err error) {
 	status := errToStatus(err)
 	// A refused input (bad phone, nothing to pay...) is not a fault of kergui:
 	// only 5xx are errors, or the journal's error counter means nothing.
-	if status >= 500 {
+	if errors.Is(err, domain.ErrSessionHeld) {
+		// The owner holds the box at home and the relay yields: an expected
+		// state, told once when the pause begins, not an error (#158).
+		if rec, ok := w.(*statusRecorder); ok {
+			rec.expected = true
+		}
+		log.Infof("request deferred: %v", err)
+	} else if status >= 500 {
 		log.Errorf("%v", err)
 	} else {
 		log.Infof("request refused: %v", err)

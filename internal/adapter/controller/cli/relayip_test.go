@@ -18,6 +18,7 @@ import (
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/domain"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/mockrouter"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/trust"
+	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/usecase"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/usecase/port"
 )
 
@@ -262,4 +263,38 @@ func (l *recLogger) has(level, sub string) bool {
 		}
 	}
 	return false
+}
+
+// Issue #158. While the relay is paused for the owner at home, the metering
+// loop reads nothing from the box (no inventory, no sample) and logs nothing.
+func TestRunMeter_PausedRelayDoesNotReadTheBoxNorLog(t *testing.T) {
+	w := newRelayWorld(t)
+	y := w.start("", "127.0.0.1")
+	w.box.HoldSession(ownerAtHome)
+	if err := w.relayLogsIn(y); !errors.Is(err, domain.ErrSessionHeld) {
+		t.Fatalf("relay login beside the owner = %v, want ErrSessionHeld", err)
+	}
+	if paused, _ := y.Paused(); !paused {
+		t.Fatal("the relay is not paused")
+	}
+	logins := w.box.Logins()
+	// svc.List and svc.Meter are nil: a round that reached them would panic.
+	a := &App{Err: w.stderr, Version: "test"}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.runMeter(ctx, &Services{Logger: w.log}, usecase.MACFilterInput{}, usecase.ListDevicesInput{}, 5*time.Millisecond, y)
+	}()
+	time.Sleep(60 * time.Millisecond) // about ten rounds
+	cancel()
+	<-done
+	if w.box.Logins() != logins {
+		t.Fatalf("the paused relay logged in to the box %d time(s) for metering", w.box.Logins()-logins)
+	}
+	for _, l := range w.log.lines() {
+		if strings.Contains(l, "metering") || strings.HasPrefix(l, "error") {
+			t.Fatalf("a paused metering loop logged %q", l)
+		}
+	}
 }

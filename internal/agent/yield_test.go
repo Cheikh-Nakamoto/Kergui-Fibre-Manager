@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -507,5 +509,93 @@ func TestYield_PolicyOnLabels(t *testing.T) {
 	var none *Yield
 	if !none.AllowPreempt("192.168.1.5(user)") {
 		t.Fatal("a nil policy yielded")
+	}
+}
+
+// logRec records what the relay logs, by level.
+type logRec struct {
+	mu  sync.Mutex
+	got []string
+}
+
+func (l *logRec) add(level, f string, a ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.got = append(l.got, level+": "+fmt.Sprintf(f, a...))
+}
+func (l *logRec) Debugf(f string, a ...any) { l.add("debug", f, a...) }
+func (l *logRec) Infof(f string, a ...any)  { l.add("info", f, a...) }
+func (l *logRec) Warnf(f string, a ...any)  { l.add("warn", f, a...) }
+func (l *logRec) Errorf(f string, a ...any) { l.add("error", f, a...) }
+func (l *logRec) lines() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.got...)
+}
+func (l *logRec) count(level, sub string) int {
+	n := 0
+	for _, s := range l.lines() {
+		if strings.HasPrefix(s, level+": ") && strings.Contains(s, sub) {
+			n++
+		}
+	}
+	return n
+}
+
+// Issue #158: a paused relay reads nothing from the box and logs no error,
+// one INFO line when the pause begins and one when it ends.
+func TestYield_PausedRelayReadsNothingAndLogsNoError(t *testing.T) {
+	w := newYieldWorld(t)
+	rec := &logRec{}
+	w.agent.log = rec
+	w.agent.yield.log = rec
+
+	w.box.HoldSession(ownerPhone)
+	w.round() // the round that finds the owner on the box
+	if st := w.agent.Status(); st.State != StatusPaused {
+		t.Fatalf("status = %+v, want paused", st)
+	}
+	w.hub.mu.Lock()
+	calls := len(w.calls)
+	w.hub.mu.Unlock()
+	logins := w.box.Logins()
+
+	for range 5 {
+		w.round()
+	}
+	w.hub.mu.Lock()
+	moreCalls := len(w.calls) - calls
+	w.hub.mu.Unlock()
+	if moreCalls != 0 || w.box.Logins() != logins {
+		t.Fatalf("paused for 5 rounds: %d box reads, %d logins, want none", moreCalls, w.box.Logins()-logins)
+	}
+	if n := rec.count("error", ""); n != 0 {
+		t.Fatalf("%d ERROR line(s) while paused: %v", n, rec.lines())
+	}
+	if n := rec.count("info", "yields and pauses"); n != 1 {
+		t.Fatalf("%d « pause begins » line(s), want 1: %v", n, rec.lines())
+	}
+
+	// The owner leaves; once the backoff has run out the relay looks, finds
+	// the box free and its snapshots resume.
+	w.box.DropSession()
+	w.clock.set(w.clock.now().Add(2 * time.Minute))
+	w.round()
+	w.hub.mu.Lock()
+	resumed := 0
+	for _, c := range w.calls[calls:] {
+		if c == "GET /api/devices" {
+			resumed++
+		}
+	}
+	w.hub.mu.Unlock()
+	if resumed == 0 {
+		t.Fatal("the snapshots did not resume once the pause was over")
+	}
+	if n := rec.count("info", "free again"); n != 1 {
+		t.Fatalf("%d « pause over » line(s), want 1: %v", n, rec.lines())
+	}
+	if n := rec.count("error", ""); n != 0 {
+		t.Fatalf("%d ERROR line(s): %v", n, rec.lines())
 	}
 }

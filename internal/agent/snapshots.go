@@ -96,6 +96,7 @@ func (a *Agent) maybeSnapshot(ctx context.Context, written string) {
 		// Counted from the start of the read, so the cadence is the one
 		// asked for and not stretched by how long the box takes to answer.
 		job.last = started
+		a.yield.settled()
 	}
 }
 

@@ -78,6 +78,9 @@ type Yield struct {
 	yields int
 	// force counts the owner commands running: they take the box back.
 	force int
+	// announced is true between the INFO line that says the pause began and
+	// the one that says it ended (#158): one line each, not one per round.
+	announced bool
 }
 
 // NewYield returns a policy that yields to nobody until the agent sets it
@@ -108,9 +111,10 @@ func (y *Yield) AllowPreempt(holder string) bool {
 	if y.lanIP == "" || ip == "" || ip == y.lanIP {
 		return true
 	}
-	if !y.pausedLocked() && y.log != nil {
+	if !y.announced && y.log != nil {
 		y.log.Infof("agent: the box is in use by %s (the owner at home), the relay yields and pauses", holder)
 	}
+	y.announced = true
 	y.at = y.now()
 	y.until = y.at.Add(y.backoff)
 	y.holder = holder
@@ -142,7 +146,7 @@ func (y *Yield) takeBack() (done func()) {
 		y.log.Infof("agent: a write from the owner came through the hub, it must apply: taking the box back")
 	}
 	y.force++
-	y.until, y.holder = time.Time{}, ""
+	y.until, y.holder, y.announced = time.Time{}, "", false
 	return func() {
 		y.mu.Lock()
 		y.force--
@@ -194,7 +198,25 @@ func (y *Yield) carryOn() {
 	if y.log != nil {
 		y.log.Infof("agent: the owner's session has left the box (%s), the relay carries on", y.holder)
 	}
-	y.until, y.holder = time.Time{}, ""
+	y.until, y.holder, y.announced = time.Time{}, "", false
+}
+
+// settled is called once the relay read the box again without meeting the
+// owner: if a pause was announced, it says it is over (#158). It stays quiet
+// while the owner is still there, whatever the number of looks.
+func (y *Yield) settled() {
+	if y == nil {
+		return
+	}
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	if !y.announced || y.pausedLocked() {
+		return
+	}
+	y.announced = false
+	if y.log != nil {
+		y.log.Infof("agent: the box is free again, the relay carries on")
+	}
 }
 
 // holderIP reads the address out of the box's name for a session,
