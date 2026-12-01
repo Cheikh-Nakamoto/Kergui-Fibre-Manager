@@ -363,6 +363,10 @@ func (a *Agent) tick(ctx context.Context) time.Duration {
 	// and its heartbeat, so the hub says "paused", not "offline", and no
 	// other relay takes the box; it reads nothing from the box, and still
 	// listens for a command from the owner, which ends the pause.
+	// Paused for the owner and the backoff ran out: one probe asks whether
+	// the box is free before any read (#168); the owner still there renews
+	// the pause and nothing else is read.
+	a.probeBox(ctx)
 	if paused, _ := a.yield.Paused(); !paused {
 		reason := ""
 		if before.Check == CheckBoxIdentity {
@@ -386,6 +390,18 @@ func (a *Agent) tick(ctx context.Context) time.Duration {
 		return a.timings.Heartbeat
 	default:
 		return 0
+	}
+}
+
+// probeBox is the only box call of a paused relay (#158, #168), once its
+// backoff has run out: is the box free? A free box ends the pause; one the
+// owner still holds renews it (the login yields, Yield.AllowPreempt).
+func (a *Agent) probeBox(ctx context.Context) {
+	if !a.active || !a.yield.probeDue() {
+		return
+	}
+	if status, _ := a.call(ctx, http.MethodGet, probeRoute, nil); status == http.StatusOK {
+		a.yield.settled()
 	}
 }
 

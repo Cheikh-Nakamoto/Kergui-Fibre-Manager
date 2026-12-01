@@ -688,6 +688,9 @@ on screen, a member stays on the relay, a paused relay).
 
 ### The owner on the box keeps it: a read from the last read, a write takes the box back (#144)
 
+> Since #168, an owner's read through the hub takes the box back again; what follows holds once the
+> owner's phone has shown it is at home (see the next section).
+
 Seen on 2026-11-29 (#143): the app's « at home » probe waited behind the box reads and missed, so the
 phone switched to the relay while it was at home. Its next read through the hub was an owner command,
 which by #94 meant « the owner is away »: the relay evicted the phone, the phone took the box back on
@@ -731,6 +734,47 @@ the box yields; one with no copy answers `owner_at_home`; an owner write takes t
 applies; once the owner's session is gone, a read after 30 s is fresh from the box; reads look at
 most every 30 s), `internal/trust/command_test.go`, `mobilecore/remote_test.go`, and jest
 `remote.test.ts`.
+
+### The owner's command through the hub takes the box back, a read included (#168)
+
+Measured on 0.3.2 (build 33) on 2026-12-01, after #144: once the owner left home, their phone's
+admin session stayed open on the box ~5 min 15 to 5 min 30, and all that time the relay stayed
+paused — « Relais en pause · lu il y a N min », with data up to 8 h old on the first try (the relay
+had restarted while the phone held the box). Fresh data only ~5 min 35 after leaving. And the
+paused relay still read the device list and the reserved Wi-Fi (5 requests each) every ~2 min.
+
+- **A command the owner signed that reaches the relay through the hub, a read as much as a write,
+  takes the box back at once** (`internal/agent/exec.go` `execute`, `batch.go`; `yield.go`
+  `takeBack`), whatever session the owner left open. The owner's phone at home talks to the box
+  itself, never through the relay: a command that came by the hub says the owner is not on the
+  LAN. Only the hub's long poll (`serveOne` → `execute`) brings one; the relay's own reads
+  (its rounds, `a.read` / `a.call`) never take the box — #144 holds at home.
+- **The ping-pong #144 was about stays away**: if the owner's session takes the box again within
+  `DefaultHomeProof` (2 min) of a command that took it back, the phone is at home after all (the
+  app reached the relay on a missed « at home » probe, #143). Until the box is free again (a probe,
+  a read or a round finds it free), the owner's reads are answered from the last read, dated,
+  exactly as #144 describes, and only a write takes the box. So a missed probe costs the owner at
+  home one eviction, not a fight.
+- **A paused relay asks the box one thing**: once its backoff has run out, one probe —
+  `GET /api/filter`, one login and one page (`probeRoute`, `Agent.probeBox`) — tells whether the
+  box is free. The owner still there renews the pause and nothing else is read: no device list,
+  no reserved Wi-Fi (`maybeWiFiLock` does nothing while paused). A free box ends the pause and the
+  round's reads go on at once. An adapter without the filter (501) leaves the look to the round's
+  first snapshot, as before.
+
+| # | Departure | Why |
+|---|---|---|
+| 91 | The owner's read through the hub takes the box back again (reverses #76 / #78) | Waiting for the box to drop the session left open kept the owner away on old data for ~5 min 30; the phone at home never goes through the relay, so the hub's path is the sign that they left. |
+| 92 | … unless the owner's session takes the box again within 2 min of such a take-back | That is the phone at home on a missed probe (#143); from then on reads come from the last read until the box is free, so there is no ping-pong. |
+| 93 | A paused relay's only box call is a probe of the filter's state, once per backoff | The device list and the reserved Wi-Fi cost 5 requests each, beside the owner's session, to learn one thing: is the box free. |
+
+Tests: `internal/agent/yield_test.go` (the F6600P mock in its parking mode, the fake clock: an owner
+read through the hub with the owner's session open takes the box back and answers fresh in under
+5 s, with the clock still; the relay's rounds never take the box at home over ten backoffs; paused
+for 5 min the relay asks the box nothing but the probe, once per backoff, and reads again in the
+round the box is free; the owner's phone taking the box again right after a take-back brings back
+#144's « last read » rule until the box is free), `internal/agent/batch_test.go` (a lot takes the
+box back the same way, or follows the « last read » rule with the phone at home).
 
 ### Away, only the probe asks for the box (#150)
 

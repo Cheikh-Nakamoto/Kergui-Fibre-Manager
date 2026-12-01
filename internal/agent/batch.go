@@ -13,9 +13,10 @@ import (
 // box session (the in-memory API keeps one, router.SharedGateway), and signs
 // one result that carries each answer (trust.Result.Reads). A read of a lot
 // is answered exactly as it would be alone: the same allow-list, the same
-// guards (the consumption is sampled first), the same « last read » rule for
-// the owner while the relay has yielded the box (#144). The delegation rules
-// (#47) are a read's: the lot's signature was checked as one.
+// guards (the consumption is sampled first), the box taken back for the
+// owner (#168), or the « last read » rule while the owner's phone is at home
+// (#144). The delegation rules (#47) are a read's: the lot's signature was
+// checked as one.
 
 // batchRead is one read of a lot, matched against the allow-list.
 type batchRead struct {
@@ -54,6 +55,12 @@ func (a *Agent) batch(ctx context.Context, q *queuedCommand, cmd trust.Command) 
 		return answered(http.StatusForbidden, refusalCode(err, "batch_refused"))
 	}
 	owner := cmd.KeyID == a.verifier.OwnerKeyID()
+	if owner && a.yield.readTakesBack() {
+		// The owner's lot came through the hub: the owner is away, the box
+		// is taken back for the whole lot, and its reads run as anyone's.
+		defer a.yield.takeBack("read")()
+		owner = false
+	}
 	if !owner {
 		if paused, _ := a.yield.Paused(); paused {
 			return answered(http.StatusServiceUnavailable, refusalCode(ErrOwnerAtHome, "owner_at_home"))

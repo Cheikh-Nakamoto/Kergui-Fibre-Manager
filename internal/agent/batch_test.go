@@ -23,8 +23,9 @@ import (
 // each taking the box and followed on its own by the phone. A lot of reads
 // (GET /api/batch) is one command: the relay runs its reads one after the
 // other on its single box session and signs one result holding each answer.
-// It refuses a lot that would write or reach past its allow-list, follows
-// the owner's « last read » rule (#144) for each read, and applies the
+// It refuses a lot that would write or reach past its allow-list, takes the
+// box back for the owner like a single read (#168), keeps the « last read »
+// rule (#144) while the owner's phone is at home, and applies the
 // member delegations (#47) as it does to a single read.
 
 // sharedBoxAPI stands in for the in-memory API as it runs in the relay (the
@@ -176,11 +177,36 @@ func TestBatch_RefusesAWriteOrARouteOffTheList(t *testing.T) {
 // home keeps the box. Each read of the owner's lot is answered from the
 // relay's last read, dated; the lot looks at the box at most once, and never
 // takes it back.
-func TestBatch_OwnerLotWhileYieldedFollowsTheLastReadRule(t *testing.T) {
+// Issue #168: the owner's lot through the hub takes the box back like a
+// single read, at once, and every read of it is fresh from the box.
+func TestBatch_OwnerLotThroughTheHubTakesTheBoxBack(t *testing.T) {
 	w := newYieldWorld(t)
-	readAt := w.clock.now() // the first round read the device list and the deny list
 	w.box.HoldSession(ownerPhone)
 	w.round()
+	if paused, _ := w.agent.yield.Paused(); !paused {
+		t.Fatal("the relay did not pause for the owner")
+	}
+	preempts := w.box.Preempts()
+	reads := []string{"/api/devices", "/api/wifi/blocked", "/api/filter"}
+	res := runLot(t, w.agent, w.owner, w.clock.now(), http.MethodGet, lot(t, reads...))
+	if res.Status != http.StatusOK || !slices.Equal(readPaths(res), reads) {
+		t.Fatalf("lot = %d %v", res.Status, readPaths(res))
+	}
+	for _, r := range res.Reads {
+		if r.Status != http.StatusOK || r.ServedFrom != "" || !r.AsOf.IsZero() {
+			t.Fatalf("%s = %d served_from %q as_of %s, want 200 fresh from the box", r.Path, r.Status, r.ServedFrom, r.AsOf)
+		}
+	}
+	if w.box.Holder() != yieldLANIP+"(user)" || w.box.Preempts() == preempts {
+		t.Fatalf("box held by %q after %d preempts, want the relay back on it", w.box.Holder(), w.box.Preempts()-preempts)
+	}
+}
+
+// With the owner's phone at home (it took the box again right after a read
+// through the hub took it), a lot follows #144's « last read » rule.
+func TestBatch_OwnerLotWithThePhoneAtHomeFollowsTheLastReadRule(t *testing.T) {
+	w := newYieldWorld(t)
+	w.ownerStaysHome()
 	if paused, _ := w.agent.yield.Paused(); !paused {
 		t.Fatal("the relay did not pause for the owner")
 	}
@@ -193,9 +219,9 @@ func TestBatch_OwnerLotWhileYieldedFollowsTheLastReadRule(t *testing.T) {
 			t.Fatalf("%s: lot = %d %v", when, res.Status, readPaths(res))
 		}
 		for _, r := range res.Reads[:2] {
-			if r.Status != http.StatusOK || r.ServedFrom != trust.ServedFromSnapshot || !r.AsOf.Equal(readAt) {
-				t.Fatalf("%s: %s = %d served_from %q as_of %s, want 200 from the last read as of %s",
-					when, r.Path, r.Status, r.ServedFrom, r.AsOf, readAt)
+			if r.Status != http.StatusOK || r.ServedFrom != trust.ServedFromSnapshot || r.AsOf.IsZero() {
+				t.Fatalf("%s: %s = %d served_from %q as_of %s, want 200 from the last read",
+					when, r.Path, r.Status, r.ServedFrom, r.AsOf)
 			}
 		}
 		// The filter: no read of it to answer from, the owner on the box.

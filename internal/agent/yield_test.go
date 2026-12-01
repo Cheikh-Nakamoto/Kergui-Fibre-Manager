@@ -260,74 +260,136 @@ func TestYield_MemberCommandWaitsWhileTheOwnerIsHome(t *testing.T) {
 	}
 }
 
-// Issue #144: the owner's read reaching a relay that yielded does not mean
-// the owner is away (the app can switch to the relay by mistake while the
-// phone is at home). The relay answers it from what it last read, dated,
-// and leaves the owner's session alone: no ping-pong.
-func TestYield_OwnerReadWhileYieldedIsServedFromTheSnapshot(t *testing.T) {
+// Issue #168: a command the owner signed that reaches the relay through the
+// hub, a read included, means the owner is not on the LAN: their phone at
+// home talks to the box directly and never through the relay. The session
+// they left open on the box sits there ~5 min 30 before the box drops it;
+// the relay takes the box back at once instead of serving old data all that
+// time.
+func TestYield_OwnerReadThroughTheHubTakesTheBoxBackAtOnce(t *testing.T) {
 	w := newYieldWorld(t)
-	readAt := w.clock.now() // the first round read the device list
 	w.box.HoldSession(ownerPhone)
 	w.round()
 	if st := w.agent.Status(); st.State != StatusPaused {
 		t.Fatalf("status = %+v, want paused", st)
 	}
 
-	preempts, logins := w.box.Preempts(), w.box.Logins()
-	for range 3 {
-		res := w.sendSigned(w.owner, "GET", "/api/devices")
-		if res.Status != http.StatusOK || res.ServedFrom != trust.ServedFromSnapshot || !res.AsOf.Equal(readAt) {
-			t.Fatalf("owner read while paused = %d served_from %q as_of %s, want 200 from the snapshot as of %s",
-				res.Status, res.ServedFrom, res.AsOf, readAt)
-		}
-		var devices []map[string]any
-		if err := json.Unmarshal(res.Body, &devices); err != nil || len(devices) == 0 {
-			t.Fatalf("snapshot body = %s (%v), want the device list", res.Body, err)
-		}
+	// The owner left home: their session is still open on the box. The
+	// fake clock does not move: nothing waits for a backoff or a look.
+	preempts := w.box.Preempts()
+	started := time.Now()
+	res := w.sendSigned(w.owner, "GET", "/api/devices")
+	if took := time.Since(started); took >= 5*time.Second {
+		t.Fatalf("the owner's read took %s, want under 5 s", took)
 	}
-	if w.box.Holder() != ownerPhone || w.box.Preempts() != preempts || w.box.Logins() != logins {
-		t.Fatalf("the owner's read touched the box: holder %q, %d preempts, %d logins",
-			w.box.Holder(), w.box.Preempts()-preempts, w.box.Logins()-logins)
+	if res.Status != http.StatusOK || res.ServedFrom != "" || !res.AsOf.IsZero() {
+		t.Fatalf("owner read through the hub = %d served_from %q as_of %s, want 200 fresh from the box",
+			res.Status, res.ServedFrom, res.AsOf)
+	}
+	var devices []map[string]any
+	if err := json.Unmarshal(res.Body, &devices); err != nil || len(devices) == 0 {
+		t.Fatalf("body = %s (%v), want the device list", res.Body, err)
+	}
+	if w.box.Holder() != yieldLANIP+"(user)" || w.box.Preempts() == preempts {
+		t.Fatalf("box held by %q after %d preempts, want the relay back on it",
+			w.box.Holder(), w.box.Preempts()-preempts)
+	}
+	if paused, _ := w.agent.yield.Paused(); paused {
+		t.Fatal("the relay took the box back and still says paused")
 	}
 	w.round()
-	if st := w.agent.Status(); st.State != StatusPaused {
-		t.Fatalf("status after the owner's reads = %+v, want still paused", st)
+	if st := w.agent.Status(); st.State != StatusActive || w.lastPaused() {
+		t.Fatalf("status after the owner's read = %+v (heartbeat paused %v), want active", st, w.lastPaused())
 	}
 }
 
-// The relay has not noticed the owner yet: the owner's read finds the
-// owner's session on the box, yields instead of evicting it, and answers
-// from the snapshot rather than with an error.
-func TestYield_OwnerReadFindingTheOwnerOnTheBoxYields(t *testing.T) {
+// The relay has not noticed the owner's session yet: the owner's read
+// through the hub takes the box all the same, and is answered fresh.
+func TestYield_OwnerReadTakesTheBoxBeforeTheRelayNoticedTheOwner(t *testing.T) {
 	w := newYieldWorld(t)
-	readAt := w.clock.now()
 	w.box.HoldSession(ownerPhone)
 	preempts := w.box.Preempts()
 
 	res := w.sendSigned(w.owner, "GET", "/api/devices")
-	if res.Status != http.StatusOK || res.ServedFrom != trust.ServedFromSnapshot || !res.AsOf.Equal(readAt) {
-		t.Fatalf("owner read = %d %q %s %s, want 200 from the snapshot", res.Status, res.ServedFrom, res.AsOf, res.Body)
+	if res.Status != http.StatusOK || res.ServedFrom != "" {
+		t.Fatalf("owner read = %d %q %s, want 200 from the box", res.Status, res.ServedFrom, res.Body)
 	}
-	if w.box.Holder() != ownerPhone || w.box.Preempts() != preempts {
-		t.Fatalf("box held by %q after %d preempts: the owner's read evicted the owner", w.box.Holder(), w.box.Preempts()-preempts)
-	}
-	if paused, _ := w.agent.yield.Paused(); !paused {
-		t.Fatal("the relay found the owner on the box and did not pause")
+	if w.box.Holder() != yieldLANIP+"(user)" || w.box.Preempts() == preempts {
+		t.Fatalf("box held by %q after %d preempts, want the relay", w.box.Holder(), w.box.Preempts()-preempts)
 	}
 }
 
-// A read the relay never made has no snapshot: it looks once (a login that
-// evicts nobody) and, the owner still there, says the owner is at home.
-func TestYield_OwnerReadWithoutASnapshotSaysTheOwnerIsHome(t *testing.T) {
-	w := newYieldWorld(t)
+// ownerStaysHome plays the ping-pong #144 was about: the app reaches the
+// relay by mistake (a missed « at home » probe) while the phone is at home.
+// Its read takes the box back; the phone takes it again on its next local
+// read, and the relay's next round meets it. It returns when the read took
+// the box: the last device list the relay read.
+func (w *yieldWorld) ownerStaysHome() time.Time {
+	w.t.Helper()
 	w.box.HoldSession(ownerPhone)
 	w.round()
+	readAt := w.clock.now()
+	if res := w.sendSigned(w.owner, "GET", "/api/devices"); res.Status != http.StatusOK || res.ServedFrom != "" {
+		w.t.Fatalf("owner read = %d %q, want the box taken back", res.Status, res.ServedFrom)
+	}
+	w.box.HoldSession(ownerPhone) // the phone at home reads the box again
+	w.round()
+	if st := w.agent.Status(); st.State != StatusPaused {
+		w.t.Fatalf("status = %+v once the phone took the box again, want paused", st)
+	}
+	return readAt
+}
+
+// The owner's phone takes the box again right after a read took it back:
+// it is at home, whatever path the read took. From then on the relay does
+// as #144 says: reads from its last read, dated, the owner's session left
+// alone, until the box is free again.
+func TestYield_APhoneStillAtHomeStopsReadsTakingTheBoxBack(t *testing.T) {
+	w := newYieldWorld(t)
+	readAt := w.ownerStaysHome()
+
+	preempts, logins := w.box.Preempts(), w.box.Logins()
+	for range 3 {
+		res := w.sendSigned(w.owner, "GET", "/api/devices")
+		if res.Status != http.StatusOK || res.ServedFrom != trust.ServedFromSnapshot || !res.AsOf.Equal(readAt) {
+			t.Fatalf("owner read with the phone at home = %d served_from %q as_of %s, want 200 from the last read as of %s",
+				res.Status, res.ServedFrom, res.AsOf, readAt)
+		}
+	}
+	if w.box.Holder() != ownerPhone || w.box.Preempts() != preempts || w.box.Logins() != logins {
+		t.Fatalf("the owner's reads touched the box: holder %q, %d preempts, %d logins",
+			w.box.Holder(), w.box.Preempts()-preempts, w.box.Logins()-logins)
+	}
+
+	// The owner leaves later: the box drops their session, the relay's look
+	// finds it free and the rule is the hub's again.
+	w.box.DropSession()
+	w.clock.set(w.clock.now().Add(time.Minute))
+	w.round()
+	if st := w.agent.Status(); st.State != StatusActive {
+		t.Fatalf("status = %+v once the box is free, want active", st)
+	}
+	w.clock.set(w.clock.now().Add(DefaultHomeProof))
+	w.box.HoldSession(ownerPhone) // home again, then away with the session open
+	w.round()
+	preempts = w.box.Preempts()
+	if res := w.sendSigned(w.owner, "GET", "/api/devices"); res.ServedFrom != "" || w.box.Holder() != yieldLANIP+"(user)" || w.box.Preempts() == preempts {
+		t.Fatalf("after the box was free once, owner read served_from %q, holder %q: want the box taken back",
+			res.ServedFrom, w.box.Holder())
+	}
+}
+
+// A read the relay never made has no last read: with the phone at home it
+// looks once (a login that evicts nobody) and says the owner is at home.
+func TestYield_OwnerReadWithoutALastReadSaysTheOwnerIsHome(t *testing.T) {
+	w := newYieldWorld(t)
+	w.ownerStaysHome()
 
 	preempts := w.box.Preempts()
-	// The filter: no snapshot of the relay's own reads it (#151).
+	// The filter: no round of the relay's reads it (#151).
 	status, body := w.send(w.owner, "GET", "/api/filter")
 	if status != http.StatusServiceUnavailable || !strings.Contains(body, "owner_at_home") {
-		t.Fatalf("owner read with no snapshot = %d %s, want 503 owner_at_home", status, body)
+		t.Fatalf("owner read with no last read = %d %s, want 503 owner_at_home", status, body)
 	}
 	if w.box.Holder() != ownerPhone || w.box.Preempts() != preempts {
 		t.Fatalf("box held by %q after %d preempts", w.box.Holder(), w.box.Preempts()-preempts)
@@ -335,12 +397,11 @@ func TestYield_OwnerReadWithoutASnapshotSaysTheOwnerIsHome(t *testing.T) {
 }
 
 // A write must apply: the owner's write takes the box back at once,
-// whatever holds it (#94, kept by #144).
+// whatever holds it (#94, kept by #144), the phone at home included.
 func TestYield_OwnerWriteTakesTheBoxBack(t *testing.T) {
 	const mac = "aa:bb:cc:00:44:01"
 	w := newYieldWorld(t)
-	w.box.HoldSession(ownerPhone)
-	w.round()
+	w.ownerStaysHome()
 
 	before := w.box.Preempts()
 	status, body := w.send(w.owner, "POST", "/api/devices/"+mac+"/block")
@@ -364,22 +425,21 @@ func TestYield_OwnerWriteTakesTheBoxBack(t *testing.T) {
 	}
 }
 
-// The owner really left: their session is gone from the box. An owner read
-// waiting on the relay makes it look again well before the backoff (half a
-// minute at most), finds the box free and answers from the box, fresh.
+// The phone was at home, then the owner really left: their session is gone
+// from the box. An owner read makes the relay look again well before the
+// backoff (half a minute at most), finds the box free and answers fresh.
 func TestYield_OwnerReadOnceTheOwnerIsGoneIsFresh(t *testing.T) {
 	w := newYieldWorld(t)
-	w.box.HoldSession(ownerPhone)
-	w.round()
+	w.ownerStaysHome()
 	w.box.DropSession()
 
-	// Within the half minute, still the snapshot: no login per read.
+	// Within the half minute, still the last read: no login per read.
 	logins := w.box.Logins()
 	if res := w.sendSigned(w.owner, "GET", "/api/devices"); res.ServedFrom != trust.ServedFromSnapshot {
-		t.Fatalf("read right after the pause served_from %q, want the snapshot", res.ServedFrom)
+		t.Fatalf("read right after the pause served_from %q, want the last read", res.ServedFrom)
 	}
 	if w.box.Logins() != logins {
-		t.Fatal("the paused relay logged in for a read it could answer from the snapshot")
+		t.Fatal("the paused relay logged in for a read it could answer from the last read")
 	}
 
 	w.clock.set(w.clock.now().Add(DefaultOwnerLook))
@@ -402,19 +462,18 @@ func TestYield_OwnerReadOnceTheOwnerIsGoneIsFresh(t *testing.T) {
 	}
 }
 
-// The owner still at home: a look at most every half minute, one login that
-// evicts nobody, and the snapshot again.
+// The phone still at home: a look at most every half minute, one login that
+// evicts nobody, and the last read again.
 func TestYield_OwnerReadsLookAtTheBoxAtMostEveryHalfMinute(t *testing.T) {
 	w := newYieldWorld(t)
-	w.box.HoldSession(ownerPhone)
-	w.round()
+	w.ownerStaysHome()
 
 	preempts := w.box.Preempts()
 	w.clock.set(w.clock.now().Add(DefaultOwnerLook))
 	logins := w.box.Logins()
 	for range 3 {
 		if res := w.sendSigned(w.owner, "GET", "/api/devices"); res.Status != http.StatusOK || res.ServedFrom != trust.ServedFromSnapshot {
-			t.Fatalf("owner read = %d served_from %q, want the snapshot", res.Status, res.ServedFrom)
+			t.Fatalf("owner read = %d served_from %q, want the last read", res.Status, res.ServedFrom)
 		}
 	}
 	if n := w.box.Logins() - logins; n != 1 || w.box.Preempts() != preempts || w.box.Holder() != ownerPhone {
@@ -423,6 +482,70 @@ func TestYield_OwnerReadsLookAtTheBoxAtMostEveryHalfMinute(t *testing.T) {
 	}
 	if st := w.agent.Status(); st.State != StatusPaused {
 		t.Fatalf("status = %+v, want paused", st)
+	}
+}
+
+// Issue #168, #144 unchanged: at home, the relay's own rounds never take the
+// box from the owner, however long they stay and however many backoffs run
+// out. Only a command from the hub does.
+func TestYield_TheRelaysOwnRoundsNeverTakeTheBoxAtHome(t *testing.T) {
+	w := newYieldWorld(t)
+	w.box.HoldSession(ownerPhone)
+	preempts := w.box.Preempts()
+	for range 40 { // 10 minutes, ten backoffs
+		w.clock.set(w.clock.now().Add(15 * time.Second))
+		w.agent.tick(context.Background())
+		if st := w.agent.Status(); st.State != StatusPaused {
+			t.Fatalf("status = %+v with the owner at home, want paused", st)
+		}
+		if w.box.Holder() != ownerPhone || w.box.Preempts() != preempts {
+			t.Fatalf("box held by %q after %d preempts: a round took the box from the owner",
+				w.box.Holder(), w.box.Preempts()-preempts)
+		}
+	}
+}
+
+// Issue #168 (#158): while paused the relay reads neither the devices nor
+// the reserved Wi-Fi; once each backoff runs out it asks the box one thing
+// only, is it free?, and the owner still there renews the pause.
+func TestYield_APausedRelayOnlyProbesTheBox(t *testing.T) {
+	w := newYieldWorld(t)
+	w.box.HoldSession(ownerPhone)
+	w.round()
+	if st := w.agent.Status(); st.State != StatusPaused {
+		t.Fatalf("status = %+v, want paused", st)
+	}
+
+	before, logins := w.callCount(), w.box.Logins()
+	for range 30 { // 5 minutes: five backoffs of a minute
+		w.clock.set(w.clock.now().Add(10 * time.Second))
+		w.agent.tick(context.Background())
+	}
+	calls := w.callsSince(before)
+	for _, c := range calls {
+		if c != "GET "+probeRoute {
+			t.Fatalf("the paused relay asked the box %q (all: %v), want only the probe %s", c, calls, probeRoute)
+		}
+	}
+	if len(calls) < 4 || len(calls) > 5 || w.box.Logins()-logins != len(calls) {
+		t.Fatalf("5 minutes paused: %d probe(s), %d login(s), want one per backoff (4 or 5)", len(calls), w.box.Logins()-logins)
+	}
+	if w.box.Holder() != ownerPhone {
+		t.Fatalf("box held by %q, want the owner", w.box.Holder())
+	}
+
+	// The owner leaves: the next probe finds the box free, and the relay's
+	// reads resume in the same round.
+	w.box.DropSession()
+	before = w.callCount()
+	w.clock.set(w.clock.now().Add(time.Minute))
+	w.agent.tick(context.Background())
+	calls = w.callsSince(before)
+	if len(calls) < 2 || calls[0] != "GET "+probeRoute || calls[1] != "GET /api/devices" {
+		t.Fatalf("once the box is free the relay asked %v, want the probe then the device list", calls)
+	}
+	if st := w.agent.Status(); st.State != StatusActive {
+		t.Fatalf("status = %+v once the box is free, want active", st)
 	}
 }
 

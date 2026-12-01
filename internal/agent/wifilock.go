@@ -271,8 +271,11 @@ func (a *Agent) dropFromAllowList(ctx context.Context, mac string) {
 
 // maybeWiFiLock is the reserved Wi-Fi's part of a round: the signed window
 // closed again at its deadline, and the state read for the heartbeat, at the
-// snapshots' pace.
+// snapshots' pace. Nothing while paused for the owner.
 func (a *Agent) maybeWiFiLock(ctx context.Context) {
+	if paused, _ := a.yield.Paused(); paused {
+		return // a round's read just met the owner on the box (#168)
+	}
 	a.adoptWish(ctx)
 	w := a.signedWindow()
 	if w != nil && !a.now().Before(w.Until) && !a.lock.reclosed.Equal(w.Until) {

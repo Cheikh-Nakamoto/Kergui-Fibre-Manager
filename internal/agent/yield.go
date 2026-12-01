@@ -20,25 +20,32 @@ import (
 //     evicts, as before;
 //   - having yielded, it pauses: it keeps its heartbeat, its lease and its
 //     long poll, so the hub still hears it and nobody else takes the box, but
-//     it does no box work (snapshots, auto-reject, a member's command) until
-//     a backoff has run out; then one login tells whether the box is free;
-//   - a write the owner signed that reaches it through the hub takes the box
-//     back at once, evicting what the owner left open: a write must apply.
-//   - a read the owner signed does not (#144): the app can reach the relay
-//     while the phone is at home (a missed « at home » probe), and taking
-//     the box back would evict the very owner who asked, who takes it back
-//     on their next local read: the ping-pong. The relay answers it from
-//     what it last read of the box, dated (served_from "snapshot", as_of).
-//     A read it has no copy of, or one waiting once DefaultOwnerLook has
-//     run since it yielded, makes it look at the box: one login that evicts
-//     nobody. A free box (the owner really left) ends the pause and the read
-//     is answered fresh; the owner still there renews the pause.
+//     it does no box work (snapshots, auto-reject, the reserved Wi-Fi, a
+//     member's command) until a backoff has run out; then one probe, a single
+//     call that only asks whether the box is free (probeRoute), tells it
+//     (#158, #168). The relay's own rounds never take the box back (#144);
+//   - a command the owner signed that reaches it through the hub, a read as
+//     much as a write, takes the box back at once, evicting what the owner
+//     left open (#168). The owner's phone at home talks to the box itself,
+//     never through the relay: a command that came by the hub says the
+//     owner is not on the LAN, and the session they left open would
+//     otherwise hold the relay off for the ~5 min 30 the box takes to drop
+//     it. Only the hub's long poll (serveOne → execute) brings such a
+//     command; the relay's own reads (a.read, a.call) never take the box;
+//   - one exception keeps #144's ping-pong away: the app may reach the relay
+//     by mistake from home (a missed « at home » probe, #143). If the
+//     owner's session takes the box again within DefaultHomeProof of a
+//     command that took it back, the phone is at home: until the box is
+//     free again, the owner's reads are answered from what the relay last
+//     read, dated (served_from "snapshot", as_of), and leave the owner's
+//     session alone. A read it has no copy of, or one waiting once
+//     DefaultOwnerLook has run since it yielded, makes it look at the box:
+//     one login that evicts nobody. A free box ends the pause and the read
+//     is answered fresh; the owner still there renews the pause. A write
+//     still takes the box back: a write must apply.
 //
-// So the two never fight: Kergui decides for the owner who is on the box,
-// not by the path a command took. The owner at home always keeps the box,
-// the owner away gets the relay (at once for a write, within DefaultOwnerLook
-// for a read once the box let their old session go), and a paused relay is
-// "paused", not "offline".
+// So the two never fight: the owner at home keeps the box, the owner away
+// gets the relay at once, and a paused relay is "paused", not "offline".
 
 // ErrOwnerAtHome refuses a command that is not the owner's while the relay
 // has yielded the box to the owner's own session.
@@ -55,6 +62,20 @@ const DefaultYieldBackoff = 2 * time.Minute
 // session go, and the owner at home costs the box one login, which evicts
 // nobody, every half minute at most.
 const DefaultOwnerLook = 30 * time.Second
+
+// DefaultHomeProof is how soon after an owner's command took the box back
+// the owner's session must take it again for the relay to conclude the
+// phone is at home (#168): the phone at home reads the box at least every
+// half minute (the app, the watch service), and the relay meets it on its
+// next round. The owner away cannot take the box at all.
+const DefaultHomeProof = 2 * time.Minute
+
+// probeRoute is the one call a paused relay makes once its backoff has run
+// out (#158, #168): is the box free? The filter's state is one login and one
+// page on the box, against five requests for the device list, and it is a
+// read every adapter the relay runs on serves. An adapter that does not
+// (501) leaves the look to the round's first snapshot, as before.
+const probeRoute = "/api/filter"
 
 // Yield is the relay's box-session policy. The adapter asks it before
 // evicting another session (port.RouterOptions.Preempt = AllowPreempt); the
@@ -81,6 +102,12 @@ type Yield struct {
 	// announced is true between the INFO line that says the pause began and
 	// the one that says it ended (#158): one line each, not one per round.
 	announced bool
+	// tookAt is when an owner's command last took the box back; home is
+	// true once the owner's session took it again within DefaultHomeProof
+	// (#168): the phone is at home, the owner's reads stop taking the box
+	// until it is free again.
+	tookAt time.Time
+	home   bool
 }
 
 // NewYield returns a policy that yields to nobody until the agent sets it
@@ -115,6 +142,12 @@ func (y *Yield) AllowPreempt(holder string) bool {
 		y.log.Infof("agent: the box is in use by %s (the owner at home), the relay yields and pauses", holder)
 	}
 	y.announced = true
+	if !y.tookAt.IsZero() && y.now().Sub(y.tookAt) < DefaultHomeProof && !y.home {
+		y.home = true
+		if y.log != nil {
+			y.log.Infof("agent: %s took the box again right after the relay took it back: the owner is at home, their reads through the hub are answered from the last read", holder)
+		}
+	}
 	y.at = y.now()
 	y.until = y.at.Add(y.backoff)
 	y.holder = holder
@@ -137,21 +170,47 @@ func (y *Yield) pausedLocked() bool {
 	return y.force == 0 && y.now != nil && !y.until.IsZero() && y.now().Before(y.until)
 }
 
-// takeBack runs an owner's write: the box is taken back whoever holds it,
-// and the pause ends. The returned func ends the command.
-func (y *Yield) takeBack() (done func()) {
+// takeBack runs an owner's command that came through the hub (#94, #168):
+// the box is taken back whoever holds it, and the pause ends. The returned
+// func ends the command.
+func (y *Yield) takeBack(what string) (done func()) {
 	y.mu.Lock()
 	defer y.mu.Unlock()
 	if y.pausedLocked() && y.log != nil {
-		y.log.Infof("agent: a write from the owner came through the hub, it must apply: taking the box back")
+		y.log.Infof("agent: a %s from the owner came through the hub, the owner is away: taking the box back", what)
 	}
 	y.force++
 	y.until, y.holder, y.announced = time.Time{}, "", false
+	if y.now != nil {
+		y.tookAt = y.now()
+	}
 	return func() {
 		y.mu.Lock()
 		y.force--
 		y.mu.Unlock()
 	}
+}
+
+// readTakesBack reports whether an owner's read through the hub takes the
+// box back (#168): yes, unless the owner's phone showed it is at home.
+func (y *Yield) readTakesBack() bool {
+	if y == nil {
+		return true
+	}
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	return !y.home
+}
+
+// probeDue reports whether the relay should ask the box whether it is free:
+// it paused for the owner, and the backoff has run out (#168).
+func (y *Yield) probeDue() bool {
+	if y == nil {
+		return false
+	}
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	return y.announced && y.force == 0 && y.now != nil && !y.pausedLocked()
 }
 
 // lookDue reports whether an owner's read should look at the box rather than
@@ -198,11 +257,12 @@ func (y *Yield) carryOn() {
 	if y.log != nil {
 		y.log.Infof("agent: the owner's session has left the box (%s), the relay carries on", y.holder)
 	}
-	y.until, y.holder, y.announced = time.Time{}, "", false
+	y.until, y.holder, y.announced, y.home = time.Time{}, "", false, false
 }
 
 // settled is called once the relay read the box again without meeting the
-// owner: if a pause was announced, it says it is over (#158). It stays quiet
+// owner: the owner's phone no longer shows it is at home (#168), and if a
+// pause was announced, it says it is over (#158). It stays quiet
 // while the owner is still there, whatever the number of looks.
 func (y *Yield) settled() {
 	if y == nil {
@@ -210,7 +270,11 @@ func (y *Yield) settled() {
 	}
 	y.mu.Lock()
 	defer y.mu.Unlock()
-	if !y.announced || y.pausedLocked() {
+	if y.pausedLocked() {
+		return
+	}
+	y.home = false // the box is free: the owner is no longer on it
+	if !y.announced {
 		return
 	}
 	y.announced = false

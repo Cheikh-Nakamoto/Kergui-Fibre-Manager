@@ -270,20 +270,26 @@ func (a *Agent) execute(ctx context.Context, q *queuedCommand) outcome {
 	if rt.kind == kindBatch {
 		return a.batch(ctx, q, cmd)
 	}
-	// « Proprio prioritaire » (#94, #144): Kergui decides for the owner who
-	// is on the box, not by the path a command took. The owner's write takes
-	// the box back from whatever holds it: it must apply. The owner's read
-	// does not: the app can reach the relay from home by mistake, and the
-	// relay answers it from its last read while it has yielded (ownerRead).
-	// Anyone else's command waits while the owner is at home. The labels are
-	// the exception (#95): they never reach the box, and the owner's phone
-	// at home sends its renames through here too.
+	// « Proprio prioritaire » (#94, #144, #168). Every command here came
+	// through the hub's long poll (serveOne): the owner's phone at home
+	// talks to the box itself, so a command the owner signed means the owner
+	// is away, and it takes the box back from the session they left open,
+	// a read as much as a write. Unless the owner's phone took the box again
+	// right after such a command (it is at home after all, #144's ping-pong):
+	// then a read is answered from the last read (ownerRead), and only a
+	// write, which must apply, takes the box. Anyone else's command waits
+	// while the owner is at home. The labels are the exception (#95): they
+	// never reach the box, and the owner's phone at home sends its renames
+	// through here too.
 	switch {
 	case rt.kind == kindLabels:
 	case cmd.KeyID == a.verifier.OwnerKeyID() && cmd.Method == http.MethodGet:
-		return a.ownerRead(ctx, q, cmd, rt, seg)
+		if !a.yield.readTakesBack() {
+			return a.ownerRead(ctx, q, cmd, rt, seg)
+		}
+		defer a.yield.takeBack("read")()
 	case cmd.KeyID == a.verifier.OwnerKeyID():
-		defer a.yield.takeBack()()
+		defer a.yield.takeBack("write")()
 	default:
 		if paused, _ := a.yield.Paused(); paused {
 			return answered(http.StatusServiceUnavailable, refusalCode(ErrOwnerAtHome, "owner_at_home"))
@@ -292,7 +298,8 @@ func (a *Agent) execute(ctx context.Context, q *queuedCommand) outcome {
 	return answered(a.onBox(ctx, q, cmd, rt, seg))
 }
 
-// ownerRead answers a read the owner signed (#144). While the relay has
+// ownerRead answers a read the owner signed while their phone is known to be
+// at home (#144, #168). While the relay has
 // yielded the box to the owner's session it answers from its last read of
 // that route, dated, and leaves the box alone, unless it has no such read or
 // DefaultOwnerLook has run since it yielded: then it looks, with one login
