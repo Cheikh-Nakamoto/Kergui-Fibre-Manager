@@ -57,14 +57,17 @@ const (
 // plausible international number.
 func ParsePhone(s string) (Phone, error) {
 	var digits strings.Builder
-	s = strings.TrimSpace(s)
+	s = strings.TrimFunc(s, invisible)
 	international := strings.HasPrefix(s, "+") || strings.HasPrefix(s, "00")
 	for _, r := range s {
 		switch {
-		case unicode.IsDigit(r):
+		case r >= '0' && r <= '9':
 			digits.WriteRune(r)
-		case r == '+' || r == ' ' || r == '-' || r == '.' || r == '(' || r == ')':
-			// Punctuation people type; the leading + is implied by E.164.
+		case r == '+' || r == '.' || r == '(' || r == ')' || r == '/' || unicode.Is(unicode.Pd, r) || invisible(r):
+			// Punctuation people type, and what a phone adds to a number
+			// pasted from Contacts or WhatsApp: non-breaking spaces
+			// (« 77 123 45 67 ») and the invisible direction marks Android
+			// wraps a copied number in. The leading + is implied by E.164.
 		default:
 			return "", ErrInvalidPhone
 		}
@@ -90,6 +93,11 @@ func ParsePhone(s string) (Phone, error) {
 	}
 	return Phone("+" + d), nil
 }
+
+// invisible is a space of any kind (the non-breaking ones French
+// formatting uses) or a format character (direction marks, zero-width
+// joiners): nothing anyone reads as part of the number.
+func invisible(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) }
 
 // Masked is the number as it may appear in a log or an error: enough to
 // recognise one's own number, not enough to be a contact list.

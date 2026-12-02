@@ -22,6 +22,15 @@ func TestParsePhone(t *testing.T) {
 		{"70.123.45.67", "+221701234567"},
 		// With a plus or 00 the number is taken as international, as typed.
 		{"+77 123 45 67", "+771234567"},
+		// Pasted from a phone's Contacts or WhatsApp: non-breaking and
+		// narrow spaces, Android's direction marks around the number, a
+		// typographic dash.
+		{"77\u00a0123\u00a045\u00a067", "+221771234567"},
+		{"+221\u202f77\u202f123\u202f45\u202f67", "+221771234567"},
+		{"\u202a+221 77 123 45 67\u202c", "+221771234567"},
+		{"\u2066771234567\u2069", "+221771234567"},
+		{"77–123–45–67", "+221771234567"},
+		{"77/123/45/67", "+221771234567"},
 	} {
 		got, err := ParsePhone(tc.in)
 		if err != nil {
@@ -32,7 +41,7 @@ func TestParsePhone(t *testing.T) {
 			t.Errorf("ParsePhone(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
-	for _, bad := range []string{"", "1234", "pas un numéro", "+221 77 123 45 67 89 01 23", "77a1234567", "0771234567"} {
+	for _, bad := range []string{"", "1234", "pas un numéro", "+221 77 123 45 67 89 01 23", "77a1234567", "0771234567", "٧٧١٢٣٤٥٦٧"} {
 		if _, err := ParsePhone(bad); err == nil {
 			t.Errorf("ParsePhone(%q) was accepted", bad)
 		}

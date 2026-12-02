@@ -879,6 +879,8 @@ export const fr = {
   'signIn.title': 'Connexion',
   'signIn.hint': 'Saisissez votre numéro WhatsApp : nous vous y envoyons un code à 6 chiffres.',
   'signIn.phone': 'Numéro WhatsApp',
+  'signIn.phoneExample': '77 123 45 67',
+  'signIn.phoneHelp': 'Sans +221 : tapez simplement votre numéro, par exemple 77 123 45 67.',
   'signIn.send': 'Recevoir le code',
   'signIn.code': 'Code reçu sur WhatsApp',
   'signIn.codeHint': 'Code envoyé au {phone}.',

@@ -55,6 +55,7 @@ export default function SignInScreen() {
             <TextInput
               mode="outlined"
               label={t('signIn.phone')}
+              placeholder={t('signIn.phoneExample')}
               value={phone}
               onChangeText={setPhone}
               keyboardType="phone-pad"
@@ -63,6 +64,7 @@ export default function SignInScreen() {
               onSubmitEditing={() => void send()}
               testID="sign-in-phone"
             />
+            <Text variant="bodySmall">{t('signIn.phoneHelp')}</Text>
             <Button mode="contained" onPress={() => void send()} loading={busy} disabled={busy || !phone.trim()} testID="sign-in-send">
               {t('signIn.send')}
             </Button>
