@@ -51,7 +51,7 @@ jest.mock('../licensing/hub', () => ({
 
 import KerguiCore from '../../modules/kergui-core';
 import Devices from '../app/(tabs)/devices';
-import { AT_HOME_TIMEOUT_MS, createBoxLink, locate, READ_PROVES_HOME_MS, SKIP_AFTER_GONE_MS } from '../features/atHome';
+import { AT_HOME_EVERY_MS, AT_HOME_TIMEOUT_MS, createBoxLink, DIAL_MISS_MS, dialFailed, locate, READ_PROVES_HOME_MS, SKIP_AFTER_GONE_MS } from '../features/atHome';
 import { queryRetry, retryable, retryDelay, RETRIES } from '../features/retry';
 import { RemoteCommandError } from '../core/remote';
 import { ApiError } from '../core/client';
@@ -598,5 +598,158 @@ describe('a late probe at home is not believed (#143)', () => {
     expect(shows(r, RELAY_PC)).toBe(true);
     expect(took).toBeLessThan(15_000);
     expect(probesBefore).toBeGreaterThanOrEqual(2);
+  });
+});
+
+// Leaving home took 4 to 21 s on 0.3.2 (2026-12-01, #143 exit, #150 wants
+// ≤ 8 s): the reads of the box each waited their 3 s dial timeout one after
+// the other, and each that failed restarted the probe that was deciding.
+// Here the native core is modelled as it runs: one call at a time reaches
+// the box; a read that waited behind one that found the box gone answers at
+// once (mobilecore Request, #136); away, a dial waits 3 s for nothing.
+describe('leaving home is quick (#143, #150)', () => {
+  const BOX_READS = ['GET /api/devices', 'GET /api/wifi/blocked', 'GET /api/blocked', 'GET /api/wifi/lock', 'POST /api/usage/sample'];
+  const DIAL = 'dial tcp 192.168.1.1:443: i/o timeout';
+  const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+  let dials = 0;
+
+  function nativeCore() {
+    const request = core.request.getMockImplementation()!;
+    let queue: Promise<unknown> = Promise.resolve();
+    let goneAt = -1;
+    dials = 0;
+    core.request.mockImplementation((method: string, path: string, body: string) => {
+      const asked = Date.now();
+      const p = queue.then(async () => {
+        const read = BOX_READS.includes(`${method} ${path}`);
+        if (read && goneAt > asked) return { status: 502, body: '{"error":"router unreachable: the box did not answer the call before this one"}' };
+        if (read && !home) {
+          dials++;
+          await wait(3000);
+          goneAt = Date.now();
+          return { status: 502, body: JSON.stringify({ error: `router unreachable: Get "https://192.168.1.1/": ${DIAL}` }) };
+        }
+        return request(method, path, body);
+      });
+      queue = p.catch(() => undefined);
+      return p;
+    });
+    // The probe has threads of its own (#143); away, its dial waits 3 s.
+    core.certificateFingerprint.mockImplementation(async (url: string) => {
+      if (!home || url !== BOX) {
+        await wait(3000);
+        throw new Error(DIAL);
+      }
+      return PIN.toUpperCase();
+    });
+  }
+
+  test('a read that could not connect and one probe that misses, in either order, are away; other failures are not', () => {
+    let now = 0;
+    const link = createBoxLink(() => now);
+    // The read first: the next probe's miss is the second.
+    link.gone(true);
+    now += 3000;
+    expect(link.probed(false).home).toBe(false);
+    expect(link.probed(true).back).toBe(true);
+    // The probe's miss first, excused by a read under 20 s old: the read
+    // that then cannot connect decides, the next locate asks no probe.
+    link.reached();
+    now += 1000;
+    expect(link.probed(false)).toEqual({ home: true, back: false, excused: true });
+    now += 3000;
+    link.gone(true);
+    expect(link.skip()).toBe(true);
+    expect(link.settled()).toBe(true);
+    expect(link.settled()).toBe(false); // once
+    expect(link.probed(true).back).toBe(true);
+    // Too far apart: each alone again.
+    link.gone(true);
+    now += DIAL_MISS_MS;
+    expect(link.probed(false).home).toBeNull();
+    expect(link.probed(true).home).toBe(true);
+    // A read that connected and failed after, or a failure the core repeats: one probe miss is not enough.
+    link.gone(false);
+    expect(link.probed(false).home).toBeNull();
+    expect(link.probed(true).home).toBe(true);
+    // A probe that found the box clears its miss.
+    expect(link.probed(false).home).toBeNull();
+    expect(link.probed(true).home).toBe(true);
+    link.gone(true);
+    expect(link.settled()).toBe(false);
+  });
+
+  test('locate says away without a probe when a read already decided', async () => {
+    let now = 0;
+    const link = createBoxLink(() => now);
+    expect(link.probed(false).home).toBeNull();
+    link.gone(true);
+    const probe = jest.fn(async () => true);
+    await expect(locate(link, { probe, now: () => now })).resolves.toEqual({ home: false, back: false, excused: false });
+    expect(probe).not.toHaveBeenCalled();
+    // The next one probes again: coming home is found by the probe.
+    await expect(locate(link, { probe, now: () => now })).resolves.toMatchObject({ home: true, back: true });
+  });
+
+  test('only a failed connection counts as a dial failure', () => {
+    expect(dialFailed(new ApiError(502, 'router unreachable: Get "https://192.168.1.1/": dial tcp 192.168.1.1:443: i/o timeout'))).toBe(true);
+    expect(dialFailed(new ApiError(502, 'router unreachable: dial tcp 192.168.1.1:443: connect: network is unreachable'))).toBe(true);
+    expect(dialFailed(new ApiError(502, 'router unreachable: Client.Timeout exceeded while awaiting headers'))).toBe(false);
+    expect(dialFailed(new ApiError(502, 'router unreachable: the box did not answer the call before this one'))).toBe(false);
+    expect(dialFailed(new ApiError(502, 'tls: pinned fingerprint mismatch (dial tcp)'))).toBe(false);
+    expect(dialFailed(new ApiError(503, 'dial tcp: busy'))).toBe(false);
+  });
+
+  test('a read that finds the box gone, then one probe: the relay’s list within 8 s', async () => {
+    const r = await render();
+    await until(() => shows(r, LOCAL_PC));
+    nativeCore();
+    // Out of the Wi-Fi, as the screens refresh what they show.
+    home = false;
+    await act(async () => {
+      void qc!.invalidateQueries({ queryKey: ['devices'] });
+      void qc!.invalidateQueries({ queryKey: ['wifi'] });
+      void qc!.invalidateQueries({ queryKey: ['blocked'] });
+    });
+    const took = await until(() => shows(r, RELAY_PC), 30_000);
+    expect(shows(r, RELAY_PC)).toBe(true);
+    expect(took).toBeLessThanOrEqual(8000);
+    // One dial to the box, not one per screen nor one per retry.
+    expect(dials).toBe(1);
+  });
+
+  test('with nothing read meanwhile, the probes alone: the relay’s list within 12 s', async () => {
+    const r = await render();
+    await until(() => shows(r, LOCAL_PC));
+    nativeCore();
+    // A moment after the last probe: the worst wait for the next.
+    await tick(1000);
+    home = false;
+    const took = await until(() => shows(r, RELAY_PC), 40_000);
+    expect(shows(r, RELAY_PC)).toBe(true);
+    expect(took).toBeLessThanOrEqual(AT_HOME_EVERY_MS + 2 * AT_HOME_TIMEOUT_MS + 1500);
+  });
+
+  test('at home, one read whose dial fails while the probe finds the box does not switch', async () => {
+    const r = await render();
+    await until(() => shows(r, LOCAL_PC));
+    const request = core.request.getMockImplementation()!;
+    let failed = false;
+    core.request.mockImplementation(async (method: string, path: string, body: string) => {
+      if (!failed && method === 'GET' && path === '/api/devices') {
+        failed = true;
+        await wait(3000);
+        return { status: 502, body: JSON.stringify({ error: `router unreachable: ${DIAL}` }) };
+      }
+      return request(method, path, body);
+    });
+    await act(async () => void qc!.invalidateQueries({ queryKey: ['devices'] }));
+    let relayShown = 0;
+    await until(() => false, 20_000, 100, () => {
+      if (shows(r, RELAY_PC) || relayPill(r)) relayShown++;
+    });
+    expect(failed).toBe(true);
+    expect(relayShown).toBe(0);
+    expect(shows(r, LOCAL_PC)).toBe(true);
   });
 });

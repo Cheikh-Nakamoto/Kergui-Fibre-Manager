@@ -13,12 +13,16 @@ import kotlin.concurrent.withLock
 // One Go core per process, shared by the JS module and the watch service. It
 // owns the SQLite file and the router session.
 //
-// Every request goes through ioLock: the box keeps a single admin session and
-// guards each data page with the view loaded just before it, so two requests
-// running at once (the screen refreshing while the service polls) knock each
-// other out with SessionTimeout. The JS calls now wait here side by side
-// rather than on Expo's single queue (#143): the lock is fair, first come
-// first served, as that queue was.
+// The box keeps a single admin session and guards each data page with the
+// view loaded just before it, so two requests running at once (the screen
+// refreshing while the service polls) knock each other out with
+// SessionTimeout. The Go core lets one call at a time reach the box itself
+// (Core.Request, mobilecore/relayrun.go ioLock), first come first served,
+// relay included: requests do not take ioLock here. Taken here too, it hid
+// the wait from the core: a read queued behind one that found the box gone
+// no longer answered at once (#136) but dialled the gone box for its 3 s,
+// one after the other, and leaving home waited 8 to 25 s for them (#143
+// exit, 0.3.2 on 2026-12-01). ioLock still keeps a reconfiguration whole.
 object CoreHolder {
   const val TAG = "KerguiCore"
 
@@ -75,8 +79,7 @@ object CoreHolder {
     configured = null
   }
 
-  fun request(core: Core, method: String, path: String, body: String): Response =
-    ioLock.withLock { core.request(method, path, body) }
+  fun request(core: Core, method: String, path: String, body: String): Response = core.request(method, path, body)
 
   fun note(level: String, message: String) {
     val c = shared

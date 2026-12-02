@@ -15,7 +15,7 @@ import { config } from "../licensing/config";
 import { useEntitlement } from "../licensing/entitlement";
 import { createSampler, CURVE_MONTHS } from "../lib/usage";
 import { useSession } from "../session/store";
-import { boxLinkOf, boxUnreachable, locate, WATCH_AWAY_MS } from "./atHome";
+import { AT_HOME_EVERY_MS, boxLinkOf, boxUnreachable, dialFailed, locate, WATCH_AWAY_MS } from "./atHome";
 import { EVERY, useCatchUp } from "./cadence";
 import { useHeld } from "./held";
 import { useDemoRemote } from "./demoRemote";
@@ -108,7 +108,7 @@ export function useRemoteMode(): RemoteMode {
   });
   const household = possible ? (q.data ?? null) : null;
   const canGoDirect = !!household && !household.member && !!routerUrl;
-  // Asked again every 20 s and on every return to the app: walking out of
+  // Asked again every 5 s and on every return to the app: walking out of
   // the Wi-Fi or back in switches the mode within a refresh or two. A probe
   // that has not answered yet keeps the last answer, so the screens do not
   // flicker between the two. Back home after the box was gone, everything
@@ -127,8 +127,8 @@ export function useRemoteMode(): RemoteMode {
       return at.home;
     },
     enabled: canGoDirect,
-    staleTime: 15_000,
-    refetchInterval: 20_000,
+    staleTime: AT_HOME_EVERY_MS - 1000,
+    refetchInterval: AT_HOME_EVERY_MS,
     retry: false,
   });
   const atHome = canGoDirect && home.data === true;
@@ -153,14 +153,17 @@ export function useRemoteMode(): RemoteMode {
 export async function readBox<T>(qc: QueryClient, read: () => Promise<T>, reachesBox = true): Promise<T> {
   const link = boxLinkOf(qc);
   if (link.skip()) throw link.skipped();
+  // A probe already on its way is not started over (#143 exit): each read
+  // that failed used to cancel it, and leaving waited for the last of them.
+  const ask = () => void qc.invalidateQueries({ queryKey: keys.atHome }, { cancelRefetch: false });
   try {
     const got = await read();
-    if (reachesBox && link.reached()) void qc.invalidateQueries({ queryKey: keys.atHome });
+    if (reachesBox && link.reached()) ask();
     return got;
   } catch (e) {
     if (boxUnreachable(e)) {
-      link.gone();
-      void qc.invalidateQueries({ queryKey: keys.atHome });
+      link.gone(dialFailed(e));
+      ask();
     }
     throw e;
   }

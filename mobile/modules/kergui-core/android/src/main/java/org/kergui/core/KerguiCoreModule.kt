@@ -29,7 +29,7 @@ class CoreException(cause: Throwable) : CodedException("ERR_CORE", cause.message
 // A read of the box takes 1.5 to 8 s: the at-home probe waited behind them,
 // missed its 2.5 s, and the phone went through the relay at home (#143). The
 // calls into the Go core run on coreIo instead, side by side (the core lets
-// one call at a time reach the box itself, CoreHolder and Core.Request), and
+// one call at a time reach the box itself, Core.Request), and
 // the probe on threads of its own, behind nothing.
 private val coreIo = CoroutineScope(Dispatchers.IO + SupervisorJob() + CoroutineName("kergui.core.io"))
 

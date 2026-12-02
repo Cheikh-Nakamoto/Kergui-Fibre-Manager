@@ -265,7 +265,7 @@ async function leaveHome(r: Root, each?: () => void) {
 }
 
 describe('away, the box is asked by the probe alone', () => {
-  test('three minutes through the relay: no read of the box, the probe every 20 s', async () => {
+  test('three minutes through the relay: no read of the box, the probe every 5 s', async () => {
     const r = await render();
     await leaveHome(r);
     calls = [];
@@ -273,7 +273,7 @@ describe('away, the box is asked by the probe alone', () => {
     await until(() => false, 3 * 60_000, 500);
     const direct = calls.filter((c) => BOX_READS.includes(c.call));
     expect(direct).toEqual([]);
-    // The probe alone looks for the box: every 20 s, a second ask after a miss.
+    // The probe alone looks for the box: every 5 s (AT_HOME_EVERY_MS).
     expect(core.certificateFingerprint.mock.calls.length).toBeGreaterThanOrEqual(8);
     expect(text(r)).toContain(RELAY_NET);
   });
