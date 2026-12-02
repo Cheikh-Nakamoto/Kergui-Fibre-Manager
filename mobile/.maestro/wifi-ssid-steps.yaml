@@ -6,6 +6,8 @@
 # The ids hold dots (DEV.WIFI.AP5): as patterns they still match themselves.
 appId: org.kergui.app
 ---
+# A keyboard left open by the flow before hides the tab bar: shut it first.
+- runFlow: hide-keyboard-steps.yaml
 - runFlow:
     when:
       notVisible:

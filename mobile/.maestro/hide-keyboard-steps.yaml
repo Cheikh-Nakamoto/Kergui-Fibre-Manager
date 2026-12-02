@@ -1,0 +1,14 @@
+# Closes the soft keyboard only if one is open. A bare hideKeyboard with none
+# open presses « back » and leaves the screen (mobile-ci run 46127812927), and
+# the tab bar stays in the hierarchy under an open keyboard, so « tab-wifi is
+# visible » does not prove the keyboard is shut (run 46779008022: the tap on
+# the tab landed on the keyboard). The keyboard's own window is in the
+# hierarchy: that is what is looked for.
+appId: org.kergui.app
+---
+- runFlow:
+    when:
+      visible:
+        id: ".*inputmethod.*"
+    commands:
+      - hideKeyboard

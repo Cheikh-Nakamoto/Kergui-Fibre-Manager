@@ -12,6 +12,9 @@
 # Conso tab, this month, and changes nothing on the box.
 appId: org.kergui.app
 ---
+# The search can still hold the keyboard (the clear button leaves the field
+# focused): shut it first, a tab tap under it does nothing.
+- runFlow: hide-keyboard-steps.yaml
 - runFlow:
     when:
       notVisible:
@@ -53,3 +56,5 @@ appId: org.kergui.app
 - assertVisible:
     id: "usage-split-.*"
     text: "(↑ .* envoyés · ↓ .* reçus|dont ↑ .* · ↓ .*)"
+# The keyboard must not outlive this flow: the next one taps a tab.
+- runFlow: hide-keyboard-steps.yaml
