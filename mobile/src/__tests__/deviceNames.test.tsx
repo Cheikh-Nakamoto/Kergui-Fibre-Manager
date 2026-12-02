@@ -82,8 +82,14 @@ test('a name made by a machine becomes a readable guess', () => {
   expect(deviceTitle(dev({ Hostname: 'EPSON3C2AF1' }))).toBe('Imprimante Epson');
 });
 
-test('a device nothing tells about is « Appareil sans nom », never its MAC nor its IP', () => {
-  for (const h of ['', 'ESP_1A2B3C', 'aa:bb:cc:dd:ee:ff', 'AABBCCDDEEFF', '192.168.1.57', 'localhost', '*']) {
+test('a device the guess cannot read keeps the name it gave the box, even a machine’s', () => {
+  expect(deviceTitle(dev({ Hostname: 'ESP_1A2B3C' }))).toBe('ESP_1A2B3C');
+  expect(deviceTitle(dev({ Hostname: 'AABBCCDDEEFF' }))).toBe('AABBCCDDEEFF');
+  expect(notificationName({ Hostname: 'ESP_1A2B3C' }, 'Un appareil')).toBe('ESP_1A2B3C');
+});
+
+test('« Appareil sans nom » is the last resort: no name given, never its MAC nor its IP', () => {
+  for (const h of ['', 'aa:bb:cc:dd:ee:ff', '192.168.1.57', 'localhost', '*']) {
     const title = deviceTitle(dev({ Hostname: h }));
     expect(title).toBe('Appareil sans nom');
   }

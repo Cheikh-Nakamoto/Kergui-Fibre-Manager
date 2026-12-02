@@ -250,9 +250,11 @@ test('the device list has an "Accès coupé" section fed by the deny list, with 
   const section = byId(r, 'devices-cut-section');
   expect(section).toBeDefined();
   const inSection = texts(section).join('\n');
-  // A known device by its name, one the box no longer lists by its MAC.
+  // A known device by its name, one the box no longer lists « sans nom »:
+  // its MAC is in its sheet, not in the list.
   expect(inSection).toContain('PC-Bureau');
-  expect(inSection).toContain(PHONE);
+  expect(inSection).toContain('Appareil sans nom');
+  expect(inSection).not.toContain(PHONE);
   expect(inSection).not.toContain('TV-Salon');
   expect(byId(r, `device-cut-badge-${PC}`)).toBeDefined();
   expect(byId(r, 'device-cut-badge-ac:bb:cc:00:00:44')).toBeUndefined();

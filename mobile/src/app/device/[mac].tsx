@@ -4,7 +4,7 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Text, TextInput } from 'react-native-paper';
 
 import type { Device } from '../../core/types';
-import { sameMac, useAutoReject, useDevices, useHouseholdLabels, useRename, useRemoteMode, useWiFiDenied } from '../../features/queries';
+import { sameMac, useAutoReject, useBlockedDevices, useDevices, useHouseholdLabels, useRename, useRemoteMode, useWiFiDenied } from '../../features/queries';
 import { useTrustContext } from '../../features/wifiLock';
 import { t } from '../../i18n';
 import { deviceIcon, deviceSubline, isPrivateMac } from '../../lib/deviceName';
@@ -107,6 +107,7 @@ export default function DeviceScreen() {
   const { data } = useDevices();
   const device = data?.find((d) => sameMac(d.MAC, mac));
   const denied = useWiFiDenied();
+  const held = useBlockedDevices();
   // A device the box no longer lists keeps the name the household gave it (#161).
   const keptName =
     useHouseholdLabels()
@@ -168,13 +169,22 @@ export default function DeviceScreen() {
   }
 
   if (!device) {
+    // The box no longer lists it (a line of Conso, a blocked device away):
+    // its MAC in the details, and its choices, blocking it included, by MAC.
+    const kept = held.data?.find((b) => sameMac(b.mac, mac ?? ''));
+    const title = kept?.name || t('device.unnamed');
+    const bare = { ...unlisted(mac ?? ''), Blocked: !!kept };
     return (
-      <>
-        <Stack.Screen options={{ headerShown: true, title: t('device.unnamed') }} />
-        <Text variant="bodyMedium" style={styles.body}>
-          {t('device.notFound')}
-        </Text>
-      </>
+      <View style={styles.page}>
+        <ScrollView contentContainerStyle={styles.body}>
+          <Stack.Screen options={{ headerShown: true, title }} />
+          <DeviceHead title={title} mac={mac} icon={deviceIcon({})} role={kept ? 'blocked' : undefined} />
+          <TrustState d={bare} />
+          <TrustChoices device={bare} name={title} testID="device-trust" />
+          <TechDetails mac={mac} />
+        </ScrollView>
+        <TrustUndo />
+      </View>
     );
   }
   const name = draft ?? device.CustomName;

@@ -19,8 +19,6 @@ export type UsageRow = {
   received: number;
   /** Part of the busiest device's consumption, 0..1: the length of its bar. */
   share: number;
-  /** Unlisted and nothing names it (#133): « Appareil sans nom », its MAC under it. */
-  bare: boolean;
   /** The first day sent / received cover, when they cover less than bytes (#149). */
   splitSince?: string;
 };
@@ -32,7 +30,7 @@ const norm = (m: string) => m.toLowerCase();
  * is there (at 0 when nothing was measured), plus the ones that consumed and
  * are no longer listed. These are named like everywhere else (#121, #133):
  * by what `known` says of them (the household's names, the blocked list),
- * else « Appareil sans nom », never by their MAC. query is the device list's
+ * else « Appareil sans nom », never by their MAC (it is in the sheet). query is the device list's
  * search; the bars stay relative to the whole house.
  *
  * This phone and the owner's phones are left out, as in the device list
@@ -54,7 +52,7 @@ export function usageRows(devices: Device[], usage: Usage[], query: string, know
   const byMac = new Map<string, UsageRow>();
   for (const d of devices) {
     if (hidden.has(norm(d.MAC))) continue;
-    byMac.set(norm(d.MAC), { mac: d.MAC, name: displayName(d), device: d, bytes: 0, sent: 0, received: 0, share: 0, bare: false });
+    byMac.set(norm(d.MAC), { mac: d.MAC, name: displayName(d), device: d, bytes: 0, sent: 0, received: 0, share: 0 });
   }
   const away = new Map<string, Device>();
   for (const u of usage) {
@@ -63,10 +61,7 @@ export function usageRows(devices: Device[], usage: Usage[], query: string, know
     if (!row) {
       const d = others.get(norm(u.mac)) ?? unlisted(u.mac);
       away.set(norm(u.mac), d);
-      const name = displayName(d);
-      // Only its MAC tells it apart: the title says « Appareil sans nom ».
-      const bare = name === displayName(unlisted(u.mac));
-      row = { mac: u.mac, name, bytes: 0, sent: 0, received: 0, share: 0, bare };
+      row = { mac: u.mac, name: displayName(d), bytes: 0, sent: 0, received: 0, share: 0 };
     }
     row.bytes += u.bytes;
     row.sent += u.sent ?? 0;

@@ -24,7 +24,6 @@ import { useNow } from '../../lib/useNow';
 import { useGate } from '../../licensing/useGate';
 import { useSession } from '../../session/store';
 import { ErrorBanner } from '../../ui/ErrorBanner';
-import { Mono } from '../../ui/Mono';
 import { Muted } from '../../ui/Muted';
 import { UsageSkeleton } from '../../ui/Skeleton';
 
@@ -39,7 +38,9 @@ import { UsageSkeleton } from '../../ui/Skeleton';
 
 function Row({ r, measurable }: { r: UsageRow; measurable: boolean }) {
   const theme = useTheme();
-  const open = r.device ? () => router.push({ pathname: '/device/[mac]', params: { mac: r.mac } }) : undefined;
+  // Every line opens its sheet, a device the box no longer lists too:
+  // its MAC is there, and « Bloquer ».
+  const open = () => router.push({ pathname: '/device/[mac]', params: { mac: r.mac } });
   const figures = measurable ? formatBytes(r.bytes) : '—';
   // ↑ / ↓ alone only when they cover the whole figure (#149): the direction
   // is kept since late November, and figures from an older backup have none.
@@ -58,7 +59,6 @@ function Row({ r, measurable }: { r: UsageRow; measurable: boolean }) {
   return (
     <Pressable
       onPress={open}
-      disabled={!open}
       style={styles.row}
       testID={`usage-row-${r.mac}`}
       accessibilityRole="button"
@@ -75,13 +75,6 @@ function Row({ r, measurable }: { r: UsageRow; measurable: boolean }) {
       <View style={[styles.track, { backgroundColor: theme.colors.surfaceVariant }]}>
         <View style={[styles.bar, { width: `${Math.round(r.share * 100)}%`, backgroundColor: theme.colors.primary }]} />
       </View>
-      {r.bare ? (
-        // Only its MAC tells it apart (#133): under the title, as in the
-        // « Bloqués, absents du réseau » rows (#121).
-        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }} testID={`usage-mac-${r.mac}`}>
-          <Mono>{r.mac}</Mono>
-        </Text>
-      ) : null}
       {detail ? (
         <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }} testID={`usage-split-${r.mac}`}>
           {detail}

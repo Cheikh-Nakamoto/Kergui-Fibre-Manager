@@ -164,8 +164,8 @@ test('a box without counters still lists its devices, and says it cannot measure
 
 // #133: a device the box no longer lists (blocked, away) keeps a name in
 // Conso, as everywhere else (#121): the household's, else the one the
-// blocked list knows, else « Appareil sans nom ». Never its MAC as a title:
-// the MAC alone goes under it, in monospace.
+// blocked list knows, else « Appareil sans nom ». Never its MAC: the MAC is
+// in its sheet, one touch away, where it can be blocked.
 const SALON = 'ac:bb:cc:00:00:11';
 const TABLET = 'ac:bb:cc:00:00:55';
 const STRANGER = '02:00:00:00:00:99';
@@ -200,11 +200,12 @@ test('a blocked device the box no longer lists keeps its name, never its MAC as 
   // The blocked list's name, and the household's.
   expect(rowName(r, SALON)).toBe('Phone-Salon');
   expect(rowName(r, TABLET)).toBe('Tablette Awa');
-  // Nothing tells: « Appareil sans nom », the MAC under it.
+  // Nothing tells: « Appareil sans nom », no MAC in the list.
   expect(rowName(r, STRANGER)).toBe(fr['device.unnamed']);
-  expect(texts(byId(r, `usage-mac-${STRANGER}`)).join('')).toBe(STRANGER);
-  // A named device needs no MAC under its name.
-  expect(byId(r, `usage-mac-${SALON}`)).toBeUndefined();
+  expect(texts(byId(r, `usage-row-${STRANGER}`)).join('')).not.toContain(STRANGER);
+  // It opens its sheet all the same.
+  await act(async () => byId(r, `usage-row-${STRANGER}`).props.onClick());
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/device/[mac]', params: { mac: STRANGER } });
   for (const mac of [SALON, TABLET, STRANGER, PC]) {
     expect(rowName(r, mac)).not.toMatch(/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i);
   }

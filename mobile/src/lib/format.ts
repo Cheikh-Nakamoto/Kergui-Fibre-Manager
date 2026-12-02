@@ -8,7 +8,8 @@ export function formatFingerprint(hex: string): string {
 /**
  * A device's title in the list, its sheet, auto-reject and Conso (#121,
  * audit H5): its own name, else the box's when it reads as one, else a guess
- * (« Téléphone Samsung »), else « Appareil sans nom ». Never its MAC.
+ * (« Téléphone Samsung »), else the name it gave the box as it is, else
+ * « Appareil sans nom ». Never its MAC: that is in the sheet.
  */
 export function displayName(d: { CustomName: string; Hostname: string; Vendor?: string }): string {
   return deviceTitle(d);
@@ -16,8 +17,8 @@ export function displayName(d: { CustomName: string; Hostname: string; Vendor?: 
 
 /**
  * A device's name in a notification (audit M6, #121): the same name as in
- * the list, in a sentence (« Un téléphone Samsung »), else `unnamed` (« Un
- * appareil »). Never its MAC: the household cannot read one.
+ * the list, in a sentence (« Un téléphone Samsung »), else the name it gave
+ * the box, else `unnamed` (« Un appareil »). Never its MAC.
  */
 export function notificationName(d: { CustomName?: string; Hostname?: string; Vendor?: string }, unnamed: string): string {
   return deviceInSentence(d, unnamed);

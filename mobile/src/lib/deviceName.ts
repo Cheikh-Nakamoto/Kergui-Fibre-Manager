@@ -2,7 +2,8 @@ import { fr } from '../i18n/fr';
 
 // A device in words (#121, audit H5): what it probably is, its maker, and a
 // title the household can read. Never its MAC nor its IP: those go to the
-// sheet's « Détails techniques ».
+// sheet's « Détails techniques ». « Appareil sans nom » is the last resort:
+// any name the device gave the box comes first, even a machine's.
 //
 // The guess is the hub's (internal/hub/alerts/usecase/name.go, #114): the
 // same words, the same order, the same matching, so the app's list and the
@@ -144,31 +145,44 @@ export function isReadableHostname(hostname?: string): boolean {
 
 type Named = { CustomName?: string; Hostname?: string; Vendor?: string };
 
+/**
+ * The name the device gave the box, even a machine's (« esp32-4f2a »), when
+ * nothing better names it: '' when it gave none, or only a MAC or an IP. Only
+ * then is it « sans nom »; its MAC stays in the sheet's details.
+ */
+export function rawName(d: Named): string {
+  const h = d.Hostname?.trim() ?? '';
+  return h && !NOT_A_NAME.has(h.toLowerCase()) && !IPV4.test(h) && !MAC.test(h) ? h : '';
+}
+
 const capitalised = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
  * A device's title, everywhere in the app: the household's name, else the
  * box's when it reads as one, else the guess (« Téléphone Samsung »), else
- * « Appareil sans nom ». Never a MAC nor an IP.
+ * the name it gave the box as it is; « Appareil sans nom » only when it gave
+ * none. Never a MAC nor an IP.
  */
 export function deviceTitle(d: Named): string {
   const custom = d.CustomName?.trim();
   if (custom) return custom;
   if (isReadableHostname(d.Hostname)) return d.Hostname!.trim();
   const g = guessDevice(d.Hostname, d.Vendor);
-  return g.kind === 'device' && !g.maker ? fr['device.unnamed'] : capitalised(g.noun);
+  if (g.kind !== 'device' || g.maker) return capitalised(g.noun);
+  return rawName(d) || fr['device.unnamed'];
 }
 
 /**
  * The same name in a sentence (a notification): « Un téléphone Samsung »,
- * « Une imprimante Epson »; `unnamed` (« Un appareil ») when nothing tells.
+ * « Une imprimante Epson »; else the name it gave the box; `unnamed`
+ * (« Un appareil ») when it gave none.
  */
 export function deviceInSentence(d: Named, unnamed: string): string {
   const custom = d.CustomName?.trim();
   if (custom) return custom;
   if (isReadableHostname(d.Hostname)) return d.Hostname!.trim();
   const g = guessDevice(d.Hostname, d.Vendor);
-  if (g.kind === 'device' && !g.maker) return unnamed;
+  if (g.kind === 'device' && !g.maker) return rawName(d) || unnamed;
   return fr[g.fem ? 'device.indefiniteFem' : 'device.indefinite'].replace('{noun}', g.noun);
 }
 

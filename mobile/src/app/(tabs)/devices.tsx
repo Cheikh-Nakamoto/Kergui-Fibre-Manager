@@ -37,7 +37,6 @@ import { FilterTabs } from '../../ui/FilterTabs';
 import { GoTo } from '../../ui/GoTo';
 import { KCard } from '../../ui/KCard';
 import { FAB_ROOM, HouseInternetFab } from '../../ui/HouseInternet';
-import { withMono } from '../../ui/Mono';
 import { Muted } from '../../ui/Muted';
 import { relayName } from '../../ui/RelayNames';
 import { DevicesSkeleton } from '../../ui/Skeleton';
@@ -50,12 +49,9 @@ function DeviceRow({ d, cut = false }: { d: Device; cut?: boolean }) {
   const theme = useTheme();
   // In words (#121, audit H5): the type of device, a readable title, and
   // « Hors ligne » under it; MAC and IP wait in the sheet's « Détails
-  // techniques ». Only a cut device the box no longer lists, of which the
-  // app knows nothing else, still shows its MAC: it is all that tells it
-  // apart.
+  // techniques », one touch away.
   const kind = deviceIcon(d);
   const sub = deviceSubline(d, cut);
-  const bare = cut && !d.IP && !d.Hostname && !d.CustomName;
   return (
     <List.Item
       title={displayName(d)}
@@ -77,9 +73,9 @@ function DeviceRow({ d, cut = false }: { d: Device; cut?: boolean }) {
       // it opens its three choices.
       description={() => (
         <View style={styles.detail}>
-          {sub || bare ? (
+          {sub ? (
             <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-              {bare ? withMono(d.MAC, [d.MAC]) : sub}
+              {sub}
             </Text>
           ) : null}
           <View style={styles.badges}>
@@ -128,8 +124,7 @@ function DemoVisitor({ devices }: { devices: Device[] }) {
 function AbsentRow({ b }: { b: BlockedDevice }) {
   const unblock = useFreeBlocked();
   const { guard } = useGate();
-  // Its name, never its MAC as a title (#121); the MAC stays under it, the
-  // only thing that tells apart devices the app never named.
+  // Its name, never its MAC (#121): the MAC is in its sheet, one touch away.
   const label = b.name || t('device.unnamed');
   const free = () =>
     guard(
@@ -147,7 +142,8 @@ function AbsentRow({ b }: { b: BlockedDevice }) {
     <View>
       <List.Item
         title={label}
-        description={withMono([b.mac, seen, b.wifi ? t('devices.absentWiFi') : ''].filter(Boolean).join(' · '), [b.mac])}
+        description={[seen, b.wifi ? t('devices.absentWiFi') : ''].filter(Boolean).join(' · ')}
+        onPress={() => router.push({ pathname: '/device/[mac]', params: { mac: b.mac } })}
         left={(p) => <StateBadge style={p.style} role="blocked" icon="cancel" accessibilityLabel={t('devices.blocked')} />}
         right={() => (
           <Button
