@@ -543,7 +543,7 @@ describe('the device’s pill and its choices (D5, R4, R6, R7)', () => {
     expect(alert).not.toHaveBeenCalled();
     await settle(() => !!byId(r, 'trust-undo-bar') && text(r).includes('Laptop-Bureau : bloqué'));
     expect(text(r)).toContain('Laptop-Bureau : bloqué');
-    // No time limit (R6): still there a while later.
+    // Time to read and act (R6, #172: 10 s): still there a while later.
     await act(async () => void (await new Promise((ok) => setTimeout(ok, 300))));
     expect(text(r)).toContain('Laptop-Bureau : bloqué');
     // « Annuler » puts the device back where it was: unblocked and authorised.

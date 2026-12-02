@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Button, Card, FAB, Text } from 'react-native-paper';
 
+import { useTrustState } from '../features/wifiLock';
 import { useHouseInternet, useRemoteMode } from '../features/queries';
 import { t } from '../i18n';
 import { useGate } from '../licensing/useGate';
@@ -28,6 +29,9 @@ export const FAB_ROOM = 88;
 export function HouseInternetFab() {
   const { available } = useHouseInternet();
   const [open, setOpen] = useState(false);
+  // The undo bar (#172) sits where the button floats: the button steps aside
+  // while it shows, so « Annuler » is never covered.
+  const undoShown = useTrustState((s) => !!s.last);
   if (!available) return null;
   return (
     <>
@@ -36,19 +40,21 @@ export function HouseInternetFab() {
           <HouseInternet onClose={() => setOpen(false)} />
         </View>
       ) : null}
-      <View style={styles.dock} pointerEvents="box-none" testID="house-internet-fab-dock">
-        {/* The round button alone, no label: on a 320 px screen a wide one
-            covered the rows' middle at the bottom of the list. Its name is
-            read, and the panel it opens is titled. */}
-        <FAB
-          icon={open ? 'close' : 'web'}
-          accessibilityLabel={t('house.title')}
-          accessibilityHint={t('house.fabHint')}
-          accessibilityState={{ expanded: open }}
-          onPress={() => setOpen((o) => !o)}
-          testID="house-internet-fab"
-        />
-      </View>
+      {undoShown ? null : (
+        <View style={styles.dock} pointerEvents="box-none" testID="house-internet-fab-dock">
+          {/* The round button alone, no label: on a 320 px screen a wide one
+              covered the rows' middle at the bottom of the list. Its name is
+              read, and the panel it opens is titled. */}
+          <FAB
+            icon={open ? 'close' : 'web'}
+            accessibilityLabel={t('house.title')}
+            accessibilityHint={t('house.fabHint')}
+            accessibilityState={{ expanded: open }}
+            onPress={() => setOpen((o) => !o)}
+            testID="house-internet-fab"
+          />
+        </View>
+      )}
     </>
   );
 }

@@ -371,6 +371,9 @@ export default function Notifications() {
         visible={!!undo}
         onDismiss={() => setUndo(null)}
         duration={6000}
+        icon="close"
+        onIconPress={() => setUndo(null)}
+        iconAccessibilityLabel={t('trust.undoClose')}
         action={{
           label: t('inbox.undo'),
           onPress: () => undo && restore(undo.entries),
