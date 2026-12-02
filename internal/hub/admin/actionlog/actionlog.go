@@ -76,6 +76,11 @@ const (
 	// KindPassAdjusted is a running pass corrected from a household's page
 	// (issue #163): its end, its tier or a stop, before and after.
 	KindPassAdjusted auditdomain.AuditAction = "PASS_ADJUSTED_BY_ADMIN"
+	// KindWaitingPassCancelled and KindWaitingPassBound are a pass waiting
+	// for a box taken back (its payment cancelled), and the waiting passes
+	// applied to a box by hand.
+	KindWaitingPassCancelled auditdomain.AuditAction = "WAITING_PASS_CANCELLED"
+	KindWaitingPassBound     auditdomain.AuditAction = "WAITING_PASS_BOUND"
 	// KindOffTopicToComplaint, KindWhatsAppNumberIgnored and
 	// KindOffTopicDeleted are the « Hors Kergui » section's gestures (issue
 	// #166): a WhatsApp message made a complaint (« C'est une plainte »), a
@@ -102,7 +107,7 @@ var Kinds = []auditdomain.AuditAction{
 	KindAccountDeleted,
 	KindRemindersSet,
 	KindCatalogueEdited,
-	KindPassAdjusted,
+	KindPassAdjusted, KindWaitingPassCancelled, KindWaitingPassBound,
 	KindOffTopicToComplaint, KindWhatsAppNumberIgnored, KindOffTopicDeleted, KindComplaintNotForKergui,
 }
 

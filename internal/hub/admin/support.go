@@ -52,6 +52,9 @@ type Support interface {
 	RevokeLifetime(ctx context.Context, a licdomain.AccountID, rawBox string) (licdomain.Subscription, error)
 	// The correction of a running pass (issue #163).
 	AdjustPass(ctx context.Context, a licdomain.AccountID, rawBox string, adj licdomain.Adjustment) (before, after licdomain.Subscription, err error)
+	// The passes waiting for a box: cancelled, or applied to one.
+	CancelWaitingPass(ctx context.Context, a licdomain.AccountID, paymentID string) (licusecase.Payment, error)
+	BindWaitingPasses(ctx context.Context, a licdomain.AccountID, rawBox string) (licdomain.Subscription, int, error)
 }
 
 var _ Support = (*licusecase.Service)(nil)

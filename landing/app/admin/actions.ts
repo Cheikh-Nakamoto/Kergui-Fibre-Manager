@@ -292,6 +292,7 @@ export async function revokeSessions(_: FormState, form: FormData): Promise<Form
 function householdPassMessage(e: unknown): string {
   if (e instanceof HubError) {
     const m = e.message;
+    if (e.status === 404 && m.includes('account')) return 'Ce compte n’existe plus. Rechargez la page.';
     if (e.status === 404) return 'Ce foyer n’existe plus. Rechargez la page.';
     if (m.includes('no phone account')) return 'Ce foyer n’a pas de compte par téléphone : il ne peut pas avoir de pass.';
     if (m.includes('has a lifetime pass')) return 'Cette box a un pass à vie : retirez-le d’abord pour la renouveler ou la corriger.';
@@ -328,6 +329,31 @@ function day(iso: string): string {
 function householdPath(form: FormData): { tenantId: string; base: string } {
   const tenantId = String(form.get('tenantId') ?? '');
   return { tenantId, base: `/api/v1/admin/households/${encodeURIComponent(tenantId)}/passes` };
+}
+
+/**
+ * A correction's owner: a household (its page sends tenantId) or an account
+ * (the « Passes » page sends accountId: a number may have no household).
+ */
+function ownerPath(form: FormData): { base: string; refresh: () => void } {
+  const accountId = String(form.get('accountId') ?? '');
+  if (!accountId) {
+    const { tenantId, base } = householdPath(form);
+    return {
+      base,
+      refresh: () => {
+        revalidatePath(`/admin/foyers/${tenantId}`);
+        revalidatePath('/admin/passes');
+      },
+    };
+  }
+  return {
+    base: `/api/v1/admin/support/accounts/${encodeURIComponent(accountId)}/passes`,
+    refresh: () => {
+      revalidatePath('/admin/passes');
+      revalidatePath(`/admin/support/${accountId}`);
+    },
+  };
 }
 
 /** Renews or extends a box's pass by hand: tier, days, money received (optional). */
@@ -384,7 +410,7 @@ export async function grantLifetimePass(_: FormState, form: FormData): Promise<F
 
 /** Takes a lifetime pass back: the pass that ran before returns if it still runs. */
 export async function revokeLifetimePass(_: FormState, form: FormData): Promise<FormState> {
-  const { tenantId, base } = householdPath(form);
+  const { base, refresh } = ownerPath(form);
   const body = { boxId: String(form.get('boxId') ?? ''), reason: reasonOf(form) };
   if (body.reason.length < 3) return { error: 'Indiquez le motif (il est enregistré).' };
   try {
@@ -392,7 +418,7 @@ export async function revokeLifetimePass(_: FormState, form: FormData): Promise<
       `${base}/lifetime/revoke`,
       { method: 'POST', body: JSON.stringify(body) },
     );
-    revalidatePath(`/admin/foyers/${tenantId}`);
+    refresh();
     const now = out.active
       ? `retour au pass ${tierLabel[out.tier] ?? out.tier} jusqu’au ${day(out.expiresAt)}`
       : 'la box repasse en Gratuit';
@@ -408,7 +434,7 @@ export async function revokeLifetimePass(_: FormState, form: FormData): Promise<
  * is written; the household is told by push.
  */
 export async function adjustHouseholdPass(_: FormState, form: FormData): Promise<FormState> {
-  const { tenantId, base } = householdPath(form);
+  const { base, refresh } = ownerPath(form);
   const gesture = String(form.get('gesture') ?? '');
   const body: { boxId: string; reason: string; expiresAt?: string; tier?: string; convert?: boolean; stop?: boolean } = {
     boxId: String(form.get('boxId') ?? ''),
@@ -436,7 +462,7 @@ export async function adjustHouseholdPass(_: FormState, form: FormData): Promise
       previousExpiresAt: string;
       notified?: Notified;
     }>(`${base}/adjust`, { method: 'POST', body: JSON.stringify(body) });
-    revalidatePath(`/admin/foyers/${tenantId}`);
+    refresh();
     const was = tierLabel[out.previousTier] ?? out.previousTier;
     const is = tierLabel[out.tier] ?? out.tier;
     const done =
@@ -448,6 +474,62 @@ export async function adjustHouseholdPass(_: FormState, form: FormData): Promise
     return { ok: `${done} Aucun paiement enregistré.${notifiedLabel(out.notified)}` };
   } catch (e) {
     return { error: householdPassMessage(e) };
+  }
+}
+
+// --- passes waiting for a box ---------------------------------------------------
+
+function waitingBase(form: FormData): { accountId: string; base: string } {
+  const accountId = String(form.get('accountId') ?? '');
+  return { accountId, base: `/api/v1/admin/support/accounts/${encodeURIComponent(accountId)}/waiting` };
+}
+
+function waitingMessage(e: unknown): string {
+  if (e instanceof HubError) {
+    if (e.status === 404 && e.message.includes('waiting')) return 'Ce pass n’attend plus : il est déjà sur une box ou retiré. Rechargez la page.';
+    if (e.status === 409 && e.message.includes('waiting')) return 'Aucun pass n’attend sur ce numéro. Rechargez la page.';
+  }
+  return householdPassMessage(e);
+}
+
+/** Applies the number's waiting passes to a box now, as the app's sign-in on it would. */
+export async function bindWaitingPasses(_: FormState, form: FormData): Promise<FormState> {
+  const { accountId, base } = waitingBase(form);
+  const body = { boxId: String(form.get('boxId') ?? '').trim().toUpperCase(), reason: reasonOf(form) };
+  if (!body.boxId) return { error: 'Choisissez la box ou saisissez son numéro de série.' };
+  if (body.reason.length < 3) return { error: 'Indiquez le motif (il est enregistré).' };
+  try {
+    const out = await hub<{ boxId: string; tier: string; expiresAt: string; bound: number; notified?: Notified }>(`${base}/bind`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    revalidatePath('/admin/passes');
+    revalidatePath(`/admin/support/${accountId}`);
+    return {
+      ok: `${out.bound} pass appliqué(s) : ${tierLabel[out.tier] ?? out.tier} sur la box ${out.boxId} jusqu’au ${day(out.expiresAt)}.${notifiedLabel(out.notified)}`,
+    };
+  } catch (e) {
+    return { error: waitingMessage(e) };
+  }
+}
+
+/** Takes back a pass that waits for a box: no box will get it. */
+export async function cancelWaitingPass(_: FormState, form: FormData): Promise<FormState> {
+  const { accountId, base } = waitingBase(form);
+  const paymentId = String(form.get('paymentId') ?? '');
+  const reason = reasonOf(form);
+  if (reason.length < 3) return { error: 'Indiquez le motif (il est enregistré).' };
+  try {
+    const out = await hub<{ passCode: string; amountXof: number }>(`${base}/${encodeURIComponent(paymentId)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+    revalidatePath('/admin/passes');
+    revalidatePath(`/admin/support/${accountId}`);
+    const refund = out.amountXof > 0 ? ` ${out.amountXof} F avaient été payés : remboursez hors du site.` : '';
+    return { ok: `Pass en attente retiré : aucune box ne le recevra.${refund}` };
+  } catch (e) {
+    return { error: waitingMessage(e) };
   }
 }
 

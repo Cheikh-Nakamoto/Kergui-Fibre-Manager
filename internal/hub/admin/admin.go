@@ -117,9 +117,15 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux) {
 	// The household page's pass gestures (issue #98).
 	mux.HandleFunc("POST "+p+"households/{tenantId}/passes/renew", m.guard(m.renewPass))
 	mux.HandleFunc("POST "+p+"households/{tenantId}/passes/lifetime", m.guard(m.grantLifetime))
-	mux.HandleFunc("POST "+p+"households/{tenantId}/passes/lifetime/revoke", m.guard(m.revokeLifetime))
+	mux.HandleFunc("POST "+p+"households/{tenantId}/passes/lifetime/revoke", m.guard(m.revokeLifetime(m.householdAccount)))
 	// Correcting a running pass: its end, its tier, a stop (issue #163).
-	mux.HandleFunc("POST "+p+"households/{tenantId}/passes/adjust", m.guard(m.adjustPass))
+	mux.HandleFunc("POST "+p+"households/{tenantId}/passes/adjust", m.guard(m.adjustPass(m.householdAccount)))
+	// The same corrections by account, for a number with no household, and
+	// the passes that wait for a box: applied to one, or cancelled.
+	mux.HandleFunc("POST "+p+"support/accounts/{accountId}/passes/adjust", m.guard(m.adjustPass(m.supportAccount)))
+	mux.HandleFunc("POST "+p+"support/accounts/{accountId}/passes/lifetime/revoke", m.guard(m.revokeLifetime(m.supportAccount)))
+	mux.HandleFunc("POST "+p+"support/accounts/{accountId}/waiting/bind", m.guard(m.bindWaiting))
+	mux.HandleFunc("POST "+p+"support/accounts/{accountId}/waiting/{paymentId}/cancel", m.guard(m.cancelWaiting))
 	// Payments (issue #79).
 	mux.HandleFunc("GET "+p+"payments/revenue", m.guard(m.revenue))
 	mux.HandleFunc("GET "+p+"payments/stuck", m.guard(m.stuck))
@@ -465,6 +471,8 @@ type accountRow struct {
 	CreatedAt     time.Time      `json:"createdAt"`
 	Subscriptions []subscription `json:"subscriptions"`
 	Trial         *trial         `json:"trial,omitempty"`
+	// Waiting is the passes given or bought that wait for a box.
+	Waiting []waitingPass `json:"waiting"`
 }
 
 type subscription struct {
@@ -473,6 +481,8 @@ type subscription struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 	Active    bool      `json:"active"`
 	Lifetime  bool      `json:"lifetime,omitempty"`
+	// Channel is "play" for a Google Play subscription (Play's to change).
+	Channel string `json:"channel,omitempty"`
 }
 
 // trial is the account's 7-day Max trial. One asked for on the web waits
@@ -527,6 +537,7 @@ func (m *Module) passes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.Subscriptions = []subscription{}
+		a.Waiting = []waitingPass{}
 		index[a.AccountID] = len(accounts)
 		ids = append(ids, a.AccountID)
 		accounts = append(accounts, a)
@@ -534,7 +545,7 @@ func (m *Module) passes(w http.ResponseWriter, r *http.Request) {
 	rows.Close()
 
 	if len(ids) > 0 {
-		rows, err = m.cfg.Pool.Query(ctx, `SELECT account_id, box_id, tier, expires_at, lifetime FROM hub_licensing_subscriptions
+		rows, err = m.cfg.Pool.Query(ctx, `SELECT account_id, box_id, tier, expires_at, lifetime, channel FROM hub_licensing_subscriptions
 			WHERE account_id = ANY($1::uuid[]) ORDER BY expires_at DESC`, ids)
 		if err != nil {
 			response.Error(w, kernelerrors.WrapDBError(err))
@@ -543,12 +554,15 @@ func (m *Module) passes(w http.ResponseWriter, r *http.Request) {
 		for rows.Next() {
 			var acc string
 			var s subscription
-			if err := rows.Scan(&acc, &s.BoxID, &s.Tier, &s.ExpiresAt, &s.Lifetime); err != nil {
+			if err := rows.Scan(&acc, &s.BoxID, &s.Tier, &s.ExpiresAt, &s.Lifetime, &s.Channel); err != nil {
 				rows.Close()
 				response.Error(w, kernelerrors.WrapDBError(err))
 				return
 			}
 			s.Active = s.Tier != "free" && s.ExpiresAt.After(now)
+			if s.Channel == "prepaid" {
+				s.Channel = ""
+			}
 			accounts[index[acc]].Subscriptions = append(accounts[index[acc]].Subscriptions, s)
 		}
 		rows.Close()
@@ -566,6 +580,23 @@ func (m *Module) passes(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			accounts[index[acc]].Trial = &t
+		}
+		rows.Close()
+		rows, err = m.cfg.Pool.Query(ctx, `SELECT account_id, id, pass_code, provider, amount_xof, credited_at FROM hub_licensing_payments
+			WHERE account_id = ANY($1::uuid[]) AND box_id IS NULL AND status = 'credited' ORDER BY credited_at, created_at`, ids)
+		if err != nil {
+			response.Error(w, kernelerrors.WrapDBError(err))
+			return
+		}
+		for rows.Next() {
+			var acc string
+			var wp waitingPass
+			if err := rows.Scan(&acc, &wp.PaymentID, &wp.PassCode, &wp.Provider, &wp.AmountXOF, &wp.CreditedAt); err != nil {
+				rows.Close()
+				response.Error(w, kernelerrors.WrapDBError(err))
+				return
+			}
+			accounts[index[acc]].Waiting = append(accounts[index[acc]].Waiting, wp)
 		}
 		rows.Close()
 	}

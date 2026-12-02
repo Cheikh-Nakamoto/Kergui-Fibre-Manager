@@ -297,3 +297,55 @@ func TestAdjustPass(t *testing.T) {
 		t.Fatal("a bad serial was accepted")
 	}
 }
+
+// A pass given « à la prochaine connexion » waits with no box: support can
+// apply it to a box now, or take it back so no box ever gets it.
+func TestWaitingPass_BoundByHandOrCancelled(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	acc := f.signIn(t)
+	credit := func(ref string) {
+		t.Helper()
+		if _, _, err := f.svc.CreditPass(ctx, usecase.CreditInput{Account: acc.ID, PassCode: "max_1m", Provider: usecase.ProviderSupport, Reference: ref}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	credit("g1")
+	credit("g2")
+	waiting, _ := f.svc.WaitingPasses(ctx, acc.ID)
+	if len(waiting) != 2 {
+		t.Fatalf("%d waiting, want 2", len(waiting))
+	}
+
+	// Cancel the first: it no longer waits, and it cannot be cancelled twice.
+	got, err := f.svc.CancelWaitingPass(ctx, acc.ID, waiting[0].ID)
+	if err != nil || got.Status != usecase.PaymentCancelled {
+		t.Fatalf("cancel = %+v %v", got, err)
+	}
+	if _, err := f.svc.CancelWaitingPass(ctx, acc.ID, waiting[0].ID); !errors.Is(err, usecase.ErrNotFound) {
+		t.Fatalf("cancel twice: %v", err)
+	}
+	if left, _ := f.svc.WaitingPasses(ctx, acc.ID); len(left) != 1 || left[0].ID != waiting[1].ID {
+		t.Fatalf("left waiting: %+v", left)
+	}
+
+	// Another account cannot cancel it.
+	if _, err := f.svc.CancelWaitingPass(ctx, domain.AccountID("00000000-0000-0000-0000-000000000000"), waiting[1].ID); err == nil {
+		t.Fatal("another account cancelled the pass")
+	}
+
+	// Bind the one left: one month of Max on the box, nothing waits any more.
+	sub, n, err := f.svc.BindWaitingPasses(ctx, acc.ID, "zteg00000001")
+	if err != nil || n != 1 || sub.BoxID != box || sub.Tier != domain.TierMax {
+		t.Fatalf("bind = %+v %d %v", sub, n, err)
+	}
+	if left, _ := f.svc.WaitingPasses(ctx, acc.ID); len(left) != 0 {
+		t.Fatalf("still waiting: %+v", left)
+	}
+	if _, _, err := f.svc.BindWaitingPasses(ctx, acc.ID, box2); !errors.Is(err, usecase.ErrNotFound) {
+		t.Fatalf("nothing left to bind: %v", err)
+	}
+	if _, err := f.svc.CancelWaitingPass(ctx, acc.ID, waiting[1].ID); !errors.Is(err, usecase.ErrNotFound) {
+		t.Fatalf("cancel a bound pass: %v", err)
+	}
+}

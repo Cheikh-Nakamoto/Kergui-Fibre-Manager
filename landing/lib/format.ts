@@ -103,6 +103,8 @@ export const actionLabel: Record<string, string> = {
   RENEWAL_REMINDERS_SET: 'Rappels de renouvellement activés ou désactivés',
   CATALOGUE_PASS_EDITED: 'Catalogue des passes modifié',
   PASS_ADJUSTED_BY_ADMIN: 'Pass corrigé (fin, niveau ou arrêt)',
+  WAITING_PASS_CANCELLED: 'Pass en attente retiré',
+  WAITING_PASS_BOUND: 'Pass en attente appliqué à une box',
   WHATSAPP_OFFTOPIC_TO_COMPLAINT: 'Message « Hors Kergui » rangé en plainte',
   WHATSAPP_NUMBER_IGNORED: 'Numéro WhatsApp ignoré',
   WHATSAPP_OFFTOPIC_DELETED: 'Message « Hors Kergui » supprimé',

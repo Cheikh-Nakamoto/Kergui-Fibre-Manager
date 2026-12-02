@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { hub, type Expiring, type Passes, type Renewals, type Revenue } from '../../../../lib/hub';
-import { date, dateTime, fcfa, passEnd, statusLabel, tierLabel } from '../../../../lib/format';
+import { date, dateTime, fcfa, statusLabel } from '../../../../lib/format';
 import { GrantForm } from './grant';
+import { BoxPassRow, WaitingPasses } from './manage';
 import { ExpiringSection, RenewalsSection, type PassFilters } from './renewals';
 
 export const metadata = { title: 'Passes et paiements' };
@@ -32,6 +33,9 @@ export default async function PassesPage({ searchParams }: { searchParams: Promi
     hub<Renewals>(`/api/v1/admin/passes/renewals${query({ month: filters.mois })}`),
     hub<Revenue>('/api/v1/admin/payments/revenue?by=month'),
   ]);
+  // Basic 1 month / Max 1 month: the ratio a tier change converts the time left at.
+  const month = (tier: string) => data.catalogue.find((c) => c.code === `${tier}_1m`)?.priceXof ?? 0;
+  const rate = { basicXof: month('basic'), maxXof: month('max') };
   return (
     <>
       <div className="bo-head">
@@ -71,23 +75,17 @@ export default async function PassesPage({ searchParams }: { searchParams: Promi
                     {a.tenantId ? <Link href={`/admin/foyers/${a.tenantId}`}>{a.phone}</Link> : a.phone}
                   </td>
                   <td>
-                    {a.subscriptions.length === 0 ? (
+                    {a.subscriptions.length === 0 && !a.waiting?.length ? (
                       <span className="bo-muted">Aucune box</span>
                     ) : (
-                      a.subscriptions.map((s) => (
-                        <div key={s.boxId}>
-                          <span className={`bo-pill ${s.active ? s.tier : 'off'}`}>{tierLabel[s.tier] ?? s.tier}</span>{' '}
-                          <span className="bo-mono">{s.boxId}</span>
-                          {s.tier !== 'free' ? <small> {passEnd(s)}</small> : null}
-                          {a.tenantId && s.active && !s.lifetime ? (
-                            <small>
-                              {' '}
-                              · <Link href={`/admin/foyers/${a.tenantId}#corriger`}>Corriger</Link>
-                            </small>
-                          ) : null}
-                        </div>
-                      ))
+                      a.subscriptions.map((s) => <BoxPassRow key={s.boxId} accountId={a.accountId} pass={s} rate={rate} />)
                     )}
+                    <WaitingPasses
+                      accountId={a.accountId}
+                      waiting={a.waiting ?? []}
+                      boxes={a.subscriptions.map((s) => s.boxId)}
+                      catalogue={data.catalogue}
+                    />
                   </td>
                   <td>
                     {!a.trial ? (

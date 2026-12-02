@@ -59,6 +59,22 @@ const defaultRenewDays = 30
 // maxManualAmount bounds the amount typed by hand: ten years of Max.
 const maxManualAmount = 200_000
 
+// passOwner reads, from the request's path, the account whose pass a
+// gesture changes and the household it owns ("" for none), answering the
+// refusal itself when it cannot.
+type passOwner func(w http.ResponseWriter, r *http.Request) (tenant string, acc licusecase.Account, ok bool)
+
+// supportAccount is the path's account, with or without a household: a
+// number that bought or was given a pass but never signed in to the app
+// has none, and its pass is corrected all the same (nobody to push to).
+func (m *Module) supportAccount(w http.ResponseWriter, r *http.Request) (string, licusecase.Account, bool) {
+	acc, ok := m.account(w, r)
+	if !ok {
+		return "", acc, false
+	}
+	return m.tenantOf(r.Context(), string(acc.ID)), acc, true
+}
+
 // householdAccount is the account that owns a household, answering 400,
 // 404 or 409 itself.
 func (m *Module) householdAccount(w http.ResponseWriter, r *http.Request) (tenant string, acc licusecase.Account, ok bool) {
@@ -110,6 +126,10 @@ func (m *Module) current(ctx context.Context, a licdomain.AccountID, box licdoma
 // notify tells the household, without failing the gesture: the pass is
 // changed whatever the push provider says, and the answer reports it.
 func (m *Module) notify(ctx context.Context, tenant, title, body string) map[string]any {
+	if tenant == "" {
+		// A number with no household has no app to tell.
+		return map[string]any{"phones": 0, "sent": 0, "failed": 0}
+	}
 	if m.cfg.Notify == nil {
 		return map[string]any{"phones": 0, "sent": 0, "failed": 0, "off": true}
 	}
@@ -308,9 +328,13 @@ type revokeLifetimeRequest struct {
 	Reason string `json:"reason"`
 }
 
-func (m *Module) revokeLifetime(w http.ResponseWriter, r *http.Request) {
+func (m *Module) revokeLifetime(owner passOwner) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { m.revokeLifetimeOf(w, r, owner) }
+}
+
+func (m *Module) revokeLifetimeOf(w http.ResponseWriter, r *http.Request, owner passOwner) {
 	ctx := r.Context()
-	tenant, acc, ok := m.householdAccount(w, r)
+	tenant, acc, ok := owner(w, r)
 	if !ok {
 		return
 	}
@@ -372,9 +396,13 @@ type adjustRequest struct {
 // new end, a new tier (convert: the time left converted at the catalogue's
 // ratio) or a stop. No payment is written and the renewal figures do not
 // move; the app's next token says what the pass is now.
-func (m *Module) adjustPass(w http.ResponseWriter, r *http.Request) {
+func (m *Module) adjustPass(owner passOwner) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { m.adjustPassOf(w, r, owner) }
+}
+
+func (m *Module) adjustPassOf(w http.ResponseWriter, r *http.Request, owner passOwner) {
 	ctx := r.Context()
-	tenant, acc, ok := m.householdAccount(w, r)
+	tenant, acc, ok := owner(w, r)
 	if !ok {
 		return
 	}

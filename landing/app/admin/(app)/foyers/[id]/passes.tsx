@@ -37,8 +37,22 @@ function Reason({ placeholder }: { placeholder: string }) {
 
 const OTHER = '__other';
 
+/**
+ * Whose pass a correction changes: a household (its page), or an account
+ * (the « Passes » page, where a number may have no household yet).
+ */
+export type Owner = { tenantId: string; accountId?: undefined } | { accountId: string; tenantId?: undefined };
+
+function OwnerFields({ owner }: { owner: Owner }) {
+  return owner.accountId ? (
+    <input type="hidden" name="accountId" value={owner.accountId} />
+  ) : (
+    <input type="hidden" name="tenantId" value={owner.tenantId} />
+  );
+}
+
 /** A box of the account, or a serial typed by hand (a box not bound yet). */
-function BoxField({ boxes }: { boxes: string[] }) {
+export function BoxField({ boxes }: { boxes: string[] }) {
   const [choice, setChoice] = useState(boxes[0] ?? OTHER);
   return (
     <>
@@ -146,7 +160,7 @@ export function LifetimeForm({ tenantId, boxes }: { tenantId: string; boxes: str
 }
 
 /** Takes a lifetime pass back. */
-export function RevokeLifetimeForm({ tenantId, boxId, tier }: { tenantId: string; boxId: string; tier: string }) {
+export function RevokeLifetimeForm({ owner, boxId, tier }: { owner: Owner; boxId: string; tier: string }) {
   const [state, action, pending] = useActionState<FormState, FormData>(reloadOnStale(revokeLifetimePass), {});
   return (
     <form
@@ -157,7 +171,7 @@ export function RevokeLifetimeForm({ tenantId, boxId, tier }: { tenantId: string
         if (!confirm(ask)) e.preventDefault();
       }}
     >
-      <input type="hidden" name="tenantId" value={tenantId} />
+      <OwnerFields owner={owner} />
       <input type="hidden" name="boxId" value={boxId} />
       <Reason placeholder="ex. fin du partenariat" />
       <Feedback state={state} />
@@ -182,10 +196,10 @@ function useAdjust() {
   return useActionState<FormState, FormData>(reloadOnStale(adjustHouseholdPass), {});
 }
 
-function Hidden({ tenantId, boxId, gesture }: { tenantId: string; boxId: string; gesture: string }) {
+function Hidden({ owner, boxId, gesture }: { owner: Owner; boxId: string; gesture: string }) {
   return (
     <>
-      <input type="hidden" name="tenantId" value={tenantId} />
+      <OwnerFields owner={owner} />
       <input type="hidden" name="boxId" value={boxId} />
       <input type="hidden" name="gesture" value={gesture} />
     </>
@@ -193,7 +207,7 @@ function Hidden({ tenantId, boxId, gesture }: { tenantId: string; boxId: string;
 }
 
 /** A new end, earlier or later, typed in Dakar's time. A past one is refused: stop the pass instead. */
-function EndForm({ tenantId, pass }: { tenantId: string; pass: RunningPass }) {
+function EndForm({ owner, pass }: { owner: Owner; pass: RunningPass }) {
   const [state, action, pending] = useAdjust();
   return (
     <form
@@ -206,7 +220,7 @@ function EndForm({ tenantId, pass }: { tenantId: string; pass: RunningPass }) {
         if (!confirm(ask)) e.preventDefault();
       }}
     >
-      <Hidden tenantId={tenantId} boxId={pass.boxId} gesture="end" />
+      <Hidden owner={owner} boxId={pass.boxId} gesture="end" />
       <h3>Changer la date de fin</h3>
       <label>
         Nouvelle fin (heure de Dakar)
@@ -224,7 +238,7 @@ function EndForm({ tenantId, pass }: { tenantId: string; pass: RunningPass }) {
 }
 
 /** Basic ↔ Max: the end kept, or the time left converted at the catalogue's ratio. */
-function TierForm({ tenantId, pass, rate }: { tenantId: string; pass: RunningPass; rate?: Rate }) {
+function TierForm({ owner, pass, rate }: { owner: Owner; pass: RunningPass; rate?: Rate }) {
   const [state, action, pending] = useAdjust();
   const to = pass.tier === 'max' ? 'basic' : 'max';
   return (
@@ -247,7 +261,7 @@ function TierForm({ tenantId, pass, rate }: { tenantId: string; pass: RunningPas
         if (!confirm(ask)) e.preventDefault();
       }}
     >
-      <Hidden tenantId={tenantId} boxId={pass.boxId} gesture="tier" />
+      <Hidden owner={owner} boxId={pass.boxId} gesture="tier" />
       <input type="hidden" name="tier" value={to} />
       <h3>Passer en {tierWord(to)}</h3>
       <fieldset className="bo-choices">
@@ -273,7 +287,7 @@ function TierForm({ tenantId, pass, rate }: { tenantId: string; pass: RunningPas
 }
 
 /** Ends the pass now: the box is Free. A lifetime pass keeps its own « Retirer ». */
-function StopForm({ tenantId, pass }: { tenantId: string; pass: RunningPass }) {
+function StopForm({ owner, pass }: { owner: Owner; pass: RunningPass }) {
   const [state, action, pending] = useAdjust();
   return (
     <form
@@ -284,7 +298,7 @@ function StopForm({ tenantId, pass }: { tenantId: string; pass: RunningPass }) {
         if (!confirm(ask)) e.preventDefault();
       }}
     >
-      <Hidden tenantId={tenantId} boxId={pass.boxId} gesture="stop" />
+      <Hidden owner={owner} boxId={pass.boxId} gesture="stop" />
       <h3>Arrêter le pass</h3>
       <p className="bo-muted">La box repasse en Gratuit tout de suite. Un remboursement se fait hors du site.</p>
       <Reason placeholder="ex. remboursé, pass donné par erreur" />
@@ -299,12 +313,12 @@ function StopForm({ tenantId, pass }: { tenantId: string; pass: RunningPass }) {
 }
 
 /** The three corrections of one box's running pass. */
-export function AdjustPass({ tenantId, pass, rate }: { tenantId: string; pass: RunningPass; rate?: Rate }) {
+export function AdjustPass({ owner, pass, rate }: { owner: Owner; pass: RunningPass; rate?: Rate }) {
   return (
     <div className="bo-adjust">
-      <EndForm tenantId={tenantId} pass={pass} />
-      <TierForm tenantId={tenantId} pass={pass} rate={rate} />
-      <StopForm tenantId={tenantId} pass={pass} />
+      <EndForm owner={owner} pass={pass} />
+      <TierForm owner={owner} pass={pass} rate={rate} />
+      <StopForm owner={owner} pass={pass} />
     </div>
   );
 }

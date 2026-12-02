@@ -704,3 +704,22 @@
   display: grid;
   gap: 4px;
 }
+
+/* the « Passes » page: each box's pass and its corrections, folded */
+.bo-pass-row {
+  margin-bottom: 6px;
+}
+
+.bo-manage summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  text-decoration: underline;
+}
+
+.bo-manage[open] {
+  margin: 6px 0 10px;
+}
+
+.bo-waiting {
+  margin-top: 6px;
+}

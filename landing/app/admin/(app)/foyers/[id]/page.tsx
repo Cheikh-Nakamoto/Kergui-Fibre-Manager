@@ -117,7 +117,7 @@ export default async function HouseholdPage({ params }: { params: Promise<{ id: 
                     </p>
                   ) : (
                     <AdjustPass
-                      tenantId={h.tenantId}
+                      owner={{ tenantId: h.tenantId }}
                       pass={{ boxId: p.boxId, tier: p.tier, expiresAt: p.expiresAt }}
                       rate={d.upgradeRate}
                     />
@@ -152,7 +152,7 @@ export default async function HouseholdPage({ params }: { params: Promise<{ id: 
                     Box <span className="bo-mono">{p.boxId}</span> : {tierLabel[p.tier] ?? p.tier} à vie
                   </strong>
                 </p>
-                <RevokeLifetimeForm tenantId={h.tenantId} boxId={p.boxId} tier={tierLabel[p.tier] ?? p.tier} />
+                <RevokeLifetimeForm owner={{ tenantId: h.tenantId }} boxId={p.boxId} tier={tierLabel[p.tier] ?? p.tier} />
               </div>
             ))}
             <LifetimeForm tenantId={h.tenantId} boxes={renewable} />

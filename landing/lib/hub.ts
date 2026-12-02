@@ -112,7 +112,11 @@ export type Account = {
   createdAt: string;
   subscriptions: BoxPass[];
   trial?: { boxId?: string; requestedAt: string; startedAt?: string };
+  /** Passes given or bought that wait for a box. */
+  waiting?: WaitingPass[];
 };
+
+export type WaitingPass = { paymentId: string; passCode: string; provider: string; amountXof: number; creditedAt?: string };
 
 export type Payment = {
   id: string;

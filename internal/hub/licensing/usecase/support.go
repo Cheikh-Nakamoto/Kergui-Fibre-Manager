@@ -35,6 +35,58 @@ func (s *Service) WaitingPasses(ctx context.Context, a domain.AccountID) ([]Paym
 	return s.Store.WaitingPasses(ctx, a)
 }
 
+// CancelWaitingPass takes back a pass that waits for a box (a gesture
+// given « à la prochaine connexion », or a web purchase without a serial):
+// its payment is cancelled, so no box will ever get it and the revenue no
+// longer counts it. A refund, if any, is made outside the hub. ErrNotFound
+// when the payment is not one of the account's waiting passes (already
+// bound to a box, or cancelled).
+func (s *Service) CancelWaitingPass(ctx context.Context, a domain.AccountID, paymentID string) (Payment, error) {
+	var out Payment
+	err := s.Store.InAccount(ctx, a, func(ctx context.Context) error {
+		waiting, err := s.Store.WaitingPasses(ctx, a)
+		if err != nil {
+			return err
+		}
+		for _, p := range waiting {
+			if p.ID == paymentID {
+				out = p
+				return s.Store.SetPaymentStatus(ctx, p.ID, PaymentCancelled, s.now())
+			}
+		}
+		return ErrNotFound
+	})
+	if err != nil {
+		return Payment{}, err
+	}
+	out.Status = PaymentCancelled
+	s.info("licensing: waiting pass cancelled by support", "account", a, "payment", paymentID, "pass", out.PassCode)
+	return out, nil
+}
+
+// BindWaitingPasses applies the account's waiting passes to a box now,
+// as the app does when it signs in on one: in the order they were paid,
+// each added to the pass the box has. It returns the box's pass and how
+// many were bound; none waiting is ErrNotFound.
+func (s *Service) BindWaitingPasses(ctx context.Context, a domain.AccountID, rawBox string) (domain.Subscription, int, error) {
+	b, err := domain.ParseBoxID(rawBox)
+	if err != nil {
+		return domain.Subscription{}, 0, err
+	}
+	if _, err := s.Store.AccountByID(ctx, a); err != nil {
+		return domain.Subscription{}, 0, err
+	}
+	sub, n, err := s.bindWaitingPasses(ctx, a, b)
+	if err != nil {
+		return domain.Subscription{}, 0, err
+	}
+	if n == 0 {
+		return domain.Subscription{}, 0, ErrNotFound
+	}
+	s.info("licensing: waiting passes bound by support", "account", a, "box", b, "passes", n, "expires_at", sub.ExpiresAt)
+	return sub, n, nil
+}
+
 // ExtendPass adds days to the pass on one of the account's boxes, on the
 // tier it has (domain.Subscription.Extend): a running pass ends later, one
 // that ran out runs again from now.
