@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { Button, Card, Checkbox, List, Modal, Portal, Switch, Text, useTheme } from 'react-native-paper';
+import { Button, Card, Checkbox, List, Modal, Portal, Switch, Text, TouchableRipple, useTheme } from 'react-native-paper';
 
 import { api } from '../core/client';
 import type { Device, WiFiLockCloseRequest, WiFiLockStatus } from '../core/types';
@@ -17,14 +17,17 @@ import {
 } from '../features/wifiLock';
 import { ageWords, freshness } from '../features/remote';
 import { t } from '../i18n';
+import { deviceIcon } from '../lib/deviceName';
 import { displayName } from '../lib/format';
 import {
   defaultSelection,
   lockView,
   networkRows,
+  networkStates,
   onNetworks,
   phoneNetworks,
   reserveCheck,
+  reserveConfirmBody,
   selectionCount,
   toggleNetwork,
   toggleSelection,
@@ -48,7 +51,7 @@ import { PasswordInput } from './PasswordInput';
 import { QrCode } from './QrCode';
 import { LockCardSkeleton } from './Skeleton';
 import { StateBadge } from './StateMarks';
-import { radius, useSemantic } from './theme';
+import { fontFamilies, radius, useSemantic } from './theme';
 
 /** Minutes left in the add window, from its deadline, rounded up (R12). */
 function minutesLeft(s: WiFiLockStatus, now: number): number {
@@ -153,6 +156,7 @@ export function WiFiLockCard() {
               {v.line}
             </Text>
           ) : null}
+          {v?.state === 'closed' && s && !v.foundOpen ? <NetworkStates status={s} testID="lock-networks" /> : null}
           {v?.ended ? (
             <Text variant="bodyMedium" testID="lock-ended">
               {t('lock.ended')}
@@ -185,6 +189,17 @@ export function WiFiLockCard() {
       </KCard>
       {open && s && v ? <LockPanel status={s} view={v} away={away ? { asOf, now } : null} onClose={hide} /> : null}
     </View>
+  );
+}
+
+/** Which network is reserved and which stays open with its password (#171). */
+function NetworkStates({ status, testID }: { status: WiFiLockStatus; testID: string }) {
+  const { line } = networkStates(status);
+  if (!line) return null;
+  return (
+    <Text variant="bodyMedium" testID={testID}>
+      {line}
+    </Text>
   );
 }
 
@@ -236,7 +251,7 @@ function FoundOpen({ status }: { status: WiFiLockStatus }) {
           }
           const yes = await confirm({
             title: t('lock.confirmTitle'),
-            message: t('lock.confirmBody', { n: p.devices.length }),
+            message: reserveConfirmBody(p.devices.length, p.networks ?? [], p.closed_aps, status.aps),
             confirmLabel: t('lock.confirmYes'),
             icon: 'home-lock',
           });
@@ -309,6 +324,7 @@ function LockPanel({
             {view.title}
           </Text>
           <Text variant="bodyMedium">{view.line}</Text>
+          {view.state === 'closed' ? <NetworkStates status={status} testID="lock-panel-networks" /> : null}
           {away ? <ReadOnly asOf={away.asOf} now={away.now} testID="lock-panel" /> : null}
           {!away && view.state === 'closed' ? <Reserved onClose={onClose} /> : null}
           {!away && view.state === 'window' ? <AddWindow status={status} /> : null}
@@ -528,7 +544,7 @@ function Open({ status, view, onClose }: { status: WiFiLockStatus; view: LockVie
         const n = counted?.devices ?? preview.data?.devices.length ?? 0;
         const yes = await confirm({
           title: t('lock.confirmTitle'),
-          message: t('lock.confirmBody', { n }),
+          message: reserveConfirmBody(n, ticked ?? [], preview.data?.closed_aps ?? [], status.aps),
           confirmLabel: t('lock.confirmYes'),
           icon: 'home-lock',
         });
@@ -685,50 +701,98 @@ function NetworkLists({
   onNetwork: (ap: string) => void;
   onToggle: (ap: string, mac: string) => void;
 }) {
-  const names = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const d of devices) m.set(d.MAC.toLowerCase(), d.Mark === 'Self' ? t('houseDevices.thisPhone') : displayName(d));
+  const { colors } = useTheme();
+  const byMac = useMemo(() => {
+    const m = new Map<string, Device>();
+    for (const d of devices) m.set(d.MAC.toLowerCase(), d);
     return m;
   }, [devices]);
+  const nameOf = (mac: string) => {
+    const d = byMac.get(mac);
+    return d ? (d.Mark === 'Self' ? t('houseDevices.thisPhone') : displayName(d)) : mac;
+  };
   return (
     <View style={styles.actions} testID="lock-lists">
       <Text variant="titleSmall">{t('lock.listsTitle')}</Text>
       <Muted variant="bodySmall">{t('lock.networksHint')}</Muted>
       <Muted variant="bodySmall">{t('lock.listsHint')}</Muted>
-      {rows.map((n) => (
-        <View key={n.id} testID={`lock-list-${n.id}`}>
-          <Checkbox.Item
-            label={n.title}
-            status={ticked.includes(n.id) ? 'checked' : 'unchecked'}
-            onPress={() => onNetwork(n.id)}
-            position="leading"
-            labelVariant="titleSmall"
-            labelStyle={styles.left}
-            testID={`lock-net-${n.id}`}
-          />
-          {(ticked.includes(n.id) ? n.rows : []).map((r) => {
-            const on = r.locked || (sel[n.id] ?? []).includes(r.mac);
-            return (
-              <Checkbox.Item
-                key={r.mac}
-                label={r.locked ? `${names.get(r.mac) ?? r.mac} · ${t('lock.listsAlways')}` : (names.get(r.mac) ?? r.mac)}
-                status={on ? 'checked' : 'unchecked'}
-                disabled={r.locked}
-                onPress={() => onToggle(n.id, r.mac)}
-                position="leading"
-                labelStyle={styles.left}
-                testID={`lock-list-${n.id}-${r.mac}`}
-              />
-            );
-          })}
-        </View>
-      ))}
+      {rows.map((n) => {
+        const isOn = ticked.includes(n.id);
+        const on = (mac: string, locked: boolean) => locked || (sel[n.id] ?? []).includes(mac);
+        const count = n.rows.filter((r) => on(r.mac, r.locked)).length;
+        return (
+          <View
+            key={n.id}
+            style={[styles.group, { borderColor: colors.outlineVariant, backgroundColor: colors.surfaceVariant }]}
+            testID={`lock-list-${n.id}`}
+          >
+            <TouchableRipple
+              onPress={() => onNetwork(n.id)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: isOn }}
+              accessibilityLabel={isOn ? `${n.title}, ${t('lock.netCountLabel', { n: count, m: n.rows.length })}` : `${n.title}, ${t('lock.netOpen')}`}
+              style={styles.netHead}
+              testID={`lock-net-${n.id}`}
+            >
+              <View style={styles.line}>
+                <View pointerEvents="none" importantForAccessibility="no-hide-descendants">
+                  <Checkbox status={isOn ? 'checked' : 'unchecked'} />
+                </View>
+                <StateBadge icon="wifi" size={32} role={isOn ? 'connected' : undefined} />
+                <View style={styles.grow}>
+                  <Text variant="titleSmall" style={styles.bold}>
+                    {n.title}
+                  </Text>
+                  <Text variant="bodySmall" style={{ color: colors.onSurfaceVariant }}>
+                    {isOn ? t('lock.netCount', { n: count, m: n.rows.length }) : t('lock.netOpen')}
+                  </Text>
+                </View>
+              </View>
+            </TouchableRipple>
+            {isOn ? (
+              <View style={[styles.devices, { borderLeftColor: colors.primary }]} testID={`lock-devices-${n.id}`}>
+                {n.rows.map((r) => {
+                  const d = byMac.get(r.mac);
+                  const kind = d ? deviceIcon(d) : { icon: 'devices', label: '' };
+                  const name = nameOf(r.mac);
+                  return (
+                    <TouchableRipple
+                      key={r.mac}
+                      onPress={() => onToggle(n.id, r.mac)}
+                      disabled={r.locked}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: on(r.mac, r.locked), disabled: r.locked }}
+                      style={styles.deviceRow}
+                      testID={`lock-list-${n.id}-${r.mac}`}
+                    >
+                      <View style={styles.line}>
+                        <View pointerEvents="none" importantForAccessibility="no-hide-descendants">
+                          <Checkbox status={on(r.mac, r.locked) ? 'checked' : 'unchecked'} disabled={r.locked} />
+                        </View>
+                        <StateBadge icon={kind.icon} size={28} accessibilityLabel={kind.label || undefined} testID={`lock-kind-${n.id}-${r.mac}`} />
+                        <Text variant="bodyMedium" style={[styles.grow, r.locked ? { color: colors.onSurfaceDisabled } : null]}>
+                          {r.locked ? `${name} · ${t('lock.listsAlways')}` : name}
+                        </Text>
+                      </View>
+                    </TouchableRipple>
+                  );
+                })}
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  left: { textAlign: 'left' },
+  group: { borderWidth: 1, borderRadius: radius.md, overflow: 'hidden' },
+  netHead: { paddingVertical: 8, paddingHorizontal: 8 },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  bold: { fontFamily: fontFamilies.display.bold },
+  devices: { marginLeft: 24, marginBottom: 8, paddingLeft: 8, borderLeftWidth: 3 },
+  deviceRow: { paddingVertical: 4, paddingRight: 8 },
   cardWrap: { marginHorizontal: 12, marginTop: 12 },
   content: { gap: 8, paddingTop: 12 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 12 },

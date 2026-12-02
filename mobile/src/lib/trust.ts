@@ -406,3 +406,76 @@ export function defaultNetworks(nets: WiFiLockAP[], ssid: string | undefined): s
   const on = nets.filter((a) => name && a.name.trim().toLowerCase() === name).map((a) => a.id);
   return on.length ? on : nets.map((a) => a.id);
 }
+
+/**
+ * Networks by name for the household's words (#171): « Maestro-kergui », or
+ * « Make-money (2,4 et 5 GHz) » when the same name is on several bands of
+ * the box, the bands of the ids given. Order of the box's list.
+ */
+export function networkLabels(aps: WiFiLockAP[], ids: string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const ap of aps) {
+    const name = ap.name.trim();
+    if (!ids.includes(ap.id) || !name || seen.has(name)) continue;
+    seen.add(name);
+    const twins = aps.filter((a) => a.name.trim() === name);
+    const mine = twins.filter((a) => ids.includes(a.id));
+    const bands = mine.map((a) => BAND[a.band] ?? a.band).filter(Boolean);
+    // « 2,4 et 5 GHz »: the unit once, at the end.
+    const unit = bands.map((b) => b.replace(/ GHz$/, ''));
+    const band = bands.length > 1 && bands.every((b) => b.endsWith(' GHz')) ? `${unit.join(' et ')} GHz` : bands.join(' et ');
+    out.push(twins.length > 1 && bands.length ? t('lock.listsNetwork', { name, band }) : name);
+  }
+  return out;
+}
+
+/** « A et B », « A, B et C ». */
+function andList(items: string[]): string {
+  return items.length > 1 ? `${items.slice(0, -1).join(', ')} et ${items[items.length - 1]}` : (items[0] ?? '');
+}
+
+/**
+ * The one confirmation's words (#171): how many devices may connect, to
+ * which networks (the ticked ones), and which networks stay open with their
+ * password (the others the reservation could have closed).
+ */
+export function reserveConfirmBody(n: number, ticked: string[], offered: string[], aps: WiFiLockAP[]): string {
+  const ids = ticked.length ? ticked : offered;
+  const nets = networkLabels(aps, ids);
+  if (!nets.length) return t('lock.confirmBody', { n });
+  const open = networkLabels(
+    aps,
+    offered.filter((id) => !ids.includes(id)),
+  );
+  return [
+    t('lock.confirmNets', { n, nets: andList(nets) }),
+    open.length ? t(open.length > 1 ? 'lock.confirmOpenMany' : 'lock.confirmOpenOne', { open: andList(open) }) : '',
+    t('lock.confirmTail'),
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/**
+ * Which network is reserved and which stays open (#171), from the box's
+ * state: the networks the reservation covers (every one of the house when
+ * the core never said). « Maestro-kergui : réservé · Make-money : ouvert avec mot de passe ».
+ */
+export function networkStates(s: WiFiLockStatus): { reserved: string[]; open: string[]; line: string } {
+  const covered = s.networks?.length ? s.networks : s.household_aps;
+  const named = s.aps.filter((a) => a.name.trim());
+  const reserved = networkLabels(
+    named,
+    named.map((a) => a.id).filter((id) => covered.includes(id)),
+  );
+  const open = networkLabels(
+    named,
+    named.map((a) => a.id).filter((id) => !covered.includes(id)),
+  );
+  const line = [
+    ...reserved.map((name) => t('lock.netState', { name, state: t('lock.netReserved') })),
+    ...open.map((name) => t('lock.netState', { name, state: t('lock.netOpenState') })),
+  ].join(' · ');
+  return { reserved, open, line };
+}

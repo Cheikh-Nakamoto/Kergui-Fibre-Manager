@@ -37,6 +37,7 @@ import KerguiCore from '../../modules/kergui-core';
 import Devices from '../app/(tabs)/devices';
 import WiFi from '../app/(tabs)/wifi';
 import type { Device, WiFiLockStatus } from '../core/types';
+import { networkStates, reserveConfirmBody } from '../lib/trust';
 import { useLockPanel, useLockPrefs, useTrustState } from '../features/wifiLock';
 import { useEntitlement } from '../licensing/entitlement';
 import { useSession } from '../session/store';
@@ -377,5 +378,77 @@ describe('« Autoriser » while the Wi-Fi is reserved asks on which network(s) (
     await settle(() => calls('PUT', `/api/approvals/${ENC(TABLET)}`).length > 0);
     expect(byId(r, 'trust-panel-networks')).toBeUndefined();
     expect(calls('PUT', `/api/approvals/${ENC(TABLET)}`)[0][2]).toBe('');
+  });
+});
+
+describe('networks as headers, devices under them (#171)', () => {
+  it('each network is a header with a Wi-Fi icon and its count; its devices are indented with their type icon', async () => {
+    core();
+    const r = await openPanel();
+    const head = texts(byId(r, `lock-net-${AP1}`)).join('|');
+    expect(head).toContain('icon:wifi');
+    expect(head).toContain('MonWiFi-2G (2,4 GHz)');
+    // This phone, the relay, the TV: 3 of the 5 devices offered.
+    expect(head).toContain('3 sur 5');
+    expect(byId(r, `lock-net-${AP1}`).props.accessibilityLabel).toContain('3 appareils cochés sur 5');
+    // The devices are in the indented group of their network, each with its icon.
+    const group = byId(r, `lock-devices-${AP1}`);
+    expect(group).toBeDefined();
+    expect(group.queryAll((n) => n.props.testID === `lock-list-${AP1}-${TV}`)).toHaveLength(1);
+    expect(byId(r, `lock-kind-${AP1}-${TV}`)).toBeDefined();
+    expect(texts(byId(r, `lock-list-${AP1}-${TV}`)).join('|')).toMatch(/icon:\S+\|TV salon/);
+    expect(texts(byId(r, `lock-list-${AP1}-${PC}`)).join('|')).toContain('icon:laptop');
+    // « Toujours autorisé » stays greyed, in the same group.
+    const mine = byId(r, `lock-list-${AP1}-${SELF}`);
+    expect(group.queryAll((n) => n === mine)).toHaveLength(1);
+    expect(disabled(r, `lock-list-${AP1}-${SELF}`)).toBe(true);
+    expect(texts(mine).join('')).toContain('Ce téléphone · Toujours autorisé');
+  });
+
+  it('an unticked network collapses its devices, and says it stays open', async () => {
+    core();
+    const r = await openPanel();
+    expect(byId(r, `lock-devices-${AP5}`)).toBeUndefined();
+    expect(texts(byId(r, `lock-net-${AP5}`)).join('|')).toContain('Reste ouvert');
+    await tickNetwork(r, AP5);
+    expect(byId(r, `lock-devices-${AP5}`)).toBeDefined();
+    await tickNetwork(r, AP5);
+    expect(byId(r, `lock-devices-${AP5}`)).toBeUndefined();
+  });
+
+  it('the confirmation names the networks reserved and the ones left open', async () => {
+    core();
+    const r = await openPanel();
+    await press(byId(r, 'lock-reserve'));
+    expect(alert.mock.calls[0][1]).toContain('pourront se connecter à MonWiFi-2G.');
+    expect(alert.mock.calls[0][1]).toContain('MonWiFi-5G reste ouvert avec son mot de passe.');
+  });
+
+  it('the reserved card and panel say which network is reserved and which is open', async () => {
+    core({ lock: lockStatus({ state: 'closed', intended: true, networks: [AP1], aps: APS.map((a) => ({ ...a, mode: 'Allow' })) }) });
+    const r = await render(<WiFi />);
+    await settle(() => !!byId(r, 'lock-networks'));
+    const line = 'MonWiFi-2G : réservé · MonWiFi-5G : ouvert avec mot de passe';
+    expect(texts(byId(r, 'lock-networks')).join('')).toBe(line);
+    await press(byId(r, 'lock-manage'));
+    await settle(() => !!byId(r, 'lock-panel-networks'));
+    expect(texts(byId(r, 'lock-panel-networks')).join('')).toBe(line);
+  });
+});
+
+describe('the same network name on two bands (#171)', () => {
+  const twin = [
+    { id: 'A', band: '2.4GHz', name: 'Maestro-kergui', mode: 'Allow', visitors: false },
+    { id: 'B', band: '2.4GHz', name: 'Make-money', mode: 'Disabled', visitors: false },
+    { id: 'C', band: '5GHz', name: 'Make-money', mode: 'Disabled', visitors: false },
+  ];
+  it('the confirmation groups the bands of an open network', () => {
+    expect(reserveConfirmBody(4, ['A'], ['A', 'B', 'C'], twin)).toBe(
+      'Seuls les 4 appareils autorisés pourront se connecter à Maestro-kergui. Make-money (2,4 et 5 GHz) reste ouvert avec son mot de passe. Les autres appareils seront déconnectés dans la minute.',
+    );
+  });
+  it('the reserved line groups them too', () => {
+    const s = lockStatus({ state: 'closed', aps: twin, household_aps: ['A', 'B', 'C'], networks: ['A'] });
+    expect(networkStates(s).line).toBe('Maestro-kergui : réservé · Make-money (2,4 et 5 GHz) : ouvert avec mot de passe');
   });
 });
