@@ -379,6 +379,102 @@ func TestYield_APhoneStillAtHomeStopsReadsTakingTheBoxBack(t *testing.T) {
 	}
 }
 
+// Field test 2026-12-02: the phone's ping-pong at home said « at home », then
+// the phone left with its session still open on the box (the F6600P keeps
+// it ~5 min). The verdict holds DefaultHomeHold, not for good: within it the
+// owner's reads come from the last read; past it, the owner's read through
+// the hub takes the box back from that old session and is fresh; and the
+// phone really at home takes the box again, which re-arms the hold.
+func TestYield_TheOwnerAtHomeVerdictHoldsAMinuteNotForGood(t *testing.T) {
+	w := newYieldWorld(t)
+	w.ownerStaysHome()
+	homeAt := w.clock.now()
+	if w.agent.yield.readTakesBack() {
+		t.Fatal("after the ping-pong the owner's reads still take the box back")
+	}
+
+	// Within the hold: the last read, the owner's session left alone.
+	w.clock.set(homeAt.Add(20 * time.Second))
+	preempts := w.box.Preempts()
+	if res := w.sendSigned(w.owner, "GET", "/api/devices"); res.Status != http.StatusOK || res.ServedFrom != trust.ServedFromSnapshot {
+		t.Fatalf("owner read within the hold = %d served_from %q, want 200 from the last read", res.Status, res.ServedFrom)
+	}
+	if w.box.Holder() != ownerPhone || w.box.Preempts() != preempts {
+		t.Fatalf("a read within the hold touched the owner's session: holder %q, %d preempts",
+			w.box.Holder(), w.box.Preempts()-preempts)
+	}
+
+	// The phone has left; the box still names its session. Once the hold
+	// has run out the owner's read takes the box back and is fresh.
+	// The relay's round there keeps its lease; its probe meets the old
+	// session and pauses again, which is no new ping-pong.
+	w.clock.set(homeAt.Add(DefaultHomeHold - 2*time.Second))
+	w.round()
+	if st := w.agent.Status(); st.State != StatusPaused || w.box.Holder() != ownerPhone {
+		t.Fatalf("status = %+v, holder %q: want the relay paused on the owner's old session", st, w.box.Holder())
+	}
+	tookAt := w.clock.now()
+	res := w.sendSigned(w.owner, "GET", "/api/devices")
+	if res.Status != http.StatusOK || res.ServedFrom != "" || !res.AsOf.IsZero() {
+		t.Fatalf("owner read after the hold = %d served_from %q as_of %s, want 200 fresh from the box",
+			res.Status, res.ServedFrom, res.AsOf)
+	}
+	if w.box.Holder() != yieldLANIP+"(user)" || w.box.Preempts() == preempts {
+		t.Fatalf("after the hold box held by %q after %d preempts, want the relay back on it",
+			w.box.Holder(), w.box.Preempts()-preempts)
+	}
+
+	// A phone really at home takes the box again: a second ping-pong, the
+	// hold is armed again and the reads leave its session alone.
+	w.box.HoldSession(ownerPhone)
+	w.round()
+	if st := w.agent.Status(); st.State != StatusPaused {
+		t.Fatalf("status = %+v once the phone took the box again, want paused", st)
+	}
+	preempts = w.box.Preempts()
+	res = w.sendSigned(w.owner, "GET", "/api/devices")
+	if res.Status != http.StatusOK || res.ServedFrom != trust.ServedFromSnapshot || !res.AsOf.Equal(tookAt) {
+		t.Fatalf("owner read after the second ping-pong = %d served_from %q as_of %s, want the last read as of %s",
+			res.Status, res.ServedFrom, res.AsOf, tookAt)
+	}
+	if w.box.Holder() != ownerPhone || w.box.Preempts() != preempts {
+		t.Fatalf("a read after the second ping-pong touched the owner's session: holder %q, %d preempts",
+			w.box.Holder(), w.box.Preempts()-preempts)
+	}
+}
+
+// A ping-pong arms the verdict once: the relay's own later probes that meet
+// the session the owner left open, long after, are no new ping-pong, and do
+// not keep the owner's reads off the box past the hold.
+func TestYield_OnlyANewTakeBackArmsTheOwnerAtHomeVerdictAgain(t *testing.T) {
+	w := newYieldWorld(t)
+	w.ownerStaysHome()
+	homeAt := w.clock.now()
+
+	// The phone left, its session stays; the relay's probe after each
+	// backoff (a minute here) meets it and pauses again.
+	for range 3 {
+		w.clock.set(w.clock.now().Add(time.Minute))
+		w.agent.tick(context.Background())
+		if st := w.agent.Status(); st.State != StatusPaused || w.box.Holder() != ownerPhone {
+			t.Fatalf("status = %+v, holder %q: want the relay paused on the owner's session", st, w.box.Holder())
+		}
+	}
+	if w.clock.now().Sub(homeAt) < DefaultHomeHold {
+		t.Fatal("the test did not get past the hold")
+	}
+	if !w.agent.yield.readTakesBack() {
+		t.Fatal("the relay's own probes kept the owner-at-home verdict past the hold")
+	}
+	preempts := w.box.Preempts()
+	if res := w.sendSigned(w.owner, "GET", "/api/devices"); res.Status != http.StatusOK || res.ServedFrom != "" {
+		t.Fatalf("owner read = %d served_from %q, want 200 fresh from the box", res.Status, res.ServedFrom)
+	}
+	if w.box.Holder() != yieldLANIP+"(user)" || w.box.Preempts() == preempts {
+		t.Fatalf("box held by %q after %d preempts, want the relay", w.box.Holder(), w.box.Preempts()-preempts)
+	}
+}
+
 // A read the relay never made has no last read: with the phone at home it
 // looks once (a login that evicts nobody) and says the owner is at home.
 func TestYield_OwnerReadWithoutALastReadSaysTheOwnerIsHome(t *testing.T) {

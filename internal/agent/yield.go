@@ -35,10 +35,16 @@ import (
 //   - one exception keeps #144's ping-pong away: the app may reach the relay
 //     by mistake from home (a missed « at home » probe, #143). If the
 //     owner's session takes the box again within DefaultHomeProof of a
-//     command that took it back, the phone is at home: until the box is
-//     free again, the owner's reads are answered from what the relay last
-//     read, dated (served_from "snapshot", as_of), and leave the owner's
-//     session alone. A read it has no copy of, or one waiting once
+//     command that took it back, the phone is at home: for DefaultHomeHold
+//     after that ping-pong, or until the box is free again if sooner, the
+//     owner's reads are answered from what the relay last read, dated
+//     (served_from "snapshot", as_of), and leave the owner's session alone.
+//     The verdict is not kept beyond the hold: it says where the phone was
+//     at one moment, and the phone leaves (2026-12-02: a sticky verdict
+//     served the owner who had left old data for the ~5 min the box kept
+//     their session). Once the hold has run out, the owner's read through
+//     the hub takes the box back again; a phone still at home takes it
+//     again and re-arms the hold, so it is evicted at most once per hold. A read it has no copy of, or one waiting once
 //     DefaultOwnerLook has run since it yielded, makes it look at the box:
 //     one login that evicts nobody. A free box ends the pause and the read
 //     is answered fresh; the owner still there renews the pause. A write
@@ -69,6 +75,19 @@ const DefaultOwnerLook = 30 * time.Second
 // half minute (the app, the watch service), and the relay meets it on its
 // next round. The owner away cannot take the box at all.
 const DefaultHomeProof = 2 * time.Minute
+
+// DefaultHomeHold is how long the « owner at home » verdict of a ping-pong
+// holds (#144 after #168). The app reads through the hub about every half
+// minute and probes « at home » every 5 s, so since #143 a read that reaches
+// the relay from home is a short miss, not a habit. A minute covers two of
+// the app's reads and a dozen probes: a phone stuck reaching the relay from
+// home costs its owner one eviction a minute at most, not one per read as a
+// hold of half a minute would (#144's loop), and it leaves room for one
+// non-evicting look (DefaultOwnerLook) inside the hold. The owner who leaves
+// right after a ping-pong gets old data for at most that minute, then fresh
+// data on their next read, instead of the ~5 min 30 the box keeps their
+// session.
+const DefaultHomeHold = time.Minute
 
 // probeRoute is the one call a paused relay makes once its backoff has run
 // out (#158, #168): is the box free? The filter's state is one login and one
@@ -102,12 +121,13 @@ type Yield struct {
 	// announced is true between the INFO line that says the pause began and
 	// the one that says it ended (#158): one line each, not one per round.
 	announced bool
-	// tookAt is when an owner's command last took the box back; home is
-	// true once the owner's session took it again within DefaultHomeProof
-	// (#168): the phone is at home, the owner's reads stop taking the box
-	// until it is free again.
+	// tookAt is when an owner's command last took the box back; homeAt is
+	// when the owner's session took it again within DefaultHomeProof
+	// (#168): the phone was at home, and for DefaultHomeHold the owner's
+	// reads stop taking the box (homeLocked). Zero when there is no such
+	// verdict, or the box was free since.
 	tookAt time.Time
-	home   bool
+	homeAt time.Time
 }
 
 // NewYield returns a policy that yields to nobody until the agent sets it
@@ -142,8 +162,10 @@ func (y *Yield) AllowPreempt(holder string) bool {
 		y.log.Infof("agent: the box is in use by %s (the owner at home), the relay yields and pauses", holder)
 	}
 	y.announced = true
-	if !y.tookAt.IsZero() && y.now().Sub(y.tookAt) < DefaultHomeProof && !y.home {
-		y.home = true
+	if !y.tookAt.IsZero() && y.now().Sub(y.tookAt) < DefaultHomeProof && !y.homeLocked() {
+		// The take-back is spent: only a new one can arm the verdict again,
+		// not a later yield to a session the owner left open.
+		y.homeAt, y.tookAt = y.now(), time.Time{}
 		if y.log != nil {
 			y.log.Infof("agent: %s took the box again right after the relay took it back: the owner is at home, their reads through the hub are answered from the last read", holder)
 		}
@@ -192,14 +214,20 @@ func (y *Yield) takeBack(what string) (done func()) {
 }
 
 // readTakesBack reports whether an owner's read through the hub takes the
-// box back (#168): yes, unless the owner's phone showed it is at home.
+// box back (#168): yes, unless the owner's phone showed it is at home less
+// than DefaultHomeHold ago.
 func (y *Yield) readTakesBack() bool {
 	if y == nil {
 		return true
 	}
 	y.mu.Lock()
 	defer y.mu.Unlock()
-	return !y.home
+	return !y.homeLocked()
+}
+
+// homeLocked reports whether the « owner at home » verdict still holds.
+func (y *Yield) homeLocked() bool {
+	return !y.homeAt.IsZero() && y.now != nil && y.now().Sub(y.homeAt) < DefaultHomeHold
 }
 
 // probeDue reports whether the relay should ask the box whether it is free:
@@ -257,7 +285,7 @@ func (y *Yield) carryOn() {
 	if y.log != nil {
 		y.log.Infof("agent: the owner's session has left the box (%s), the relay carries on", y.holder)
 	}
-	y.until, y.holder, y.announced, y.home = time.Time{}, "", false, false
+	y.until, y.holder, y.announced, y.homeAt = time.Time{}, "", false, time.Time{}
 }
 
 // settled is called once the relay read the box again without meeting the
@@ -273,7 +301,7 @@ func (y *Yield) settled() {
 	if y.pausedLocked() {
 		return
 	}
-	y.home = false // the box is free: the owner is no longer on it
+	y.homeAt = time.Time{} // the box is free: the owner is no longer on it
 	if !y.announced {
 		return
 	}

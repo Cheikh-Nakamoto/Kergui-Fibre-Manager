@@ -276,8 +276,8 @@ func (a *Agent) execute(ctx context.Context, q *queuedCommand) outcome {
 	// is away, and it takes the box back from the session they left open,
 	// a read as much as a write. Unless the owner's phone took the box again
 	// right after such a command (it is at home after all, #144's ping-pong):
-	// then a read is answered from the last read (ownerRead), and only a
-	// write, which must apply, takes the box. Anyone else's command waits
+	// then, for DefaultHomeHold, a read is answered from the last read
+	// (ownerRead), and only a write, which must apply, takes the box. Anyone else's command waits
 	// while the owner is at home. The labels are the exception (#95): they
 	// never reach the box, and the owner's phone at home sends its renames
 	// through here too.
@@ -299,7 +299,7 @@ func (a *Agent) execute(ctx context.Context, q *queuedCommand) outcome {
 }
 
 // ownerRead answers a read the owner signed while their phone is known to be
-// at home (#144, #168). While the relay has
+// at home, less than DefaultHomeHold after it showed it (#144, #168). While the relay has
 // yielded the box to the owner's session it answers from its last read of
 // that route, dated, and leaves the box alone, unless it has no such read or
 // DefaultOwnerLook has run since it yielded: then it looks, with one login
