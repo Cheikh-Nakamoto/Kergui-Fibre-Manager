@@ -123,6 +123,18 @@ func AccountFrom(ctx context.Context) (usecase.Account, bool) {
 	return a, ok
 }
 
+// SessionAccount resolves the kgs_ session token a request may carry, for a
+// route that serves callers with and without one (the app's error reports,
+// issue #174): ok is false when there is none, or it is refused.
+func (h *Handler) SessionAccount(r *http.Request) (usecase.Account, bool) {
+	token := bearer(r)
+	if token == "" {
+		return usecase.Account{}, false
+	}
+	acc, err := h.Svc.Authenticate(r.Context(), token)
+	return acc, err == nil
+}
+
 func bearer(r *http.Request) string {
 	if after, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 		return strings.TrimSpace(after)

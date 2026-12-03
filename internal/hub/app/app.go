@@ -49,6 +49,7 @@ import (
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/backups"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/complaints"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/config"
+	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/diagnostics"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/hubkey"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/identity"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/inventory"
@@ -75,20 +76,21 @@ const outboxPollInterval = time.Second
 
 // App is a running hub minus its HTTP listener.
 type App struct {
-	pool       *pgxpool.Pool
-	bus        *events.Bus
-	health     *health.Checker
-	handler    http.Handler
-	log        *slog.Logger
-	relay      *relay.Module
-	inventory  *inventory.Module
-	alerts     *alerts.Module
-	licensing  *licensing.Module // nil when no signing key is configured
-	notifier   alertsdomain.Notifier
-	whatsapp   *whatsmeow.Notifier // nil unless KERGUI_HUB_NOTIFIER=whatsmeow
-	pusher     alertsdomain.Pusher
-	messages   *messages.Module
-	complaints *complaints.Module
+	pool        *pgxpool.Pool
+	bus         *events.Bus
+	health      *health.Checker
+	handler     http.Handler
+	log         *slog.Logger
+	relay       *relay.Module
+	inventory   *inventory.Module
+	alerts      *alerts.Module
+	licensing   *licensing.Module // nil when no signing key is configured
+	notifier    alertsdomain.Notifier
+	whatsapp    *whatsmeow.Notifier // nil unless KERGUI_HUB_NOTIFIER=whatsmeow
+	pusher      alertsdomain.Pusher
+	messages    *messages.Module
+	complaints  *complaints.Module
+	diagnostics *diagnostics.Module
 }
 
 // Option tunes an App. The only one so far is the clock, which the
@@ -186,6 +188,7 @@ func build(cfg config.Config, version string, pool *pgxpool.Pool, log *slog.Logg
 		{Name: "hub_releases", FS: releases.Migrations, Path: "migrations"},
 		{Name: "hub_complaints", FS: complaints.Migrations, Path: "migrations"},
 		{Name: "hub_backups", FS: backups.Migrations, Path: "migrations"},
+		{Name: "hub_diagnostics", FS: diagnostics.Migrations, Path: "migrations"},
 	}); err != nil {
 		return nil, fmt.Errorf("hub: migrations: %w", err)
 	}
@@ -451,6 +454,22 @@ func build(cfg config.Config, version string, pool *pgxpool.Pool, log *slog.Logg
 	})
 	member = append(member, backupsMod)
 
+	// The app's error reports (issue #174): sent before any sign-in, kept
+	// with their account when the app is signed in, grouped for the
+	// back-office's « Erreurs » page.
+	diagnosticsCfg := diagnostics.Config{Pool: pool, Audit: auditMod.EventLogger(), Logger: log, Now: o.now}
+	if licensingMod != nil {
+		diagnosticsCfg.Account = func(r *http.Request) string {
+			acc, ok := licensingMod.Handler.SessionAccount(r)
+			if !ok {
+				return ""
+			}
+			return string(acc.ID)
+		}
+	}
+	diagnosticsMod := diagnostics.New(diagnosticsCfg)
+	member = append(member, diagnosticsMod)
+
 	hc := health.New(health.Config{Version: version, DBPinger: pool})
 	h := routes(routeDeps{
 		cfg:    cfg,
@@ -465,12 +484,13 @@ func build(cfg config.Config, version string, pool *pgxpool.Pool, log *slog.Logg
 		// Behind the licensing session too: the customers' complaints.
 		licensingMore: []licensingRegistrar{complaintsMod},
 		releases:      releasesMod,
+		diagnostics:   diagnosticsMod,
 	})
 	hc.MarkReady()
 	return &App{
 		pool: pool, bus: bus, health: hc, handler: h, log: log,
 		relay: relayMod, inventory: inventoryMod, alerts: alertsMod, licensing: licensingMod, notifier: notifier, whatsapp: wa,
-		pusher: pusher, messages: messagesMod, complaints: complaintsMod,
+		pusher: pusher, messages: messagesMod, complaints: complaintsMod, diagnostics: diagnosticsMod,
 	}, nil
 }
 
@@ -703,6 +723,10 @@ func (a *App) Notifier() alertsdomain.Notifier { return a.notifier }
 // tests read what the console channel "pushed".
 func (a *App) Pusher() alertsdomain.Pusher { return a.pusher }
 
+// Diagnostics is the app's error reports module. The end-to-end tests run
+// its purge directly instead of waiting for the hour.
+func (a *App) Diagnostics() *diagnostics.Module { return a.diagnostics }
+
 // Run drives the background work until ctx ends: the kernel's outbox
 // dispatcher, the relay module's sweep of commands nobody picked up, and the
 // inventory's announcement of the alert windows that have closed.
@@ -721,6 +745,8 @@ func (a *App) Run(ctx context.Context) error {
 			"messages": a.messages.Run,
 			// The admins' WhatsApp summary of new complaints (issue #83).
 			"complaints": a.complaints.Run,
+			// The error reports past 90 days erased, hourly (issue #174).
+			"diagnostics": a.diagnostics.Run,
 		}
 		if a.licensing != nil {
 			runs["licensing"] = a.licensing.Run

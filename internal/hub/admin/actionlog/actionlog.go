@@ -91,6 +91,12 @@ const (
 	KindWhatsAppNumberIgnored auditdomain.AuditAction = "WHATSAPP_NUMBER_IGNORED"
 	KindOffTopicDeleted       auditdomain.AuditAction = "WHATSAPP_OFFTOPIC_DELETED"
 	KindComplaintNotForKergui auditdomain.AuditAction = "COMPLAINT_NOT_FOR_KERGUI"
+	// KindErrorGroupStatusSet is an app error group's status, title or note
+	// set from the « Erreurs » page (issue #174). KindErrorGroupRegressed is
+	// not an admin's gesture: a report of a fixed group from its fixed build
+	// or a later one sent it back to new. It has no actor.
+	KindErrorGroupStatusSet auditdomain.AuditAction = "ERROR_GROUP_STATUS_SET"
+	KindErrorGroupRegressed auditdomain.AuditAction = "ERROR_GROUP_REGRESSED"
 )
 
 // Kinds is every admin gesture kind: the log's read side shows these and
@@ -109,6 +115,7 @@ var Kinds = []auditdomain.AuditAction{
 	KindCatalogueEdited,
 	KindPassAdjusted, KindWaitingPassCancelled, KindWaitingPassBound,
 	KindOffTopicToComplaint, KindWhatsAppNumberIgnored, KindOffTopicDeleted, KindComplaintNotForKergui,
+	KindErrorGroupStatusSet, KindErrorGroupRegressed,
 }
 
 // IsKind reports whether s is an admin gesture kind.
@@ -138,6 +145,8 @@ const (
 	TargetCatalogue = "catalogue"
 	// TargetOffTopic is a WhatsApp message of « Hors Kergui » (issue #166).
 	TargetOffTopic = "offtopic"
+	// TargetErrorGroup is a group of the app's error reports (issue #174).
+	TargetErrorGroup = "error_group"
 )
 
 // Metadata keys the read side lifts out of the details.

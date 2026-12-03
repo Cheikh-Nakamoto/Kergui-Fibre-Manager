@@ -49,6 +49,9 @@ type routeDeps struct {
 	// releases is the website APK's updates (issue #71): CI's declaration
 	// with its own token and the app's anonymous check, so no kernel JWT.
 	releases publicRegistrar
+	// diagnostics is the app's error reports (issue #174): sent before any
+	// sign-in, so no kernel JWT either.
+	diagnostics publicRegistrar
 }
 
 // licensingRegistrar is a module's surface behind the licensing session
@@ -82,6 +85,11 @@ const (
 	// hours, but many share one address behind a carrier's NAT.
 	releasesRate  = 1
 	releasesBurst = 20
+	// Error report budget per client IP: a phone reports only a blocking
+	// failure, at most 20 a day (the module's own cap), but many share one
+	// address behind a carrier's NAT.
+	diagnosticsRate  = 1
+	diagnosticsBurst = 20
 )
 
 // routes splits the API in two muxes. The kernel's handlers read the caller
@@ -150,6 +158,14 @@ func routes(d routeDeps) http.Handler {
 		d.releases.RegisterPublicRoutes(releasesMux)
 		releasesLimiter := ratelimit.Middleware(ratelimit.New(releasesRate, releasesBurst), clientIP(d.cfg.TrustCloudflare, d.cfg.ClientIPHeader))
 		root.Handle("/releases/v1/", releasesLimiter(releasesMux))
+	}
+	if d.diagnostics != nil {
+		// Its own budget too: a household failing to connect its box must
+		// not eat the update check's, nor the sign-in's.
+		diagnosticsMux := http.NewServeMux()
+		d.diagnostics.RegisterPublicRoutes(diagnosticsMux)
+		diagnosticsLimiter := ratelimit.Middleware(ratelimit.New(diagnosticsRate, diagnosticsBurst), clientIP(d.cfg.TrustCloudflare, d.cfg.ClientIPHeader))
+		root.Handle("/diagnostics/v1/", diagnosticsLimiter(diagnosticsMux))
 	}
 	return deliveryhttp.ApplyGlobalMiddlewares(root, d.log)
 }

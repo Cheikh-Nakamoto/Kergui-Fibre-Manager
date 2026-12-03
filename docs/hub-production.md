@@ -443,6 +443,71 @@ command the owner signed (`POST /api/labels` on `POST router/commands`, issue
 #95; RFC-005 « The household's names through the relay »). The backup keeps
 carrying them to the household's phones, as before.
 
+## The app's error reports (issue #174)
+
+When a household cannot connect its box, the app reports each blocking
+failure on its own (#175), before any sign-in: the « Connecter ma box »
+screen comes first. No environment variable; the module is
+`internal/hub/diagnostics`, its tables `hub_error_groups` and
+`hub_error_reports`.
+
+| Route | Who | Body / answer |
+|---|---|---|
+| `POST /diagnostics/v1/reports` | the app, no account needed | a report (below) → 202 `{"id": "<report>", "group": "<group>"}` |
+| `GET /api/v1/admin/diagnostics/groups?status=` | platform administrators | `{"groups": [group]}`, last seen first (500 at most); `status` one of `new`, `fixing`, `fixed`, `ignored`, or none for all |
+| `GET /api/v1/admin/diagnostics/groups/{id}` | platform administrators | `{"group": group, "reports": [report]}`: its last 50 reports, newest first, journal included |
+| `POST /api/v1/admin/diagnostics/groups/{id}/status` | platform administrators | `{status, fixedInBuild?, note?, title?}` → the group. `fixed` needs `fixedInBuild > 0` (only read with `fixed`); an absent `note` or `title` is kept, an empty `title` goes back to « stage · code » |
+
+The report the app sends (96 KiB at most):
+
+```json
+{
+  "installationId": "the app's random id, as for /releases/v1/check: 8 to 64 of A-Z a-z 0-9 - _",
+  "occurredAt": "2026-12-03T10:15:00Z",
+  "stage": "permission|reach|tls|login|first_password|setup|session|boot|crash_js|crash_native",
+  "code": "LOCAL_NETWORK_DENIED",
+  "message": "what the screen showed, 300 characters at most, may be empty",
+  "app": { "version": "0.3.7", "build": 38, "channel": "play|website|dev" },
+  "device": { "platform": "android|ios", "os": "14", "manufacturer": "OPPO", "model": "CPH2307", "locale": "fr-SN" },
+  "context": { "any": "JSON object, 8 KiB at most, may be absent" },
+  "journal": "text; past 64 KiB the hub keeps the most recent end"
+}
+```
+
+`code` is 1 to 64 of `A-Z 0-9 _ . : -`; `app.version` 1 to 32 of
+`0-9 A-Z a-z . _ + -`; `app.build` 1 and up; each `device` text other than
+the platform is optional, 64 characters at most. Unknown fields are ignored.
+
+- **Account:** with the app's licensing session (`Authorization: Bearer
+  kgs_…`, as on `/licensing/v1/*`) the report keeps its `account_id`. No
+  session, or a refused one, is not an error: the report is kept without.
+  Deleting the account leaves its reports without one.
+- **Errors:** 400 `REPORT_INVALID` (a field missing or out of bounds, a body
+  that is not JSON or over 96 KiB; the message names the field), 429
+  `REPORT_RATE_LIMITED` (the installation's 21st report in 24 hours), 429
+  `{"error": "rate_limit_exceeded"}` from the route's own budget per
+  address (1 per second, bursts of 20, like `/releases/v1`). The back-office
+  routes answer 400 `ERROR_GROUP_INVALID` and 404 `ERROR_GROUP_NOT_FOUND`.
+- **Scrubbing,** on receipt, whatever the app already did, in the message,
+  the journal and every text of the context (its keys included): a MAC
+  keeps its maker (`AA:BB:CC:xx:xx:xx`), a phone number its country code
+  and last two digits (`+221••••67`; E.164 and Senegal's nine digits), and
+  the value of `password=`, `pwd=`, `pass=`, `token=`, `secret=` (also as a
+  key's suffix: `newPassword=`, `access_token=`), of the same keys in JSON
+  (`"password": "…"`) and of `Bearer …` becomes `***`. A context key named
+  so has its whole value masked.
+- **Groups:** one per platform, stage and code. A group keeps its title
+  (« stage · code » by default), status, the build that fixes it, a note,
+  when it was first and last seen, the lowest and highest build seen and
+  every report ever received (`reports`); `reports24h` and `phones` (the
+  distinct installations) are counted when read, on the reports kept. A
+  group `fixed` in build N reported again from build N or later is `new`
+  again (`ERROR_GROUP_REGRESSED` in the action log, without an actor); an
+  `ignored` group stays ignored. Each admin change is `ERROR_GROUP_STATUS_SET`.
+- **Retention:** reports are erased after 90 days, at the hub's start and
+  then hourly; the groups stay, with their counts. The log says when and
+  how many (`diagnostics: old error reports erased`, `before`, `reports`).
+
 ## Key rotation
 
 After each change below: Dokploy → the application → Deploy, then check
