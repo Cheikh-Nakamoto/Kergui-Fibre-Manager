@@ -56,7 +56,8 @@ modèle, un code d'erreur.
 
 **Partager :** un bouton remet les lignes affichées au partage du système
 (e-mail, WhatsApp). C'est ce qu'on demandera à un foyer d'envoyer, à la place
-d'une capture d'écran de message d'erreur.
+d'une capture d'écran de message d'erreur. Depuis #175, la fin du journal
+part aussi, nettoyée, avec chaque rapport d'erreur (plus bas).
 
 ### Pour le développeur
 
@@ -70,3 +71,94 @@ d'une capture d'écran de message d'erreur.
   accéder comme n'importe quel autre appel.
 - Le niveau arrive tel que le logger l'écrit (`INFO`, `WARN`…) : l'app le met
   en minuscules à l'affichage, comme le tableau de bord le fait déjà.
+
+## Rapports d'erreur
+
+Depuis #175 (parent #173, contrat hub #174), l'app n'attend plus qu'un
+foyer pense à partager son journal : chaque échec bloquant envoie de
+lui-même un rapport au hub (`POST /diagnostics/v1/reports`, voir
+[hub-production.md](../hub-production.md#the-apps-error-reports-issue-174)),
+sans rien demander, avant tout compte. Le propriétaire lit les groupes dans
+le back-office.
+
+### Quand
+
+| Où | Étape | Code |
+|---|---|---|
+| « Connecter ma box », réseau local refusé (Android 17) | `permission` | `LOCAL_NETWORK_DENIED` |
+| aucune adresse ne répond | `reach` | `BOX_UNREACHABLE` |
+| une adresse répond sans être une box reconnue | `reach` | `BOX_NOT_RECOGNISED` |
+| « Non » à « C'est bien votre box ? » | `tls` | `TLS_REFUSED` |
+| identifiant ou mot de passe refusé | `login` | `AUTH_FAILED` |
+| nouveau mot de passe refusé (box neuve) | `first_password` | le code du cœur (`PASSWORD_REJECTED`, `WEAK_PASSWORD`…) |
+| échec après la connexion (`setupMACFilter`, `connected`) | `setup` | le code du cœur, `HTTP_<statut>` ou `UNKNOWN` |
+| tout autre abandon | `reach` ou `login` | idem |
+| connectée, à la maison : la box refuse le mot de passe enregistré | `session` | `AUTH_FAILED` |
+| connectée, à la maison : 3 lectures de suite sans réponse, téléphone sur Wi-Fi | `session` | `BOX_UNREACHABLE` |
+| le cœur ne démarre pas (`bootError`) | `boot` | `BOOT_FAILED` |
+| erreur JavaScript fatale (`ErrorUtils`) | `crash_js` | `JS_FATAL` |
+| un écran plante en se dessinant (`ErrorBoundary` de `_layout.tsx`) | `crash_js` | `RENDER_ERROR` |
+
+Une seule fois par tentative de connexion. Les échecs de session viennent
+des lectures locales déjà faites (`readBox` dans `features/queries.ts`) :
+rien n'est lu en plus, et le chemin du relais n'y passe jamais.
+
+### Ce qu'il contient, ce qu'il ne contient jamais
+
+L'étape, le code, la phrase affichée ; version, build et canal (`play`,
+`website`, `dev`) ; plateforme, version de l'OS, fabricant, modèle, langue
+(`Platform.constants`, `expo-localization`) ; le type de réseau
+(`KerguiCore.networkKind`, ajouté au module natif existant : wifi,
+cellular, ethernet, other, none ; `unknown` sur iPhone) et l'autorisation
+de réseau local ; pour la connexion : adresse par défaut ou tapée, adresses
+essayées et ce qu'elles ont fait, http ou https, durée, modèle et
+adaptateur reconnus, identifiant réduit à `user`, `admin` ou `autre` ; la
+fin du journal (64 Kio) ; la pile d'un plantage. L'identifiant
+d'installation est celui de la mise à jour (`kergui.installationId`,
+`src/lib/installation.ts`) ; avec un compte, la session licensing part dans
+l'en-tête, comme sur `/licensing/v1/*`.
+
+Le nettoyage (`src/diagnostics/scrub.ts`, mêmes motifs que
+`internal/hub/diagnostics/scrub.go`) a lieu **avant** la mise en file : le
+mot de passe tapé (et le nouveau, pour une box neuve) est retiré partout,
+tel quel, échappé en JSON ou encodé en URL ; une MAC garde ses 3 premiers
+octets (`AA:BB:CC:xx:xx:xx`) ; un numéro de téléphone devient `+221••••67` ;
+`password=`, `token=`, `"pwd": "…"`, `Bearer …` sont masqués.
+
+### La file, les doublons, l'interrupteur
+
+- Un fichier dans le dossier de l'app (`kergui-error-reports.json`,
+  `expo-file-system`, `Paths.document`) : 10 rapports au plus, le plus
+  ancien jeté au-delà. Vidée après chaque rapport, au lancement et au
+  retour au premier plan (`_layout.tsx`). Un 400 ou un 429
+  `REPORT_RATE_LIMITED` retire le rapport ; pas d'Internet, un 5xx ou le
+  429 du limiteur par adresse le gardent.
+- Un plantage est écrit sur disque, synchrone, avant le gestionnaire
+  précédent de React Native : s'il tue l'app, le lancement suivant l'envoie.
+- Une même étape et un même code partent au plus une fois par heure.
+- Rien n'est collecté ni gardé sans hub (`config.hubUrl` vide : CI,
+  Maestro), en démo, ou interrupteur coupé. Réglages › « Envoyer les
+  rapports d'erreur », activé par défaut ; le couper vide la file.
+- Sous l'erreur, une ligne discrète : « Rapport envoyé à l'équipe
+  Kergui. » ou « Rapport prêt : il partira dès qu'Internet revient. »
+  (`ui/ReportLine.tsx`, prop `reported` d'`ErrorText`) : sur « Connecter ma
+  box », le nouveau mot de passe, l'accueil (moteur arrêté) et l'écran de
+  plantage. Jamais en démo.
+
+### Pour le développeur
+
+- `src/diagnostics/index.ts` : `reportFailure({ stage, code, message,
+  error?, context?, secrets? })` résout `'sent'`, `'queued'` ou `null` (rien
+  collecté) ; `reportCrash` (même chose, écrit sur disque avant de rendre
+  la main) ; `flushReports()` ; `reportsEnabled()` / `setReportsEnabled(on)` ;
+  `installCrashHandler()` ; `sessionWatch` (les lectures locales).
+- `reportedGroups()` rend les groupes que le hub a renvoyés, `{ group, id,
+  stage, code, build, at }` (le build qui a rencontré l'erreur, la date de
+  l'envoi), les plus anciens d'abord (50 au plus), gardés dans le même
+  fichier, même interrupteur coupé : c'est ce que #177 (« corrigé dans cette
+  mise à jour ») comparera aux groupes que le hub dit corrigés.
+- Les règles sont dans `reports.ts` (`createDiagnostics`, le monde passé en
+  paramètre) ; tests : `diagnostics.test.ts`, `diagnosticsScrub.test.ts`,
+  `diagnosticsSession.test.ts`, `errorReports.test.tsx` (« Connecter ma
+  box », hub simulé), `crashReports.test.tsx` ; Maestro :
+  `.maestro/error-reports-steps.yaml`.

@@ -21,6 +21,7 @@ import { pushToken } from '../alerts/push';
 import { useInboxFeed } from '../alerts/inboxFeed';
 import { queryRetry } from '../features/retry';
 import { useAlertTaps } from '../alerts/taps';
+import { flushReports, installCrashHandler } from '../diagnostics';
 import { askLocalNetwork } from '../lib/localNetwork';
 import { useAccount } from '../licensing/account';
 import { useEntitlement } from '../licensing/entitlement';
@@ -32,6 +33,14 @@ import { HeaderBackground } from '../ui/HeaderBackground';
 import { KerguiLogo } from '../ui/KerguiLogo';
 import { DevicesSkeleton } from '../ui/Skeleton';
 import { useSelfUpdate } from '../update/useSelfUpdate';
+
+// A fatal JavaScript error reports itself (#175), written to disk before
+// React Native's own handler closes the app: the next launch sends it.
+installCrashHandler();
+
+// A screen that crashed while drawing shows « Kergui a rencontré un
+// problème · Relancer », and reports itself the same way (#175).
+export { CrashScreen as ErrorBoundary } from '../ui/CrashScreen';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -98,6 +107,17 @@ export default function RootLayout() {
     });
     return () => sub.remove();
   }, [ready, accountReady, session]);
+
+  // The error reports waiting for Internet (#175) go at launch and on every
+  // return to the front; the demo and a build without a hub send nothing.
+  useEffect(() => {
+    if (!ready) return;
+    void flushReports();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void flushReports();
+    });
+    return () => sub.remove();
+  }, [ready]);
 
   // React Query knows nothing about an app leaving the screen: on a phone it
   // kept polling the box every 30 s in the background, waking the Wi-Fi radio

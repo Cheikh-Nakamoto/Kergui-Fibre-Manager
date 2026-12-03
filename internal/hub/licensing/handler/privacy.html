@@ -23,7 +23,7 @@ a{color:#0b6bcb}
 <body>
 <main>
 <h1>Politique de confidentialité de Kergui</h1>
-<p class="date">Dernière mise à jour : 24 novembre 2026</p>
+<p class="date">Dernière mise à jour : 3 décembre 2026</p>
 <p class="date">Éditeur : Kergui. Contact : <a href="mailto:feppdougou@gmail.com">feppdougou@gmail.com</a></p>
 
 <p>Kergui est une application Android qui vous permet de gérer votre box fibre depuis votre téléphone : voir les appareils connectés, les bloquer ou leur couper l'accès au Wi-Fi, suivre leur consommation, gérer vos réseaux Wi-Fi et être alerté quand un nouvel appareil se connecte. Cette page explique quelles données l'application et le serveur Kergui (le « hub ») traitent, pourquoi, et comment les supprimer.</p>
@@ -31,9 +31,10 @@ a{color:#0b6bcb}
 <div class="summary">
 <p><strong>En bref</strong></p>
 <ul>
-<li>Les informations de votre box (appareils, adresses MAC, noms, consommation, réglages) restent <strong>sur votre téléphone</strong>, sauf la sauvegarde du foyer si vous avez un compte (section 3) et ce qu'envoie un relais si vous en activez un (section 4). L'application parle directement à votre box, sur votre Wi-Fi.</li>
+<li>Les informations de votre box (appareils, adresses MAC, noms, consommation, réglages) restent <strong>sur votre téléphone</strong>, sauf la sauvegarde du foyer si vous avez un compte (section 3), ce qu'envoie un relais si vous en activez un (section 4) et ce que contient, nettoyé, un rapport d'erreur (section 5). L'application parle directement à votre box, sur votre Wi-Fi.</li>
 <li>Le mot de passe de votre box est <strong>chiffré</strong> sur le téléphone et n'est jamais envoyé ailleurs qu'à votre box.</li>
 <li>Un <strong>relais</strong> (facultatif) laissé à la maison envoie au hub la liste des appareils de la box, pour le contrôle à distance (section 4). Il n'est activé qu'après votre accord.</li>
+<li>Quand la connexion à votre box échoue, l'application envoie à l'équipe Kergui un <strong>rapport d'erreur</strong>, sans votre mot de passe (section 5). Vous pouvez le couper dans les Réglages.</li>
 <li>Le <strong>compte Kergui est facultatif</strong>. Si vous le créez, le hub connaît votre <strong>numéro de téléphone</strong> (vérifié par un code WhatsApp), le numéro de série de votre box et les droits de votre compte, et garde une sauvegarde des noms et de la consommation de vos appareils pour votre foyer.</li>
 <li>Vous pouvez <strong>supprimer votre compte depuis l'application</strong> : Réglages, puis Compte, puis « Supprimer mon compte ».</li>
 <li>Pas de publicité, pas de mesure d'audience, pas de pistage, aucune revente de données.</li>
@@ -47,9 +48,9 @@ a{color:#0b6bcb}
 <li><strong>Appareils de votre réseau</strong> : adresse MAC, adresse IP, nom d'hôte, fabricant déduit de l'adresse MAC, réseau Wi-Fi utilisé, et les noms que vous leur donnez.</li>
 <li><strong>Consommation par appareil</strong> : mesurée par l'application à partir des compteurs de la box, pendant qu'elle tourne, et conservée mois par mois sur le téléphone.</li>
 <li><strong>Vos réglages</strong> : appareils bloqués ou privés de Wi-Fi, rejet automatique des appareils non autorisés et liste des appareils autorisés, alertes activées ou non, liste des appareils déjà vus.</li>
-<li><strong>Journal technique</strong> : les dernières demandes faites à la box et ses réponses, gardées en mémoire et effacées à la fermeture de l'application. Il ne quitte le téléphone que si vous appuyez vous-même sur « Partager » pour l'envoyer à quelqu'un.</li>
+<li><strong>Journal technique</strong> : les dernières demandes faites à la box et ses réponses, gardées en mémoire et effacées à la fermeture de l'application. Il quitte le téléphone quand vous appuyez vous-même sur « Partager » pour l'envoyer à quelqu'un, et sa fin, nettoyée, part avec un rapport d'erreur (section 5).</li>
 </ul>
-<p>Ces données ne sont pas sauvegardées dans le cloud du téléphone (la sauvegarde Android de l'application est désactivée) ; seule la sauvegarde du foyer décrite à la section 3 part vers le hub, si vous êtes connecté à un compte Kergui. Elles sont effacées quand vous désinstallez l'application, ou quand vous effacez ses données dans les réglages du téléphone. « Changer de box » dans les Réglages oublie la box en cours.</p>
+<p>Ces données ne sont pas sauvegardées dans le cloud du téléphone (la sauvegarde Android de l'application est désactivée) ; seule la sauvegarde du foyer décrite à la section 3 part vers le hub, si vous êtes connecté à un compte Kergui, avec ce qu'un rapport d'erreur en contient (section 5). Elles sont effacées quand vous désinstallez l'application, ou quand vous effacez ses données dans les réglages du téléphone. « Changer de box » dans les Réglages oublie la box en cours.</p>
 <p>Le <strong>mode démo</strong> utilise une box simulée à l'intérieur de l'application : il n'envoie rien et ne lit aucune box réelle.</p>
 
 <h2>2. Notifications</h2>
@@ -87,23 +88,40 @@ a{color:#0b6bcb}
 <p>Le <strong>mot de passe de la box</strong> n'est jamais envoyé en clair : il arrive chiffré du téléphone du propriétaire, pour le seul relais, et reste dans le coffre du relais. La position du téléphone n'est jamais lue ni envoyée : sur un téléphone relais, Android demande l'autorisation de position (pendant l'utilisation seulement, jamais en arrière-plan) uniquement pour donner le nom du Wi-Fi ; si vous la refusez, le relais fonctionne et vérifie seulement le certificat de la box. La caméra sert seulement à lire le QR code du propriétaire ; aucune image n'est gardée ni envoyée.</p>
 <h3>Notification permanente et arrêt</h3>
 <p>Sur un téléphone, le relais tourne en <strong>service de premier plan</strong>, même quand l'application est fermée : Android affiche une <strong>notification permanente « Relais Kergui »</strong> tant qu'il fonctionne. Pour l'arrêter : « Arrêter » dans la notification, « Arrêter le relais » sur l'écran du relais, ou l'interrupteur « Ce téléphone sert de relais » dans Réglages, puis « Plus de fonctionnalités ». Une fois arrêté, il n'envoie plus rien.</p>
-<p>Le hub garde, pour le foyer, seulement le dernier instantané de chaque sorte (le nouveau remplace l'ancien), et efface les relais, leurs instantanés et le foyer quand le compte est supprimé (section 7). Le <strong>mode démo</strong> simule le relais dans l'application et n'envoie rien.</p>
+<p>Le hub garde, pour le foyer, seulement le dernier instantané de chaque sorte (le nouveau remplace l'ancien), et efface les relais, leurs instantanés et le foyer quand le compte est supprimé (section 8). Le <strong>mode démo</strong> simule le relais dans l'application et n'envoie rien.</p>
 
-<h2>5. Ce que nous ne faisons pas</h2>
+<h2 id="rapports">5. Rapports d'erreur</h2>
+<p>Quand la connexion à la box échoue (box introuvable, certificat refusé, identifiant refusé, nouveau mot de passe refusé), quand la box ne répond plus ou refuse le mot de passe enregistré, quand le moteur de l'application ne démarre pas ou quand l'application plante, elle envoie au hub un <strong>rapport d'erreur</strong>, sans rien vous demander. Il sert à comprendre pourquoi des foyers n'arrivent pas à utiliser leur box, et à le corriger. Aucun compte n'est nécessaire.</p>
+<h3>Ce que contient un rapport</h3>
 <ul>
-<li>Aucune publicité, aucun outil de mesure d'audience ou de suivi, aucun identifiant publicitaire.</li>
+<li><strong>Ce qui s'est passé</strong> : l'étape (connexion à la box, certificat, identifiant…), un code d'erreur, et la phrase affichée à l'écran.</li>
+<li><strong>L'application</strong> : sa version, son numéro de build, et d'où elle vient (Play Store ou site Kergui).</li>
+<li><strong>Le téléphone</strong> : système et version, fabricant, modèle, langue ; le type de réseau (Wi-Fi, données mobiles, aucun) et l'état de l'autorisation d'accès au réseau local.</li>
+<li><strong>La box</strong> : adresse par défaut ou tapée à la main, les adresses essayées (http ou https), le modèle et l'adaptateur reconnus, et l'identifiant réduit à « user », « admin » ou « autre ».</li>
+<li><strong>La fin du journal technique</strong> (64 Kio au plus), nettoyée comme ci-dessous ; pour un plantage, la pile d'appels de l'application.</li>
+<li>Un <strong>identifiant d'installation</strong> tiré au hasard, qui ne vous désigne pas ; si vous êtes connecté à un compte Kergui, la session du compte, pour rattacher le rapport à votre compte.</li>
+</ul>
+<h3>Ce qui n'y est jamais</h3>
+<p>Le rapport est nettoyé sur le téléphone, avant même d'être gardé, puis à nouveau par le hub : <strong>jamais le mot de passe</strong> que vous avez tapé ni celui de la box, jamais une adresse MAC entière (seuls ses <strong>3 premiers octets</strong> sont gardés, ils désignent le fabricant de l'appareil), jamais un numéro de téléphone (seuls l'indicatif du pays et les deux derniers chiffres restent). Les valeurs nommées comme un secret (mot de passe, jeton) sont masquées.</p>
+<h3>Envoi, conservation et arrêt</h3>
+<p>Le rapport est d'abord gardé sur le téléphone (10 au plus), puis envoyé ; sans Internet, il part dès qu'Internet revient. Une même erreur part au plus une fois par heure. Le hub efface les rapports au bout de <strong>90 jours</strong> ; il garde seulement, pour chaque sorte d'erreur, combien de fois elle est arrivée. Pour arrêter : dans l'application, <strong>Réglages</strong>, interrupteur <strong>« Envoyer les rapports d'erreur »</strong> ; le couper efface aussi les rapports qui attendaient sur le téléphone, et plus rien n'est gardé ni envoyé. <strong>Le mode démo</strong> n'envoie aucun rapport.</p>
+
+<h2>6. Ce que nous ne faisons pas</h2>
+<ul>
+<li>Aucune publicité, aucun outil de mesure d'audience ou de suivi, aucun identifiant publicitaire. Les rapports d'erreur (section 5) ne servent qu'à corriger l'application.</li>
 <li>Aucune vente, location ou cession de vos données. Elles ne sont partagées avec personne, en dehors de l'acheminement des messages WhatsApp décrit plus haut.</li>
 <li>Pas d'accès à vos contacts, à vos photos ou à vos fichiers. Votre position n'est jamais lue : l'autorisation de position n'est demandée que sur un téléphone relais, pour le nom du Wi-Fi (section 4).</li>
 </ul>
 
-<h2>6. Sécurité et conservation</h2>
+<h2>7. Sécurité et conservation</h2>
 <ul>
 <li>Les échanges avec le hub sont chiffrés (HTTPS). Les échanges avec votre box restent sur votre réseau local.</li>
 <li>Les données du téléphone sont conservées jusqu'à la désinstallation de l'application ou l'effacement de ses données.</li>
 <li>Le compte et les données qui lui sont liées sont conservés tant que le compte existe, et supprimés dès que vous supprimez le compte (section suivante).</li>
+<li>Les rapports d'erreur sont effacés du hub au bout de 90 jours (section 5).</li>
 </ul>
 
-<h2 id="suppression">7. Vos droits et la suppression du compte</h2>
+<h2 id="suppression">8. Vos droits et la suppression du compte</h2>
 <h3>Supprimer votre compte depuis l'application</h3>
 <p>Dans l'application, ouvrez <strong>Réglages</strong>, puis <strong>Compte</strong>, puis touchez <strong>« Supprimer mon compte »</strong>. Confirmez une première fois, puis tapez le mot <strong>SUPPRIMER</strong> pour valider. La suppression est immédiate et définitive. Le hub efface :</p>
 <ul>
@@ -113,18 +131,19 @@ a{color:#0b6bcb}
 <li>les téléphones déclarés comme les vôtres sur votre box ;</li>
 <li>votre foyer, si personne d'autre n'en est membre : sa sauvegarde et ses versions précédentes, ses relais, la liste des appareils vus et tout ce que le hub garde pour lui.</li>
 </ul>
+<p>Les rapports d'erreur déjà envoyés ne sont plus rattachés à aucun compte, et sont effacés au bout de 90 jours comme les autres.</p>
 <p>Si d'<strong>autres membres</strong> sont dans votre foyer, le foyer et sa sauvegarde leur restent : seul votre compte en sort. Ensuite, l'application efface de votre téléphone le compte, les sessions, la box enregistrée et les données en cache, et revient à l'écran d'accueil.</p>
 <h3>Sans l'application</h3>
 <p>Vous pouvez aussi demander l'accès à vos données, leur rectification ou la suppression de votre compte Kergui en écrivant à <a href="mailto:feppdougou@gmail.com">feppdougou@gmail.com</a>, en indiquant le numéro de téléphone du compte ; nous vous demanderons de confirmer la demande depuis ce numéro, puis le compte est supprimé de la même façon sous 30 jours. Pour effacer les données gardées sur le téléphone, désinstallez l'application.</p>
 <p>Vous disposez de ces droits au titre de la loi sénégalaise n° 2008-12 sur la protection des données à caractère personnel. Vous pouvez aussi saisir la Commission de Protection des Données Personnelles (CDP).</p>
 
-<h2>8. Public</h2>
+<h2>9. Public</h2>
 <p>Kergui s'adresse aux adultes qui gèrent la box de leur foyer. L'application n'est pas destinée aux enfants.</p>
 
-<h2>9. Modifications</h2>
+<h2>10. Modifications</h2>
 <p>Si cette politique change, la nouvelle version est publiée sur cette page avec sa date. Un changement important est signalé dans les notes de version de l'application.</p>
 
-<h2>10. Contact</h2>
+<h2>11. Contact</h2>
 <p>Pour toute question sur vos données : <a href="mailto:feppdougou@gmail.com">feppdougou@gmail.com</a>.</p>
 </main>
 </body>

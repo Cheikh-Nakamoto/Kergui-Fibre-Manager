@@ -253,6 +253,8 @@ export type ReleaseUpdate = {
 };
 export type ReleaseCheck = { update: ReleaseUpdate | null; minimumBuild: number; required: boolean };
 export type ReleaseCheckRequest = { platform: 'android'; channel: 'website'; build: number; installationId: string };
+/** POST /diagnostics/v1/reports (#174): the report's id and its group on the hub. */
+export type ErrorReportAnswer = { id: string; group: string };
 
 /**
  * A complaint (issue #82, internal/hub/complaints): a household tells Kergui
@@ -575,5 +577,13 @@ export function createHubClient(opts: HubClientOptions) {
     // Self-update of the website APK (#74): public, no session; the
     // installation id is random, tied to no account.
     checkRelease: (req: ReleaseCheckRequest) => call<ReleaseCheck>('POST', '/releases/v1/check', req, false),
+
+    // The app's error reports (#175, internal/hub/diagnostics): no account
+    // needed; with one, the session goes along so the hub ties the report
+    // to it, as on the licensing routes. A refused session is not an error.
+    sendErrorReport: (report: object) => {
+      const s = opts.session();
+      return call<ErrorReportAnswer>('POST', '/diagnostics/v1/reports', report, s ? s : false);
+    },
   };
 }

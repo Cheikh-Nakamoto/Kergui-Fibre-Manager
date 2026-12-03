@@ -1,9 +1,10 @@
 import { Redirect, router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Button, HelperText, Text } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { reportFailure, type ReportOutcome } from '../diagnostics';
 import { errorMessage, t } from '../i18n';
 import { useSession } from '../session/store';
 import { ErrorText } from '../ui/ErrorText';
@@ -19,6 +20,20 @@ export default function Welcome() {
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  // The core that did not start reports itself (#175), once an hour at most.
+  const [reported, setReported] = useState<ReportOutcome | null>(null);
+  useEffect(() => {
+    if (!bootError) return;
+    let live = true;
+    reportFailure({ stage: 'boot', code: 'BOOT_FAILED', message: t('welcome.bootError'), error: bootError })
+      .then((o) => {
+        if (live) setReported(o);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [bootError]);
 
   if (session) return <Redirect href="/devices" />;
 
@@ -48,7 +63,7 @@ export default function Welcome() {
         <Muted variant="bodyLarge" style={styles.subtitle}>
           {t('welcome.subtitle')}
         </Muted>
-        {bootError ? <ErrorText message={t('welcome.bootError')} /> : null}
+        {bootError ? <ErrorText message={t('welcome.bootError')} reported={reported} /> : null}
       </View>
       <View style={styles.actions}>
         <Button mode="contained" onPress={() => router.push('/connect')} disabled={!!bootError} testID="welcome-connect">

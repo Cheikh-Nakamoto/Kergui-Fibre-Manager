@@ -28,3 +28,16 @@ export async function askLocalNetwork(): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * The permission as it stands, without asking (#175, the error reports):
+ * not_needed on a phone that does not ask for it.
+ */
+export async function localNetworkState(): Promise<'granted' | 'denied' | 'not_needed' | 'unknown'> {
+  if (!needsLocalNetwork()) return 'not_needed';
+  try {
+    return (await PermissionsAndroid.check(LOCAL_NETWORK)) ? 'granted' : 'denied';
+  } catch {
+    return 'unknown';
+  }
+}

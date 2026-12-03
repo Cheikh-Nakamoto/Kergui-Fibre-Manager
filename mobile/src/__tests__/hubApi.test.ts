@@ -76,8 +76,8 @@ test('the client has no payment route (RFC-006, decision of 2026-11-21)', () => 
   // and the household's device approvals (#58) and owner's phones (#87), and the website APK's
   // update check (#74), and the household's complaints and their thread
   // (#84; « paiement » there is a category to report, not a payment), and
-  // the household's Kergui backups (#89), the account's deletion (#37): not
-  // payment.
+  // the household's Kergui backups (#89), the account's deletion (#37), the
+  // app's error reports (#175): not payment.
   expect(Object.keys(c).sort()).toEqual([
     'agents',
     'approveDevice',
@@ -122,6 +122,7 @@ test('the client has no payment route (RFC-006, decision of 2026-11-21)', () => 
     'routerCommand',
     'routerDevices',
     'routerSnapshot',
+    'sendErrorReport',
     'signOut',
     'signOutHub',
     'subscriptions',
@@ -133,6 +134,24 @@ test('the client has no payment route (RFC-006, decision of 2026-11-21)', () => 
     'whatsappOptIn',
     'withdrawApproval',
   ]);
+});
+
+test('an error report (#175) goes to /diagnostics/v1, with the session when signed in, without one otherwise', async () => {
+  const report = { installationId: 'install-1234', stage: 'reach', code: 'BOX_UNREACHABLE' };
+  const signedIn = fakeFetch(202, { id: 'r1', group: 'g1' });
+  expect(await client(signedIn.fn).sendErrorReport(report)).toEqual({ id: 'r1', group: 'g1' });
+  expect(signedIn.calls[0].url).toBe('https://hub.test/diagnostics/v1/reports');
+  expect(signedIn.calls[0].init.method).toBe('POST');
+  expect(JSON.parse(String(signedIn.calls[0].init.body))).toEqual(report);
+  expect((signedIn.calls[0].init.headers as Record<string, string>).Authorization).toBe('Bearer kgs_abc');
+
+  const signedOut = fakeFetch(202, { id: 'r2', group: 'g1' });
+  await client(signedOut.fn, null).sendErrorReport(report);
+  expect((signedOut.calls[0].init.headers as Record<string, string>).Authorization).toBeUndefined();
+
+  // The installation's quota: the hub's code, so the queue drops it.
+  const limited = fakeFetch(429, { error: { code: 'REPORT_RATE_LIMITED', message: 'too many' } });
+  await expect(client(limited.fn).sendErrorReport(report)).rejects.toMatchObject({ status: 429, code: 'REPORT_RATE_LIMITED' });
 });
 
 test('the alerts routes of the household (issue #49), with the kernel token', async () => {

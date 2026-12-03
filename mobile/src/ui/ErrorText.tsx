@@ -1,7 +1,9 @@
 import { View } from 'react-native';
 import { HelperText } from 'react-native-paper';
 
+import type { ReportOutcome } from '../diagnostics/reports';
 import { t } from '../i18n';
+import { ReportLine } from './ReportLine';
 import { ReportProblem } from './ReportProblem';
 
 type Props = {
@@ -13,6 +15,8 @@ type Props = {
   padding?: 'none' | 'normal';
   /** False only on the request screen itself: the button would open it again. */
   report?: boolean;
+  /** The error reported itself (#175): « Rapport envoyé… » or « Rapport prêt… » under it. */
+  reported?: ReportOutcome | null;
 };
 
 /**
@@ -20,18 +24,22 @@ type Props = {
  * « Ça n'a pas marché… signalez-le. » (an error the app cannot name,
  * isUnknownError), the « Signaler un problème » button follows, to the
  * request screen (#119). No screen builds its error in a HelperText of its own.
+ * An error that reported itself to the team (#175) says so in a discreet
+ * line under it.
  */
-export function ErrorText({ message, testID, type = 'error', padding, report = true }: Props) {
+export function ErrorText({ message, testID, type = 'error', padding, report = true, reported }: Props) {
   const line = (
     <HelperText type={type} padding={padding} testID={testID}>
       {message}
     </HelperText>
   );
-  if (!report || message !== t('error.generic')) return line;
+  const ask = report && message === t('error.generic');
+  if (!ask && !reported) return line;
   return (
     <View>
       {line}
-      <ReportProblem />
+      <ReportLine outcome={reported} />
+      {ask ? <ReportProblem /> : null}
     </View>
   );
 }

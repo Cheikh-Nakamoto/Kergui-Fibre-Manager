@@ -68,6 +68,11 @@ func TestPrivacyPage(t *testing.T) {
 		"Arrêter le relais", "jamais en arrière-plan",
 		// Push tokens (#49), with an account only.
 		"identifiant de notification",
+		// The app's error reports (#175): what is sent and why, what never
+		// is, how long the hub keeps them, and the switch that stops them.
+		`id="rapports"`, "rapport d'erreur", "identifiant d'installation",
+		"3 premiers octets", "jamais le mot de passe", "90 jours",
+		"Envoyer les rapports d'erreur", "Le mode démo",
 	} {
 		if !strings.Contains(body, s) {
 			t.Errorf("the privacy page does not say %q", s)

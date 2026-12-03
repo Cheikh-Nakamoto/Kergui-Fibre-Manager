@@ -1,0 +1,57 @@
+# Réglages › « Envoyer les rapports d’erreur » (#175): on by default, with
+# its sentence (what is sent, never the password); turned off, then on
+# again. The demo shows the switch and sends nothing anyway, and the CI
+# build has no hub: nothing leaves the emulator. Turning it off empties the
+# queue (checked by Jest: settingsDetails.test.tsx, diagnostics.test.ts).
+# No clearState: runs after the demo is open, alone (local-e2e.sh --flow)
+# or within demo.yaml / demo-device.yaml. Starts on any tab (or on a screen
+# above the tabs), ends at the top of Réglages with the switch on.
+appId: org.kergui.app
+---
+- runFlow:
+    when:
+      notVisible:
+        id: tab-settings
+    commands:
+      - back
+- tapOn:
+    id: tab-settings
+# Réglages is long and keeps its scroll position from earlier flows.
+- scrollUntilVisible:
+    element:
+      id: settings-more-features
+    direction: UP
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: settings-error-reports
+    direction: DOWN
+    timeout: 20000
+    label: "« Envoyer les rapports d’erreur » in Réglages"
+- assertVisible: "Envoyer les rapports d’erreur"
+- assertVisible: "Quand la connexion à la box échoue, Kergui envoie à l’équipe.*sans jamais votre mot de passe.*"
+# On by default.
+- assertVisible:
+    id: settings-error-reports
+    checked: true
+- tapOn:
+    id: settings-error-reports
+- assertVisible:
+    id: settings-error-reports
+    checked: false
+# And back on.
+- scrollUntilVisible:
+    element:
+      id: settings-error-reports
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: settings-error-reports
+- assertVisible:
+    id: settings-error-reports
+    checked: true
+- scrollUntilVisible:
+    element:
+      id: settings-more-features
+    direction: UP
+    timeout: 20000

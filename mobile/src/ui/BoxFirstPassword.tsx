@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { Button, Checkbox, HelperText, ProgressBar, Surface, Text } from 'react-native-paper';
 
 import { ApiError } from '../core/client';
+import type { ReportOutcome } from '../diagnostics/reports';
 import { errorMessage, noteError, t } from '../i18n';
 import { boxPasswordMissing, boxPasswordStrength, suggestBoxPassword, type BoxPasswordStrength } from '../lib/boxPassword';
 import { sendOnWhatsApp } from '../lib/sendOnWhatsApp';
@@ -27,6 +28,8 @@ type Props = {
   /** Sets the new password on the box (api.firstPassword), then goes on. */
   onSubmit: (newPassword: string) => Promise<void>;
   onCancel: () => void;
+  /** The refusal reported itself (#175): the line under the error says so. */
+  reported?: ReportOutcome | null;
 };
 
 const GAUGE: Record<BoxPasswordStrength, number> = { weak: 0.33, medium: 0.66, strong: 1 };
@@ -36,7 +39,7 @@ const GAUGE: Record<BoxPasswordStrength, number> = { weak: 0.33, medium: 0.66, s
  * router refused the new password: <its message> ») goes to the journal,
  * never to the screen (#119, audit H3).
  */
-function refusal(e: unknown): { message: string } {
+export function firstPasswordRefusal(e: unknown): { message: string } {
   if (e instanceof ApiError && e.code === 'weak_password') return { message: t('boxFirst.weak') };
   if (e instanceof ApiError && e.code === 'password_rejected') {
     noteError(e, 'nouveau mot de passe de la box');
@@ -52,7 +55,7 @@ const NOT_KEPT: Kept = { written: false, shared: false, photo: false };
 /** Sends the password through WhatsApp itself, or the share sheet; true when it went out. */
 const sendToSomeone = (password: string) => sendOnWhatsApp(t('boxFirst.shareText', { password }));
 
-export function BoxFirstPassword({ onSubmit, onCancel }: Props) {
+export function BoxFirstPassword({ onSubmit, onCancel, reported }: Props) {
   const tones = useSemantic();
   const [suggested, setSuggested] = useState(() => suggestBoxPassword());
   const [own, setOwn] = useState(false);
@@ -97,7 +100,7 @@ export function BoxFirstPassword({ onSubmit, onCancel }: Props) {
     try {
       await onSubmit(chosen);
     } catch (e) {
-      setError(refusal(e));
+      setError(firstPasswordRefusal(e));
     } finally {
       setBusy(false);
     }
@@ -158,7 +161,7 @@ export function BoxFirstPassword({ onSubmit, onCancel }: Props) {
           </Button>
           {error ? (
             <View testID="box-first-error">
-              <ErrorText message={error.message} />
+              <ErrorText message={error.message} reported={reported} />
             </View>
           ) : null}
         </View>

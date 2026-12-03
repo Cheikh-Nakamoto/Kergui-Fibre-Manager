@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -81,6 +82,22 @@ object SelfUpdate {
     val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
     if (cm.activeNetwork == null) return false
     return !cm.isActiveNetworkMetered
+  }
+
+  /**
+   * What carries the active network (#175, the error reports): wifi,
+   * cellular, ethernet, other, or none. Never the network's name.
+   */
+  fun networkKind(ctx: Context): String {
+    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return "unknown"
+    val active = cm.activeNetwork ?: return "none"
+    val caps = cm.getNetworkCapabilities(active) ?: return "none"
+    return when {
+      caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+      caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+      caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+      else -> "other"
+    }
   }
 
   /** Before Android 8 the system installer asks for unknown sources itself. */

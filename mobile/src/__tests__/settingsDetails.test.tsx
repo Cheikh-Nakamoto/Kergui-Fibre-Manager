@@ -4,6 +4,8 @@
 // app's version wait, closed, under « Détails techniques ». The backups have
 // their own screen, « Paramètres de sauvegarde », opened from a row like
 // « Compte » (#134, #138), and the visitors' networks left for the Wi-Fi tab.
+// « Envoyer les rapports d'erreur » (#175): on by default, off empties the
+// queue of reports, the demo included.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { View } from 'react-native';
@@ -41,6 +43,29 @@ jest.mock('../core/client', () => ({
   ApiError: class {},
 }));
 jest.mock('../licensing/config', () => ({ config: { hubUrl: 'https://hub.test', publicKeys: [] } }));
+// The app's folder, in memory: the error reports' file (#175).
+const mockFiles = new Map<string, string>();
+jest.mock('expo-file-system', () => {
+  class File {
+    name: string;
+    constructor(_dir: unknown, name: string) {
+      this.name = name;
+    }
+    get exists() {
+      return mockFiles.has(this.name);
+    }
+    textSync() {
+      return mockFiles.get(this.name) ?? '';
+    }
+    create() {
+      mockFiles.set(this.name, '');
+    }
+    writeSync(text: string) {
+      mockFiles.set(this.name, text);
+    }
+  }
+  return { File, Paths: { document: 'document', cache: 'cache' } };
+});
 // Stand-ins that say where they are drawn (their own tests drive them).
 jest.mock('../ui/ImportBackup', () => ({
   ImportBackup: () => jest.requireActual('react').createElement(jest.requireActual('react-native').View, { testID: 'settings-export-backup' }),
@@ -55,6 +80,7 @@ import { router } from 'expo-router';
 
 import Settings from '../app/(tabs)/settings';
 import BackupScreen from '../app/backup';
+import { REPORTS_FILE, reportsEnabled } from '../diagnostics';
 import { formatFingerprint } from '../lib/format';
 import { useSession } from '../session/store';
 import { fontStyles } from '../ui/theme';
@@ -237,4 +263,30 @@ test('« Réseaux des visiteurs » left Réglages for the Wi-Fi tab (#134)', asy
   await settle();
   expect(all('settings-visitors')).toHaveLength(0);
   expect(text()).not.toContain('Réseaux des visiteurs');
+});
+
+test('« Envoyer les rapports d’erreur »: on by default, said what it sends; off empties the queue (#175)', async () => {
+  // A report from an earlier try, waiting for Internet.
+  mockFiles.set(REPORTS_FILE, JSON.stringify({ v: 1, queue: [{ id: 'a', key: 'reach:BOX_UNREACHABLE', body: {} }], recent: {}, groups: [] }));
+  useSession.setState({ session: { mode: 'demo' } });
+  await render();
+  expect(text()).toContain('Envoyer les rapports d’erreur');
+  expect(text()).toContain(
+    'Quand la connexion à la box échoue, Kergui envoie à l’équipe ce qui s’est passé, sans jamais votre mot de passe.',
+  );
+  const sw = () => all('settings-error-reports').find((n) => typeof n.props.onChange === 'function')!;
+  const flip = async (value: boolean) => {
+    await act(async () => void sw().props.onChange({ nativeEvent: { value } }));
+    await settle();
+  };
+  expect(sw().props.value).toBe(true);
+
+  await flip(false);
+  expect(sw().props.value).toBe(false);
+  expect(reportsEnabled()).toBe(false);
+  expect(JSON.parse(mockFiles.get(REPORTS_FILE)!).queue).toEqual([]);
+
+  await flip(true);
+  expect(sw().props.value).toBe(true);
+  expect(reportsEnabled()).toBe(true);
 });

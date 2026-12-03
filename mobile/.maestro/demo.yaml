@@ -64,6 +64,8 @@
 # être alerté en 30 secondes »; with the exemption, every 30 seconds.
 # #164: « Gérer mon compte » (the website APK only) is absent in the demo,
 # from Réglages and from Compte.
+# #175: Réglages › « Envoyer les rapports d’erreur », on by default, turned
+# off and back on.
 appId: org.kergui.app
 ---
 - launchApp:
@@ -131,3 +133,4 @@ appId: org.kergui.app
 - runFlow: filter-tabs-steps.yaml
 - runFlow: battery-alerts-steps.yaml
 - runFlow: manage-account-steps.yaml
+- runFlow: error-reports-steps.yaml

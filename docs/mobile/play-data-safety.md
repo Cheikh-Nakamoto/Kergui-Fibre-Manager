@@ -2,7 +2,7 @@
 
 Part of the [Play release checklist](release-playstore.md). One answer per
 question of **Play Console → Policy → App content**, each with the code that
-justifies it. State of the app on 2026-11-24 (V1: one free build, **no payment
+justifies it. State of the app on 2026-12-03 (V1: one free build, **no payment
 in the app**, [RFC-006](../rfcs/RFC-006-freemium-subscriptions.md#no-payment-in-the-app-decision-of-2026-11-21)).
 Re-read Google's wording on the day of submission; if the app changes what it
 sends, update this page, the [privacy policy](../../internal/hub/licensing/handler/privacy.html)
@@ -22,7 +22,8 @@ workflow).
 | Session token | Issued by the hub, kept in SecureStore; hub stores only its hash | `account.ts`, `usecase/otp.go` |
 | Entitlement token (tier, box, expiry) | Issued by the hub to the app; verified offline | `entitlement.ts`, `token.ts` |
 | Notifications | Built on the phone (`expo-notifications`, `WatchService`). With an account and alerts on, in a build with an EAS project id (#49): this phone's Expo push token goes to the hub, so a new-device alert arrives with the app closed (via FCM); erased with the account | `mobile/src/alerts/alerts.ts`, `mobile/src/alerts/push.ts` → `PUT …/push-tokens`, `modules/kergui-core/android/.../WatchService.kt` |
-| Journal | Leaves the phone only when the user taps « Partager » (system share sheet) | `mobile/src/app/journal.tsx` |
+| Journal | When the user taps « Partager » (system share sheet); and its end (64 KiB), scrubbed, inside an error report (next row) | `mobile/src/app/journal.tsx`, `mobile/src/diagnostics/` |
+| **Error reports** (#175): on each blocking failure (the box connection, a session at home that broke, the engine that did not start, a crash), without a question and without an account: the stage, a stable code, the sentence shown; the app's version, build and channel (Play or website); the phone's system and version, maker, model, language; the network kind (Wi-Fi, mobile data, none) and the local-network permission; for the box, default or typed address, the addresses tried (http / https), the model and adapter recognised, the identifier reduced to user / admin / autre; the end of the journal; a crash's stack; a random installation id, and the licensing session when signed in. Scrubbed on the phone before it is queued, and again by the hub: never the password typed or stored, never a full MAC (the first 3 bytes stay), never a phone number. Not in the demo nor in a build without a hub; « Envoyer les rapports d'erreur » in Réglages (on by default) turns it off and empties the queue | Hub, over HTTPS (`POST /diagnostics/v1/reports`); erased after 90 days, the per-error counts stay; deleting the account leaves its reports without an account | `mobile/src/diagnostics/`, `internal/hub/diagnostics` |
 | **Only when the phone is a relay** (optional, « Ce téléphone servira de relais » on the welcome screen or Plus de fonctionnalités › « Ce téléphone sert de relais », [relay-android.md](relay-android.md); only after the [prominent disclosure](#prominent-disclosure-for-the-relay-53) is accepted): snapshots of the box's device list (MACs, IPs, hostnames, SSID used, connected or not) and observations, every 60 s and after each command; the box's Wi-Fi networks without their passwords, every 5 min; the command results; a heartbeat every 20 s with the phone's LAN IP, the name (SSID) and access point (BSSID) of the Wi-Fi it is on, the box certificate fingerprint, the app version; at pairing, the phone's name and the relay's public keys. The box serial is read on the box to check the household's rights, not sent by the relay | Hub, over HTTPS, signed by the relay's key; tied to the owner's household (the owner's account and phone number), the relay phone itself has no account; the hub keeps only the newest snapshot per kind. The box password never (it arrives sealed for the relay and stays in its vault) | `internal/agent` (`hubclient.go` `heartbeatRequest`, `snapshots.go`), `mobilecore/relayrun.go`, `internal/hub/relay` |
 | **PC relay** (`kergui serve --hub`, a separate program, #90): the same as the phone relay, plus the household backup (row below) at most once a day | Hub, over HTTPS | `internal/agent/backup.go` |
 | **Household backup** (with an account, on a real box, not the demo; #88/#89): per device its MAC, the name and notes the user gave it, first sighting, vendor, hostname, and its usage per month | Hub, over HTTPS, automatically (30 s after a rename or approval, at most once a day otherwise); kept per household and box, plus up to five replaced versions for seven days. Never the box password | `mobile/src/features/hubBackup.ts`, `internal/hub/backups` |
@@ -31,8 +32,9 @@ workflow).
 | Camera image | **Nowhere**: used only to read the owner's QR code on the relay phone; no picture is kept | `mobile/src/app/become-relay.tsx` (`expo-camera`) |
 | IP address of hub requests | Hub, per-IP rate limit and request logs; not used for location | `internal/hub/app/routes.go` (`clientIP`) |
 
-No analytics, ads, crash-reporting SDK or advertising ID in the app
-(`mobile/package.json`). No contacts, photos or files permission
+No analytics, ads, third-party crash-reporting SDK or advertising ID in the
+app (`mobile/package.json`): the error reports above are the app's own, sent
+to the Kergui hub only. No contacts, photos or files permission
 (`mobile/app.json`, `modules/kergui-core/android/src/main/AndroidManifest.xml`).
 
 **Permissions added by the phone relay (#45)**, all asked only when the user
@@ -51,7 +53,7 @@ makes this phone a relay:
 
 | Question | Answer | Why |
 |---|---|---|
-| Does your app collect or share any of the required user data types? | **Yes** | Phone number, device IDs (box serial, phone name) go to the hub when the user signs in |
+| Does your app collect or share any of the required user data types? | **Yes** | Phone number, device IDs (box serial, phone name) go to the hub when the user signs in; the error reports (#175) go without an account |
 | Is all of the user data collected by your app encrypted in transit? | **Yes** | The hub URL must be https (`mobile/config/licensing.js` refuses anything else outside localhost) |
 | Do you provide a way for users to request that their data is deleted? | **Yes** | In the app: Réglages → Compte → « Supprimer mon compte », immediate ([Account deletion](#account-deletion)); without the app: e-mail, described at `<hub>/licensing/v1/privacy#suppression` |
 
@@ -62,6 +64,8 @@ makes this phone a relay:
 | Personal info → **Phone number** | Yes | No | No | **Optional** (the app works without an account) | **App functionality**, **Account management**, **Fraud prevention, security and compliance** (one trial per number) |
 | Device or other IDs → **Device or other IDs** | Yes | No | No | **Optional** | **App functionality**, **Account management**, **Fraud prevention, security and compliance** (one trial per box, transfer limit). Also the household backup's MACs (#88/#89) |
 | App activity → **Other user-generated content** | Yes (the names and notes the user gives devices, in the household backup; the complaints' text) | No | No | **Optional** | **App functionality** |
+| App info and performance → **Crash logs** | Yes (the error reports of a crash, #175: the stack, the end of the journal) | No | No | **Optional** (Réglages › « Envoyer les rapports d'erreur », on by default) | **Analytics** (how the app performs: finding and fixing the failures) |
+| App info and performance → **Diagnostics** | Yes (the error reports of a failed box connection, #175: stage, code, phone, network kind, permission, the end of the journal) | No | No | **Optional** (the same switch) | **Analytics** |
 
 **The phone relay (#45, H3/H5)** ships in the Play build: tick these too.
 They leave the phone only when the user made it a relay and accepted the
@@ -75,7 +79,9 @@ They leave the phone only when the user made it a relay and accepted the
 Answer **No / not collected** for every other type, in particular:
 
 - **Device or other IDs** is the box serial number and the phone's device
-  name, and, with an account on a real box, the devices' MACs in the
+  name, the error reports' random installation id (#175, also sent to
+  `/releases/v1/check` by the website APK), and, with an account on a real
+  box, the devices' MACs in the
   household backup (#88/#89), the owner's phone's own MAC (#87) and, with
   the alerts on, the phone's push token (#49). A phone
   made a relay sends the device list to the hub (table above). Without an
@@ -91,9 +97,11 @@ Answer **No / not collected** for every other type, in particular:
   are not collected *by the app*.
 - **Messages**: the WhatsApp code is sent *to* the user; the app reads no
   message.
-- **App activity, App info and performance (crash logs, diagnostics)**: none
-  sent. The journal leaves the phone only through a share the user starts,
-  to a recipient the user picks, which Play does not count as collection.
+- **App activity**: nothing else. **App info and performance**: Crash logs
+  and Diagnostics are ticked above (#175); **Other app performance data**:
+  no. The journal also leaves the phone through a share the user starts, to
+  a recipient the user picks, which Play does not count as collection; its
+  scrubbed end inside an error report is the Diagnostics above.
 - **Personal info → User IDs**: the account is identified by the phone number
   (declared above); the hub's internal account id is not collected from the
   user. If a reviewer disagrees, add "User IDs", optional, App functionality +
@@ -224,6 +232,8 @@ None left in the app for account deletion and the policy link (done in #37:
 « Supprimer mon compte » on the Compte screen, « Politique de
 confidentialité » in Réglages). The privacy policy's section 4 « Relais à la
 maison » (`#relais`) covers the phone and the PC relay (#53), and section 2
-the push token (#49). Left to a person: enter the relay rows above in the
-console's Data safety form and the `connectedDevice` declaration with its
-video ([release-playstore.md](release-playstore.md#foreground-services-and-the-battery-exemption)).
+the push token (#49), section 5 « Rapports d'erreur » (`#rapports`) the
+error reports (#175). Left to a person: enter the relay rows and the Crash
+logs / Diagnostics rows above in the console's Data safety form, and the
+`connectedDevice` declaration with its video
+([release-playstore.md](release-playstore.md#foreground-services-and-the-battery-exemption)).

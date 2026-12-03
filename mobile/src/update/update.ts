@@ -1,6 +1,4 @@
-import * as Crypto from 'expo-crypto';
 import { File, Paths } from 'expo-file-system';
-import * as SecureStore from 'expo-secure-store';
 import { create } from 'zustand';
 
 import KerguiCore from '../../modules/kergui-core';
@@ -8,6 +6,7 @@ import { useInbox } from '../alerts/inbox';
 import type { ReleaseUpdate } from '../licensing/api';
 import { config } from '../licensing/config';
 import { hub } from '../licensing/hub';
+import { installationId } from '../lib/installation';
 import { siteApk } from './siteApk';
 
 export { PLAY_STORE } from './siteApk';
@@ -31,7 +30,6 @@ export { PLAY_STORE } from './siteApk';
 export const CHECK_EVERY = 6 * 60 * 60 * 1000;
 export const RETRY_AFTER = 30 * 60 * 1000;
 export const DOWNLOAD_PAGE = 'https://kergui.click/telecharger';
-const ID_KEY = 'kergui.installationId';
 const APK_NAME = 'kergui-update.apk';
 
 /**
@@ -71,14 +69,6 @@ export function selfUpdateTarget(): { build: number } | null {
   if (!config.hubUrl || !siteApk()) return null;
   const build = Math.trunc(Number(KerguiCore.selfUpdateInfo?.()?.build));
   return build > 0 ? { build } : null;
-}
-
-async function installationId(): Promise<string> {
-  const stored = await SecureStore.getItemAsync(ID_KEY).catch(() => null);
-  if (stored && /^[A-Za-z0-9_-]{8,64}$/.test(stored)) return stored;
-  const id = Crypto.randomUUID();
-  await SecureStore.setItemAsync(ID_KEY, id).catch(() => undefined);
-  return id;
 }
 
 function apkFile(): File {

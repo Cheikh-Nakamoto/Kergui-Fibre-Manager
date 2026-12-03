@@ -19,6 +19,7 @@ import { switchAlertsOn } from '../../alerts/switchOn';
 
 import { api, core } from '../../core/client';
 import type { Device } from '../../core/types';
+import { reportsEnabled, setReportsEnabled } from '../../diagnostics';
 import { lastList } from '../../features/lastList';
 import { keys } from '../../features/queries';
 import { t } from '../../i18n';
@@ -67,6 +68,12 @@ export default function Settings() {
   const [alerts, setAlerts] = useState(false);
   const [denied, setDenied] = useState(false);
   const [restricted, setRestricted] = useState(batteryRestricted);
+  // The error reports (#175): on unless turned off here; off empties the queue.
+  const [reports, setReports] = useState(reportsEnabled);
+  const toggleReports = (on: boolean) => {
+    setReportsEnabled(on);
+    setReports(reportsEnabled());
+  };
   // Read again on return: the auto-reject screen may have turned them on.
   useFocusEffect(
     useCallback(() => {
@@ -221,6 +228,23 @@ export default function Settings() {
         right={(p) => <List.Icon {...p} icon="chevron-right" />}
         onPress={() => router.push('/report')}
         testID="settings-report"
+      />
+      {/* The error reports (#175): on by default, without a question; the
+          demo shows the switch and sends nothing anyway. */}
+      <List.Item
+        title={t('settings.errorReports')}
+        description={t('settings.errorReportsHint')}
+        descriptionNumberOfLines={6}
+        left={(p) => <List.Icon {...p} icon="bug-check-outline" />}
+        right={() => (
+          <Switch
+            value={reports}
+            onValueChange={toggleReports}
+            accessibilityLabel={t('settings.errorReports')}
+            testID="settings-error-reports"
+          />
+        )}
+        testID="settings-error-reports-row"
       />
       {/* Play's User Data policy (#37): the policy is one tap away. */}
       <List.Item

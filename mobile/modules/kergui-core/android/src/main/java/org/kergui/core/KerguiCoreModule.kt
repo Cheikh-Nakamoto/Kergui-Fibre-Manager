@@ -298,6 +298,11 @@ class KerguiCoreModule : Module() {
       appContext.reactContext?.let { SelfUpdate.unmetered(it) } ?: false
     }
 
+    // The error reports (#175) say which network the phone was on.
+    Function("networkKind") {
+      appContext.reactContext?.let { SelfUpdate.networkKind(it) } ?: "unknown"
+    }
+
     Function("canInstallPackages") {
       appContext.reactContext?.let { SelfUpdate.canInstall(it) } ?: false
     }

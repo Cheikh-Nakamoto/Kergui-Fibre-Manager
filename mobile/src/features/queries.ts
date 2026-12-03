@@ -10,6 +10,7 @@ import { ownerDevices } from "./ownerDevices";
 import { ApiError, api, core, home } from "../core/client";
 import type { BlockedDevice, Device, Usage, WiFiSSID, WiFiSSIDChange } from "../core/types";
 import { demoHouseTargets } from "./demoHouse";
+import { sessionWatch } from "../diagnostics";
 import { useAccount } from "../licensing/account";
 import { config } from "../licensing/config";
 import { useEntitlement } from "../licensing/entitlement";
@@ -158,13 +159,20 @@ export async function readBox<T>(qc: QueryClient, read: () => Promise<T>, reache
   const ask = () => void qc.invalidateQueries({ queryKey: keys.atHome }, { cancelRefetch: false });
   try {
     const got = await read();
-    if (reachesBox && link.reached()) ask();
+    if (reachesBox) {
+      // The error reports (#175): the session at home holds.
+      sessionWatch.reached();
+      if (link.reached()) ask();
+    }
     return got;
   } catch (e) {
     if (boxUnreachable(e)) {
       link.gone(dialFailed(e));
       ask();
     }
+    // A saved password refused, or the box gone three reads in a row on
+    // Wi-Fi, is reported (#175); the relay's path never comes here.
+    sessionWatch.failed(e);
     throw e;
   }
 }

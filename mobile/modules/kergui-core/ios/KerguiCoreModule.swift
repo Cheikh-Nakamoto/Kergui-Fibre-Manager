@@ -272,6 +272,11 @@ public final class KerguiCoreModule: Module {
       return false
     }
 
+    // The error reports (#175): the iPhone does not say its network yet.
+    Function("networkKind") { () -> String in
+      return "unknown"
+    }
+
     Function("canInstallPackages") { () -> Bool in
       return false
     }

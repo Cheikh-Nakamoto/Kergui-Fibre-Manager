@@ -82,3 +82,4 @@ appId: org.kergui.app
 - runFlow: filter-tabs-steps.yaml
 - runFlow: battery-alerts-steps.yaml
 - runFlow: manage-account-steps.yaml
+- runFlow: error-reports-steps.yaml

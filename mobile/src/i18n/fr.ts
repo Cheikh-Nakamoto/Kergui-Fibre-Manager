@@ -336,6 +336,10 @@ export const fr = {
   'settings.privacyHint': 'Ce que Kergui garde, où, et comment supprimer votre compte.',
   'settings.journal': 'Journal technique',
   'settings.journalHint': 'Ce que l’app a demandé à la box, et ce qu’elle a répondu.',
+  // The app's error reports (#175): on by default, off empties the queue.
+  'settings.errorReports': 'Envoyer les rapports d’erreur',
+  'settings.errorReportsHint':
+    'Quand la connexion à la box échoue, Kergui envoie à l’équipe ce qui s’est passé, sans jamais votre mot de passe.',
   // Every backup under one title (#134).
   'settings.backupTitle': 'Paramètres de sauvegarde',
   // Its row in Réglages, like « Compte » (#138); the screen holds the rest.
@@ -923,6 +927,12 @@ export const fr = {
   'error.busy': 'La box est occupée (quelqu’un est connecté à son interface web ?). Réessayez.',
   'error.generic': 'Ça n’a pas marché. Réessayez. Si ça continue, signalez-le.',
   'error.report': 'Signaler un problème',
+  // The line under an error that reported itself (#175); never in the demo.
+  'error.reportSent': 'Rapport envoyé à l’équipe Kergui.',
+  'error.reportQueued': 'Rapport prêt : il partira dès qu’Internet revient.',
+  // The screen of a JavaScript crash (#175, the root layout's ErrorBoundary).
+  'crash.title': 'Kergui a rencontré un problème',
+  'crash.retry': 'Relancer',
   // The box refused a block, its list is full (RFC-007 D6).
   'error.listFull': 'La box accepte {count} appareils au plus. Retirez un appareil que vous n’utilisez plus.',
   'error.listFullUnknown': 'La box n’accepte plus d’autre appareil. Retirez un appareil que vous n’utilisez plus.',

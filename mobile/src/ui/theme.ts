@@ -357,8 +357,13 @@ function navigationTheme(p: MD3Theme, base: NavTheme): NavTheme {
   };
 }
 
+/** The Paper theme alone: for a screen drawn outside the app's providers (the crash screen, #175). */
+export function paperTheme(scheme: 'light' | 'dark' | null | undefined) {
+  return scheme === 'dark' ? dark : light;
+}
+
 export function themes(scheme: 'light' | 'dark' | null | undefined) {
-  const paper = scheme === 'dark' ? dark : light;
+  const paper = paperTheme(scheme);
   return {
     paper,
     navigation: navigationTheme(paper, scheme === 'dark' ? NavDark : NavLight),

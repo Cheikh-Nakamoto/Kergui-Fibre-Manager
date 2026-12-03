@@ -191,6 +191,11 @@ declare class KerguiCoreModule extends NativeModule<{}> {
   selfUpdateInfo?(): SelfUpdateInfo;
   /** An unmetered network (Wi-Fi): a download costs no data. */
   onUnmeteredNetwork?(): boolean;
+  /**
+   * What carries the phone's active network, for the error reports (#175):
+   * wifi, cellular, ethernet, other, none; unknown on iOS. Never its name.
+   */
+  networkKind?(): string;
   /** The « install unknown apps » permission is granted (always true before Android 8). */
   canInstallPackages?(): boolean;
   /** Opens that permission's settings page for this app. */
