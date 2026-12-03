@@ -41,6 +41,9 @@ S'il n'y en a aucun : arrêter la loop (`ScheduleWakeup` avec `stop: true`) et r
 > 4. Vérifie, selon ce que tu as touché : `make check` (Go), `make hub-test` (hub), `cd mobile && npm run typecheck && npm run lint && npm test` (mobile). Tout doit être vert.
 > 5. Ne commit pas, ne push pas, ne ferme pas l'issue : l'orchestrateur s'en charge.
 > 6. Termine par un rapport : critères d'acceptation cochés ou non (avec la raison), fichiers modifiés, commandes de test lancées et leur résultat, et ce qui demande une action humaine.
+> 7. Pour ne pas accumuler de contexte, tu peux confier une partie bien délimitée du ticket (explorer un module, écrire les tests d'un paquet, mettre à jour une doc) à un sous-agent à toi, puis ne garder que son rapport. Un seul à la fois, au premier plan, jamais en parallèle ; sa tâche est plus petite que la tienne, il ne commit pas et ne push pas, et la même règle vaut pour lui.
+
+Règle du propriétaire (2026-12-03) : un sous-agent peut lancer ses propres sous-agents pour limiter le contexte qu'il accumule, toujours un seul à la fois.
 
 ## 4. Vérifier et livrer
 
