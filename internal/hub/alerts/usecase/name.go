@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -20,7 +21,10 @@ import (
 //
 // The hub has no maker table (the core's OUI table is empty, and phones
 // mostly use private addresses anyway), so the guess reads the name the box
-// reported. What it cannot read is « Un appareil ».
+// reported. What it cannot read is called by that name as it is, even a
+// machine's (« ESP_1A2B3C »); « Un appareil » is the last resort, when the
+// box reported no name, or only a MAC or an address. The app names devices
+// the same way (mobile/src/lib/deviceName.ts, rawName).
 
 // dakar is the households' time zone. Senegal keeps UTC all year, with no
 // summer time, so a fixed zone says the same as Africa/Dakar without the hub
@@ -119,8 +123,29 @@ func nameOf(d domain.AlertDevice) deviceName {
 		return deviceName{noun: own, own: true, at: at}
 	}
 	n := guessName(d)
+	if n.noun == kindDevice.noun {
+		if raw := rawName(d.Hostname); raw != "" {
+			n = deviceName{noun: raw, own: true}
+		}
+	}
 	n.at = at
 	return n
+}
+
+var (
+	macName  = regexp.MustCompile(`^([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}$`)
+	ipv4Name = regexp.MustCompile(`^\d{1,3}(\.\d{1,3}){3}$`)
+	notAName = map[string]bool{"localhost": true, "unknown": true, "null": true, "(null)": true, "none": true, "*": true}
+)
+
+// rawName is the name the box reported, as it is, when it is one: "" for
+// none, a MAC or an address.
+func rawName(host string) string {
+	h := strings.TrimSpace(host)
+	if h == "" || notAName[strings.ToLower(h)] || macName.MatchString(h) || ipv4Name.MatchString(h) {
+		return ""
+	}
+	return h
 }
 
 // guessName guesses a device's name from what the box reported.

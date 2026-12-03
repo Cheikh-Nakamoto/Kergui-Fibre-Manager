@@ -36,12 +36,24 @@ func TestDeviceLabel_GuessesTheKindAndTheMakerFromTheName(t *testing.T) {
 		"PS5-123":            "Une console de jeux Sony, arrivée à 21 h 05",
 		"EPSON3C2AF1":        "Une imprimante Epson, arrivée à 21 h 05",
 		"":                   "Un appareil, arrivé à 21 h 05",
-		"ESP_1A2B3C":         "Un appareil, arrivé à 21 h 05",
+		// The guess cannot read it: the name the box reported, as it is.
+		"ESP_1A2B3C": "ESP_1A2B3C, à 21 h 05",
+		// No name, or only a MAC or an address: the last resort.
+		"aa:bb:cc:dd:ee:ff": "Un appareil, arrivé à 21 h 05",
+		"192.168.1.57":      "Un appareil, arrivé à 21 h 05",
+		"localhost":         "Un appareil, arrivé à 21 h 05",
 	} {
 		got := DeviceLabel(domain.AlertDevice{No: 1, MAC: "aa:11:22:33:44:55", Hostname: host, IP: "192.168.1.77", AsOf: arrived})
 		if got != want {
 			t.Errorf("%q: got %q, want %q", host, got, want)
 		}
+	}
+}
+
+func TestRawName_IsSaidAsAName(t *testing.T) {
+	d := domain.AlertDevice{No: 1, MAC: "aa:11:22:33:44:55", Hostname: "ESP_1A2B3C", AsOf: arrived}
+	if got, want := ComposeBlocked(d), "✅ L'appareil « ESP_1A2B3C » arrivé à 21 h 05 est bloqué."; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
@@ -243,7 +255,7 @@ func TestNameOf_SharedWithTheApp(t *testing.T) {
 		t.Fatal("no case")
 	}
 	for _, c := range file.Cases {
-		n := nameOf(domain.AlertDevice{No: 1, Hostname: c.Host})
+		n := guessName(domain.AlertDevice{No: 1, Hostname: c.Host})
 		if n.noun != c.Noun || n.fem != c.Fem {
 			t.Errorf("%q: got %q (fem %v), want %q (fem %v)", c.Host, n.noun, n.fem, c.Noun, c.Fem)
 		}
