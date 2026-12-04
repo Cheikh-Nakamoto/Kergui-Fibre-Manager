@@ -47,6 +47,12 @@ export const fr = {
   'connect.fingerprint': 'Empreinte du certificat de la box :\n{fingerprint}',
   'connect.refused': 'Connexion annulée. Vérifiez que vous êtes sur le Wi-Fi de votre box.',
   'connect.unreachable': 'Box injoignable à cette adresse. Vérifiez que vous êtes sur son Wi-Fi.',
+  'connect.offWifi': 'Vous n’êtes pas sur le Wi-Fi de votre box. Connectez-vous à son Wi-Fi, puis réessayez.',
+  'connect.onMobileData':
+    'Le téléphone passe par les données mobiles, pas par le Wi-Fi de votre box. Connectez-vous à son Wi-Fi, ou coupez les données mobiles si vous y êtes déjà, puis réessayez.',
+  'connect.noAnswer': 'La box ne répond pas à cette adresse. Vérifiez que ce Wi-Fi est bien celui de votre box.',
+  'connect.notRecognised':
+    'Un appareil répond à cette adresse, mais ce n’est pas une box que Kergui connaît. Vérifiez l’adresse dans « Paramètres avancés ».',
   'connect.localNetworkDenied':
     'Kergui a besoin de l’accès au réseau local pour parler à la box. Autorisez-le dans Paramètres › Applications › Kergui › Autorisations, puis réessayez.',
 

@@ -1,5 +1,6 @@
 import { ApiError, core, type SelfLockoutReason } from '../core/client';
 import { RemoteCommandError, RemoteTrustError } from '../core/remote';
+import { BoxNotReached } from '../lib/boxReach';
 import { clockTime } from '../lib/format';
 import { HUB_ERROR_CODES, HubError } from '../licensing/api';
 import { fr, type MessageKey } from './fr';
@@ -31,6 +32,7 @@ export function isUnknownError(e: unknown): boolean {
 function knownErrorMessage(e: unknown): string | null {
   if (e instanceof RemoteCommandError) return remoteErrorMessage(e);
   if (e instanceof RemoteTrustError) return t('remote.error.trust');
+  if (e instanceof BoxNotReached) return boxNotReachedMessage(e);
   if (e instanceof HubError) return e.offline ? t('remote.error.hub') : knownHubErrorMessage(e);
   if (e instanceof ApiError) {
     if (e.notEntitled) return t('pro.locked');
@@ -89,6 +91,27 @@ export function noteError(e: unknown, where = 'écran') {
 function unknownError(e: unknown): string {
   noteError(e);
   return t('error.generic');
+}
+
+/**
+ * « Connecter ma box » found no box (#179): what to do, by the network the
+ * phone was on when it failed. A network it cannot name (iPhone, ethernet…)
+ * keeps the sentence from before.
+ */
+function boxNotReachedMessage(e: BoxNotReached): string {
+  switch (e.network) {
+    case 'cellular':
+      // Also Android sending traffic over mobile data because the box's
+      // Wi-Fi has no internet: the phone is on that Wi-Fi, yet cannot reach
+      // the box. The sentence says what to do in both cases.
+      return t('connect.onMobileData');
+    case 'none':
+      return t('connect.offWifi');
+    case 'wifi':
+      return t(e.code === 'BOX_NOT_RECOGNISED' ? 'connect.notRecognised' : 'connect.noAnswer');
+    default:
+      return t('connect.unreachable');
+  }
 }
 
 /** Why a remote block / unblock did not happen, in words. */

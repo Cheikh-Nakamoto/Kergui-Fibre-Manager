@@ -5,8 +5,10 @@ import { Button, HelperText, Text, TextInput } from 'react-native-paper';
 
 import { ApiError, api, core } from '../core/client';
 import { reportFailure, type Failure, type ReportOutcome, type ReportStage } from '../diagnostics';
+import { networkKind } from '../diagnostics/environment';
 import { errorMessage, t } from '../i18n';
 import { relays } from '../licensing/relays';
+import { BoxNotReached } from '../lib/boxReach';
 import { DEFAULT_BOX_ADDRESS, trustDecision } from '../lib/boxTrust';
 import { formatFingerprint, normaliseRouterUrl } from '../lib/format';
 import { askLocalNetwork } from '../lib/localNetwork';
@@ -77,18 +79,6 @@ const REFUSED = 'refused';
 type Trace = { tried: { url: string; result: string }[]; model?: string; adapter?: string };
 
 /**
- * No address led to a box: none answered (BOX_UNREACHABLE), or one answered
- * without being a box Kergui knows (BOX_NOT_RECOGNISED). The screen says the
- * same for both; the report tells them apart.
- */
-class BoxNotReached extends Error {
-  constructor(readonly code: 'BOX_UNREACHABLE' | 'BOX_NOT_RECOGNISED') {
-    super(t('connect.unreachable'));
-    this.name = 'BoxNotReached';
-  }
-}
-
-/**
  * Finds how to reach the box: https first (pinning its self-signed
  * certificate on first use), then plain http for the older models.
  *
@@ -148,7 +138,8 @@ async function reach(input: string, trace: Trace): Promise<Target | typeof REFUS
       tried(candidate, 'failed');
     }
   }
-  throw new BoxNotReached(answered ? 'BOX_NOT_RECOGNISED' : 'BOX_UNREACHABLE');
+  // The network now, not when the screen draws it (#179): it says what to do.
+  throw new BoxNotReached(answered ? 'BOX_NOT_RECOGNISED' : 'BOX_UNREACHABLE', networkKind());
 }
 
 /** The box answered as a box: its fingerprint is the one to recognise next time. */
