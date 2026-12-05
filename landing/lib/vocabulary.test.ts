@@ -52,11 +52,19 @@ test('nobody approves a device on the site, back-office included (« approuver �
 });
 
 test('no device is « inconnu »: it is « à vérifier »', () => {
-  assert.deepEqual(offending(files, /appareil inconnu/i), []);
+  assert.deepEqual(
+    offending(files, /appareil inconnu/i, [
+      { path: 'lib/videos.ts', line: "title: 'Bloquer un appareil inconnu sur ton Wi-Fi (Tuto 3)'", why: 'the exact title of a YouTube video already online or to come (#182)' },
+    ]),
+    [],
+  );
   assert.deepEqual(
     offending(files, /inconnu/i, [
       { path: 'app/admin/actions.ts', line: "'Action inconnue.'", why: 'a back-office form sent a wrong action' },
       { path: 'lib/format.ts', line: "unknownNumberLabel = 'numéro inconnu'", why: 'a sender, not a device: the complaints\' mark (#166)' },
+      { path: 'lib/videos.ts', line: "title: 'Un inconnu se connecte à ton Wi-Fi ? Sois prévenu tout de suite'", why: 'the exact title of a YouTube video already online or to come (#182)' },
+      { path: 'lib/videos.ts', line: "title: 'Bloquer un appareil inconnu sur ton Wi-Fi (Tuto 3)'", why: 'the exact title of a YouTube video already online or to come (#182)' },
+      { path: 'lib/videos.ts', line: 'title: "Un inconnu arrive sur ton Wi-Fi : l\'alerte Kergui (Tuto 4)"', why: 'the exact title of a YouTube video already online or to come (#182)' },
     ]),
     [],
   );

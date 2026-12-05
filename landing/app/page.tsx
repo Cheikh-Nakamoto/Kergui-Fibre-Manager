@@ -3,6 +3,7 @@ import { AccountLink, SiteFooter, SiteHeader } from './_components/chrome';
 import { JsonLd } from './_components/download';
 import { Motion } from './_components/Motion';
 import { Discover, Faq, Features, FinalCta, Hero, Offers, Problems, Steps, Trust } from './_components/sections';
+import { Videos } from './_components/videos';
 
 const nav = [
   { href: '#fonctions', label: 'Fonctionnalités' },
@@ -33,6 +34,7 @@ export default function Home() {
         <Problems />
         <Discover />
         <Features />
+        <Videos />
         <Steps />
         <Offers />
         <Trust />
