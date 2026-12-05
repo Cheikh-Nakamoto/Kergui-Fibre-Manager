@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/licensing/signingkey"
+	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/security"
 )
 
 func env(m map[string]string) func(string) string {
@@ -454,6 +455,59 @@ func TestFromEnv_WhatsAppSendPace(t *testing.T) {
 		t.Errorf("WhatsApp pace: %v, %d, %v", c.WhatsApp.SendInterval, c.WhatsApp.GroupMax, err)
 	}
 	for k, v := range map[string]string{"KERGUI_HUB_WHATSAPP_SEND_INTERVAL": "0s", "KERGUI_HUB_WHATSAPP_GROUP_MAX": "zero"} {
+		m := valid()
+		m[k] = v
+		if _, err := FromEnv(env(m)); err == nil || !strings.Contains(err.Error(), k) {
+			t.Errorf("%s=%s accepted: %v", k, v, err)
+		}
+	}
+}
+
+func TestFromEnv_SecurityAlerts(t *testing.T) {
+	c, err := FromEnv(env(valid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Security != security.DefaultConfig() {
+		t.Errorf("security defaults = %+v, want %+v", c.Security, security.DefaultConfig())
+	}
+	m := valid()
+	m["KERGUI_HUB_SECURITY_ALERTS"] = "false"
+	m["KERGUI_HUB_SECURITY_LOGIN_QUIET"] = "6h"
+	m["KERGUI_HUB_SECURITY_FAILED_LOGINS"] = "3"
+	m["KERGUI_HUB_SECURITY_FAILED_LOGINS_WINDOW"] = "5m"
+	m["KERGUI_HUB_SECURITY_BLOCKED"] = "50"
+	m["KERGUI_HUB_SECURITY_BLOCKED_WINDOW"] = "1m"
+	m["KERGUI_HUB_SECURITY_DENIED"] = "10"
+	m["KERGUI_HUB_SECURITY_DENIED_WINDOW"] = "2m"
+	m["KERGUI_HUB_SECURITY_QUIET"] = "1h"
+	m["KERGUI_HUB_SECURITY_MAX_PER_DAY"] = "7"
+	c, err = FromEnv(env(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := security.Config{
+		Enabled: false, LoginQuiet: 6 * time.Hour,
+		FailedThreshold: 3, FailedWindow: 5 * time.Minute,
+		BlockedThreshold: 50, BlockedWindow: time.Minute,
+		DeniedThreshold: 10, DeniedWindow: 2 * time.Minute,
+		KindQuiet: time.Hour, MaxPerDay: 7,
+	}
+	if c.Security != want {
+		t.Errorf("security = %+v, want %+v", c.Security, want)
+	}
+	for k, v := range map[string]string{
+		"KERGUI_HUB_SECURITY_ALERTS":               "maybe",
+		"KERGUI_HUB_SECURITY_LOGIN_QUIET":          "0s",
+		"KERGUI_HUB_SECURITY_FAILED_LOGINS":        "0",
+		"KERGUI_HUB_SECURITY_FAILED_LOGINS_WINDOW": "soon",
+		"KERGUI_HUB_SECURITY_BLOCKED":              "-1",
+		"KERGUI_HUB_SECURITY_BLOCKED_WINDOW":       "5",
+		"KERGUI_HUB_SECURITY_DENIED":               "many",
+		"KERGUI_HUB_SECURITY_DENIED_WINDOW":        "-1m",
+		"KERGUI_HUB_SECURITY_QUIET":                "later",
+		"KERGUI_HUB_SECURITY_MAX_PER_DAY":          "0",
+	} {
 		m := valid()
 		m[k] = v
 		if _, err := FromEnv(env(m)); err == nil || !strings.Contains(err.Error(), k) {

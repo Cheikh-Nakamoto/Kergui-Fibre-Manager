@@ -19,6 +19,7 @@ import (
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/hubkey"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/licensing/googleplay"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/licensing/signingkey"
+	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/security"
 )
 
 // minJWTSecretLen is the shortest HS256 secret accepted (bytes).
@@ -78,6 +79,9 @@ type Config struct {
 	// ComplaintsSummaryInterval paces the admins' WhatsApp summary of new
 	// complaints (issue #83): at most one per interval, 15 min by default.
 	ComplaintsSummaryInterval time.Duration
+	// Security tells the admins on WhatsApp on signs of an attack on the
+	// hub (issue #181). On by default; every threshold has an env var.
+	Security security.Config
 }
 
 // minReleasesTokenLen is the shortest CI declare token accepted.
@@ -326,6 +330,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		},
 		ShutdownTimeout:           e.duration("KERGUI_HUB_SHUTDOWN_TIMEOUT", 10*time.Second),
 		ComplaintsSummaryInterval: e.duration("KERGUI_HUB_COMPLAINTS_SUMMARY_INTERVAL", 15*time.Minute),
+		Security:                  e.security(),
 		SMTP: SMTP{
 			Host:     e.str("KERGUI_HUB_SMTP_HOST", ""),
 			Username: e.str("KERGUI_HUB_SMTP_USER", ""),
@@ -533,6 +538,32 @@ func (r *reader) boolean(key string) bool {
 		r.errs = append(r.errs, fmt.Errorf("%s: invalid boolean %q", key, raw))
 	}
 	return b
+}
+
+// booleanOr is boolean with a default for an unset variable.
+func (r *reader) booleanOr(key string, def bool) bool {
+	if r.str(key, "") == "" {
+		return def
+	}
+	return r.boolean(key)
+}
+
+// security reads the attack alerts' settings (issue #181), each one
+// defaulting to security.DefaultConfig.
+func (r *reader) security() security.Config {
+	d := security.DefaultConfig()
+	return security.Config{
+		Enabled:          r.booleanOr("KERGUI_HUB_SECURITY_ALERTS", d.Enabled),
+		LoginQuiet:       r.duration("KERGUI_HUB_SECURITY_LOGIN_QUIET", d.LoginQuiet),
+		FailedThreshold:  r.positive("KERGUI_HUB_SECURITY_FAILED_LOGINS", d.FailedThreshold),
+		FailedWindow:     r.duration("KERGUI_HUB_SECURITY_FAILED_LOGINS_WINDOW", d.FailedWindow),
+		BlockedThreshold: r.positive("KERGUI_HUB_SECURITY_BLOCKED", d.BlockedThreshold),
+		BlockedWindow:    r.duration("KERGUI_HUB_SECURITY_BLOCKED_WINDOW", d.BlockedWindow),
+		DeniedThreshold:  r.positive("KERGUI_HUB_SECURITY_DENIED", d.DeniedThreshold),
+		DeniedWindow:     r.duration("KERGUI_HUB_SECURITY_DENIED_WINDOW", d.DeniedWindow),
+		KindQuiet:        r.duration("KERGUI_HUB_SECURITY_QUIET", d.KindQuiet),
+		MaxPerDay:        r.positive("KERGUI_HUB_SECURITY_MAX_PER_DAY", d.MaxPerDay),
+	}
 }
 
 func (r *reader) port(key, def string) int {

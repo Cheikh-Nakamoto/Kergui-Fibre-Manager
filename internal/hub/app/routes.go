@@ -12,6 +12,7 @@ import (
 	"github.com/agile-factory/kernel/kernel/ratelimit"
 
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/config"
+	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/security"
 )
 
 // registrar is what every kernel module (and every hub module) exposes.
@@ -52,6 +53,9 @@ type routeDeps struct {
 	// diagnostics is the app's error reports (issue #174): sent before any
 	// sign-in, so no kernel JWT either.
 	diagnostics publicRegistrar
+	// security watches every response for signs of an attack (issue #181).
+	// nil, or alerts turned off, leaves the handler unwrapped.
+	security security.Observer
 }
 
 // licensingRegistrar is a module's surface behind the licensing session
@@ -167,7 +171,13 @@ func routes(d routeDeps) http.Handler {
 		diagnosticsLimiter := ratelimit.Middleware(ratelimit.New(diagnosticsRate, diagnosticsBurst), clientIP(d.cfg.TrustCloudflare, d.cfg.ClientIPHeader))
 		root.Handle("/diagnostics/v1/", diagnosticsLimiter(diagnosticsMux))
 	}
-	return deliveryhttp.ApplyGlobalMiddlewares(root, d.log)
+	var h http.Handler = root
+	if d.security != nil && d.cfg.Security.Enabled {
+		// Inside the global middlewares, so it sees the status the client
+		// gets from the hub's own routes, keyed on the rate limits' IP.
+		h = security.Middleware(d.security, clientIP(d.cfg.TrustCloudflare, d.cfg.ClientIPHeader))(root)
+	}
+	return deliveryhttp.ApplyGlobalMiddlewares(h, d.log)
 }
 
 // clientIP keys the rate limiter. The kernel's IPKeyFn trusts the leftmost

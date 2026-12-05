@@ -64,6 +64,7 @@ import (
 	relaydomain "github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/relay/domain"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/releases"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/replyblock"
+	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/security"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/tenantaccess"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/trust"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/usecase/port"
@@ -478,6 +479,22 @@ func build(cfg config.Config, version string, pool *pgxpool.Pool, log *slog.Logg
 	diagnosticsMod := diagnostics.New(diagnosticsCfg)
 	member = append(member, diagnosticsMod)
 
+	// Signs of an attack on the hub (issue #181): a back-office sign-in,
+	// wrong passwords in a row, a burst of 429s, refused relay tokens or
+	// webhook secrets. Told to the same admin numbers through the same
+	// queue, in memory only. With the whatsmeow provider an unlinked
+	// session only logs; the console provider has no session and its queue
+	// already logs what it would send.
+	securityAlerts := &security.Alerts{
+		Cfg: cfg.Security, Admins: complaintsMod.AdminNumbers, Queue: messagesMod, Log: log, Now: o.now,
+	}
+	if wa != nil {
+		securityAlerts.Linked = func(context.Context) bool { return wa.Status().Linked }
+	}
+	if !cfg.Security.Enabled {
+		log.Info("hub: security alerts are off, KERGUI_HUB_SECURITY_ALERTS=false")
+	}
+
 	hc := health.New(health.Config{Version: version, DBPinger: pool})
 	h := routes(routeDeps{
 		cfg:    cfg,
@@ -493,6 +510,7 @@ func build(cfg config.Config, version string, pool *pgxpool.Pool, log *slog.Logg
 		licensingMore: []licensingRegistrar{complaintsMod},
 		releases:      releasesMod,
 		diagnostics:   diagnosticsMod,
+		security:      securityAlerts,
 	})
 	hc.MarkReady()
 	return &App{

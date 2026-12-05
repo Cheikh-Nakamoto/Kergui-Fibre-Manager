@@ -142,6 +142,69 @@ Complaints on the Kergui number (issue #83). A message that is no alert reply (�
 
 Messages that are not for Kergui (issue #166). A message that joins no open or answered complaint is sorted: from a number Kergui knows (a Kergui account, a household's WhatsApp alerts number, or a number an admin marked « client »), a complaint as above; from a number an admin chose to ignore, « Hors Kergui »; from an unknown number, a complaint marked « numéro inconnu » when it talks about Kergui (box, Wi-Fi, internet, connexion, pass, paiement, Wave, Orange Money, appli, code, alerte… any accents or case: `complaints.MentionsKergui`), and « Hors Kergui » otherwise. A message « Hors Kergui » gets no answer at all, is in no summary and no count, and is erased after 30 days. In the back-office (« Plaintes » → « Hors Kergui »): « C'est une plainte » (opens the complaint without an acknowledgement, the admin answers, and marks the number « client »), « Ignorer ce numéro », « Supprimer »; a « numéro inconnu » complaint has « Pas pour Kergui » (out of the complaints, nothing sent to the sender). Each gesture is in the action log.
 
+### Security alerts (issue #181)
+
+The hub tells the admins on WhatsApp when it sees signs of an attack. The
+messages go to the admin numbers of the back-office (« Plaintes » →
+numéros WhatsApp des admins), through the back-office's WhatsApp queue and
+its pace, as plain French text. Nothing is stored and there is no screen:
+an HTTP middleware reads each response's status (the response itself is
+unchanged), keyed on the same client IP as the rate limits
+(`CF-Connecting-IP` with `KERGUI_HUB_TRUST_CLOUDFLARE`, else
+`KERGUI_HUB_CLIENT_IP_HEADER`, else the connection's address).
+
+What is watched:
+
+- **A back-office sign-in** (`POST /api/v1/auth/login` succeeded): told at
+  once, with the account, the IP and the Dakar time: « Kergui hub, sécurité :
+  connexion au back-office avec <compte>, depuis <IP>, à <HH:MM>. Si ce n'est
+  pas toi, change le mot de passe tout de suite. » Not again for the same
+  account from the same IP within `KERGUI_HUB_SECURITY_LOGIN_QUIET`.
+- **Wrong passwords in a row**: `KERGUI_HUB_SECURITY_FAILED_LOGINS` sign-ins
+  refused with 401 within the window, all accounts and IPs together. The
+  message gives the count, how many accounts were tried and the IPs; never
+  the addresses tried (the attacker chose that text).
+- **A blocked burst**: `KERGUI_HUB_SECURITY_BLOCKED` 429 answers within the
+  window on the rate-limited routes (`/api/v1/auth/`,
+  `/relay/v1/pair/redeem`, `/whatsapp/v1/`, `/licensing/v1/`,
+  `/releases/v1/`, `/diagnostics/v1/`), with the 3 busiest IPs and routes.
+- **Refused tokens or secrets**: `KERGUI_HUB_SECURITY_DENIED` refusals within
+  the window: 401 under `/relay/v1/` (a bad agent token) and 404 under
+  `/whatsapp/v1/` (a wrong webhook path secret).
+
+Each kind of alert sends at most one message per `KERGUI_HUB_SECURITY_QUIET`;
+the next one counts what happened since. The whole hub sends at most
+`KERGUI_HUB_SECURITY_MAX_PER_DAY` security messages in 24 hours, since the
+queue also carries the answers to customers; past that the alert is dropped
+and logged. With no admin number, or with the whatsmeow session not linked,
+an alert is one warning line in the log and nothing else (with the
+`console` provider the queue logs what it would send). The counters live in
+memory: a restart resets them.
+
+The limit (parent issue #180): the hub only sees what reaches it over HTTP.
+It does not see an attack on the machine itself (SSH, the Dokploy panel,
+Postgres), and a hub that is down tells nobody. Those need a probe from
+outside the server.
+
+The repository is public: production may keep its own thresholds in
+Dokploy's environment.
+
+| Variable | Role | Default |
+|---|---|---|
+| `KERGUI_HUB_SECURITY_ALERTS` | `false` turns every security alert off | `true` |
+| `KERGUI_HUB_SECURITY_LOGIN_QUIET` | no new sign-in message for the same account and IP within this | `12h` |
+| `KERGUI_HUB_SECURITY_FAILED_LOGINS` | wrong passwords that raise an alert… | `5` |
+| `KERGUI_HUB_SECURITY_FAILED_LOGINS_WINDOW` | …within this window | `10m` |
+| `KERGUI_HUB_SECURITY_BLOCKED` | 429 answers that raise an alert… | `100` |
+| `KERGUI_HUB_SECURITY_BLOCKED_WINDOW` | …within this window | `5m` |
+| `KERGUI_HUB_SECURITY_DENIED` | refused relay tokens or webhook secrets that raise an alert… | `20` |
+| `KERGUI_HUB_SECURITY_DENIED_WINDOW` | …within this window | `10m` |
+| `KERGUI_HUB_SECURITY_QUIET` | at most one message per kind of alert this often | `30m` |
+| `KERGUI_HUB_SECURITY_MAX_PER_DAY` | at most this many security messages in 24 h | `20` |
+
+Durations are Go durations (`90s`, `10m`, `12h`), counts positive integers;
+an invalid value stops the hub at start-up with the variable's name.
+
 ### App push (issue #49)
 
 | Variable | Role | Example |
