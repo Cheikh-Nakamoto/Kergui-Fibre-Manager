@@ -102,6 +102,7 @@ them.
 | `KERGUI_HUB_DATABASE_URL` | yes, **secret** | Postgres connection | the database's Internal Connection URL + `?sslmode=disable`, e.g. `postgresql://hub:<password>@kergui-hub-db-xxxx:5432/hub?sslmode=disable` |
 | `KERGUI_HUB_JWT_SECRET` | yes, **secret** | HS256 secret of access tokens, ≥ 32 bytes | `openssl rand -base64 48` |
 | `KERGUI_HUB_PUBLIC_URL` | yes | the hub's public base URL (links, webhook URLs, default return URLs) | `https://hub.kergui.click` |
+| `KERGUI_HUB_BACKOFFICE_URL` | no (`https://kergui.click/admin`) | the website's back-office, for the link in the admins' WhatsApp alerts on the app's errors (issue #176): `<url>/erreurs/<group>` | leave unset |
 | `KERGUI_HUB_ENV` | no (`production`) | `production` hides internal details in errors; `development` shows them | `production` |
 | `KERGUI_HUB_ADDR` | no (`:8090`) | listen address; the domain's container port must match | leave unset |
 | `KERGUI_HUB_CLIENT_IP_HEADER` | no | header the trusted proxy puts the client's address in, for the rate limits. Traefik sets `X-Real-Ip` | `X-Real-Ip` |
@@ -447,9 +448,10 @@ carrying them to the household's phones, as before.
 
 When a household cannot connect its box, the app reports each blocking
 failure on its own (#175), before any sign-in: the « Connecter ma box »
-screen comes first. No environment variable; the module is
-`internal/hub/diagnostics`, its tables `hub_error_groups` and
-`hub_error_reports`.
+screen comes first. The module is `internal/hub/diagnostics`, its tables
+`hub_error_groups` and `hub_error_reports`; its only setting is
+`KERGUI_HUB_BACKOFFICE_URL`, the link of the WhatsApp alert below. The
+back-office reads the groups on its « Erreurs » page (issue #176).
 
 | Route | Who | Body / answer |
 |---|---|---|
@@ -504,6 +506,21 @@ the platform is optional, 64 characters at most. Unknown fields are ignored.
   group `fixed` in build N reported again from build N or later is `new`
   again (`ERROR_GROUP_REGRESSED` in the action log, without an actor); an
   `ignored` group stays ignored. Each admin change is `ERROR_GROUP_STATUS_SET`.
+- **WhatsApp to the admins (issue #176):** a new group, and a regression,
+  queue one text to each admin number of the complaints (« Plaintes » →
+  numéros WhatsApp des admins), through the back-office's WhatsApp queue
+  and its pace: « Nouvelle erreur Kergui : <title> · build <n> · <phone
+  model>. <link> », « Erreur revenue après correction (build <n>) : <title>.
+  <link> », where the build is the report's and the link
+  `<KERGUI_HUB_BACKOFFICE_URL>/erreurs/<group>`. A group is told at most
+  once in 24 hours (`hub_error_groups.signaled_at`, set with the report): a
+  regression within a day of the last text is in the action log, not on
+  WhatsApp. An ignored group is never told. Anyone can report, so a hub
+  tells at most 20 groups in 24 hours; past that the alert is dropped and
+  logged (`diagnostics: the admins were not told`), the back-office still
+  lists the group. The queue's `ref` is
+  `error-group:<group>:<new_group|regression>:<report>`. No admin number,
+  no text.
 - **Retention:** reports are erased after 90 days, at the hub's start and
   then hourly; the groups stay, with their counts. The log says when and
   how many (`diagnostics: old error reports erased`, `before`, `reports`).

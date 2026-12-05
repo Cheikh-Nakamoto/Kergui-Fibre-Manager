@@ -1,12 +1,14 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { hub, type ComplaintCounts } from '../../../lib/hub';
+import type { ErrorGroups } from '../../../lib/error-groups';
 import { logout } from '../actions';
 
 const nav = [
   { href: '/admin', label: 'Santé' },
   { href: '/admin/support', label: 'Support' },
   { href: '/admin/plaintes', label: 'Plaintes' },
+  { href: '/admin/erreurs', label: 'Erreurs' },
   { href: '/admin/foyers', label: 'Foyers' },
   { href: '/admin/passes', label: 'Passes' },
   { href: '/admin/catalogue', label: 'Catalogue' },
@@ -20,10 +22,20 @@ const nav = [
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   // Also the access check: the hub answers 403 to anyone but a platform admin.
   const me = await hub<{ email: string }>('/api/v1/admin/me');
-  // The open complaints, next to « Plaintes »; the menu shows without it.
-  const open = await hub<ComplaintCounts>('/api/v1/admin/complaints/summary')
-    .then((c) => c.open)
-    .catch(() => 0);
+  // The open complaints next to « Plaintes », the new error groups next to
+  // « Erreurs » (issue #176); the menu shows without them.
+  const [open, fresh] = await Promise.all([
+    hub<ComplaintCounts>('/api/v1/admin/complaints/summary')
+      .then((c) => c.open)
+      .catch(() => 0),
+    hub<ErrorGroups>('/api/v1/admin/diagnostics/groups?status=new')
+      .then((d) => d.groups.length)
+      .catch(() => 0),
+  ]);
+  const counts: Record<string, { n: number; label: string }> = {
+    '/admin/plaintes': { n: open, label: 'ouverte(s)' },
+    '/admin/erreurs': { n: fresh, label: 'nouvelle(s)' },
+  };
   return (
     <>
       <header className="bo-top">
@@ -37,9 +49,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             {nav.map((n) => (
               <Link key={n.href} href={n.href}>
                 {n.label}
-                {n.href === '/admin/plaintes' && open > 0 ? (
-                  <span className="bo-count" aria-label={`${open} ouverte(s)`}>
-                    {open}
+                {counts[n.href]?.n ? (
+                  <span className="bo-count" aria-label={`${counts[n.href].n} ${counts[n.href].label}`}>
+                    {counts[n.href].n}
                   </span>
                 ) : null}
               </Link>

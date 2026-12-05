@@ -109,6 +109,8 @@ export const actionLabel: Record<string, string> = {
   WHATSAPP_NUMBER_IGNORED: 'Numéro WhatsApp ignoré',
   WHATSAPP_OFFTOPIC_DELETED: 'Message « Hors Kergui » supprimé',
   COMPLAINT_NOT_FOR_KERGUI: 'Plainte rangée « Pas pour Kergui »',
+  ERROR_GROUP_STATUS_SET: 'Erreur de l’app : statut, titre ou note changé',
+  ERROR_GROUP_REGRESSED: 'Erreur de l’app revenue après correction',
 };
 
 /** A renewal reminder's step (issue #99). */
@@ -170,6 +172,7 @@ export const targetLabel: Record<string, string> = {
   settings: 'Réglages',
   catalogue: 'Catalogue',
   offtopic: 'Message « Hors Kergui »',
+  error_group: 'Erreur de l’app',
 };
 
 /** Where a customer's 7-day Max trial stands. */

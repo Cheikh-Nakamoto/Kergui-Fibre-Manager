@@ -17,7 +17,8 @@ import (
 // Submit stores a report from the app: checked, scrubbed and counted into
 // its group. accountID is the licensing account the request's session
 // resolved to, "" for none. A group opened, or fixed and back, is told to
-// the Notifier once the report is stored; a regression is also audited.
+// the Notifier once the report is stored, unless it was told less than
+// SignalQuiet ago; a regression is audited either way.
 func (m *Module) Submit(ctx context.Context, s Submission, accountID string) (Report, Group, error) {
 	r, err := s.clean()
 	if err != nil {
@@ -28,6 +29,7 @@ func (m *Module) Submit(ctx context.Context, s Submission, accountID string) (Re
 	var (
 		g      Group
 		signal SignalKind
+		tell   bool
 	)
 	err = pgx.BeginFunc(ctx, m.cfg.Pool, func(tx pgx.Tx) error {
 		// One installation's reports one at a time, so the day's cap holds.
@@ -44,7 +46,7 @@ func (m *Module) Submit(ctx context.Context, s Submission, accountID string) (Re
 			return ErrRateLimited
 		}
 		var err error
-		if g, signal, err = countInto(ctx, tx, r); err != nil {
+		if g, signal, tell, err = countInto(ctx, tx, r); err != nil {
 			return err
 		}
 		r.GroupID = g.ID
@@ -70,7 +72,7 @@ func (m *Module) Submit(ctx context.Context, s Submission, accountID string) (Re
 				"build": r.App.Build, "fixedInBuild": g.FixedInBuild, "report": r.ID},
 		})
 	}
-	if signal != "" && m.cfg.Notifier != nil {
+	if tell && m.cfg.Notifier != nil {
 		if err := m.cfg.Notifier.Notify(ctx, Signal{Kind: signal, Group: g, Report: r}); err != nil {
 			m.warn("diagnostics: the admins were not told", "signal", signal, "group", g.ID, "error", err)
 		}
@@ -80,39 +82,46 @@ func (m *Module) Submit(ctx context.Context, s Submission, accountID string) (Re
 
 // countInto counts r into its group, opening it on its first report. The
 // signal is SignalNewGroup for a group opened, SignalRegression for a fixed
-// one back, "" otherwise.
-func countInto(ctx context.Context, tx pgx.Tx, r Report) (Group, SignalKind, error) {
+// one back, "" otherwise; tell says whether the Notifier hears of it: a
+// group is told at most once in SignalQuiet, which the group's row lock
+// makes hold for two phones at once.
+func countInto(ctx context.Context, tx pgx.Tx, r Report) (g Group, signal SignalKind, tell bool, err error) {
 	fp := fingerprint(r.Device.Platform, r.Stage, r.Code)
-	g, err := scanGroup(tx.QueryRow(ctx, `SELECT `+groupColumns+` FROM hub_error_groups g WHERE g.fingerprint = $1 FOR UPDATE`, fp))
+	g, err = scanGroup(tx.QueryRow(ctx, `SELECT `+groupColumns+` FROM hub_error_groups g WHERE g.fingerprint = $1 FOR UPDATE`, fp))
 	if errors.Is(err, pgx.ErrNoRows) {
 		g = newGroup(r.Device.Platform, r.Stage, r.Code, r.App.Build, r.CreatedAt)
 		g.ID = uuid.NewString()
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO hub_error_groups (id, fingerprint, platform, stage, code, title, status,
-				first_seen, last_seen, min_build, max_build, report_count)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+				first_seen, last_seen, min_build, max_build, report_count, signaled_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $8)
 			ON CONFLICT (fingerprint) DO NOTHING`,
 			g.ID, g.Fingerprint, g.Platform, g.Stage, g.Code, g.Title, g.Status,
 			g.FirstSeen, g.LastSeen, g.MinBuild, g.MaxBuild, g.Reports)
 		if err != nil {
-			return Group{}, "", err
+			return Group{}, "", false, err
 		}
 		if tag.RowsAffected() == 1 {
-			return g, SignalNewGroup, nil
+			return g, SignalNewGroup, true, nil
 		}
 		// Another phone's report opened it meanwhile: count into that one.
 		g, err = scanGroup(tx.QueryRow(ctx, `SELECT `+groupColumns+` FROM hub_error_groups g WHERE g.fingerprint = $1 FOR UPDATE`, fp))
 	}
 	if err != nil {
-		return Group{}, "", err
+		return Group{}, "", false, err
 	}
-	var signal SignalKind
 	if g.absorb(r.App.Build, r.CreatedAt) {
 		signal = SignalRegression
+		var last *time.Time
+		if err := tx.QueryRow(ctx, `SELECT signaled_at FROM hub_error_groups WHERE id = $1`, g.ID).Scan(&last); err != nil {
+			return Group{}, "", false, err
+		}
+		tell = last == nil || !r.CreatedAt.Before(last.Add(SignalQuiet))
 	}
 	_, err = tx.Exec(ctx, `UPDATE hub_error_groups SET status = $2, last_seen = $3, min_build = $4, max_build = $5,
-		report_count = $6 WHERE id = $1`, g.ID, g.Status, g.LastSeen, g.MinBuild, g.MaxBuild, g.Reports)
-	return g, signal, err
+		report_count = $6, signaled_at = CASE WHEN $7 THEN $8 ELSE signaled_at END WHERE id = $1`,
+		g.ID, g.Status, g.LastSeen, g.MinBuild, g.MaxBuild, g.Reports, tell, r.CreatedAt)
+	return g, signal, tell, err
 }
 
 // groupColumns are a group's own columns, as scanGroup reads them.

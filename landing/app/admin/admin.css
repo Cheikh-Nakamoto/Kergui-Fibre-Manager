@@ -592,6 +592,18 @@
   overflow-wrap: anywhere;
 }
 
+/* The reports of an app error (issue #176), one under the other. */
+.bo-report + .bo-report {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.bo-report h3 {
+  margin: 14px 0 0;
+  font-size: 0.95rem;
+}
+
 .bo-count {
   display: inline-block;
   min-width: 1.4em;

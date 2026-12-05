@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/admin/actionlog"
+	alertsdomain "github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/alerts/domain"
 	"github.com/Cheikh-Nakamoto/Kergui-Fibre-Manager/internal/hub/licensing"
 )
 
@@ -160,6 +161,8 @@ func TestPostgres_TheIntakeSignalsANewGroupAndARegression(t *testing.T) {
 	if got := w.signals.take(); len(got) != 0 {
 		t.Fatalf("a report from build 39: signals %+v", got)
 	}
+	// A day after the first signal, so the group may be told again.
+	w.now = w.now.Add(SignalQuiet)
 	back, _ := w.submit(t, "install-b", code, 41)
 	got = w.signals.take()
 	if len(got) != 1 || got[0].Kind != SignalRegression || got[0].Group.Status != StatusNew || got[0].Report.ID != back.ID {
@@ -193,4 +196,74 @@ func TestPostgres_ANotifierFailureDoesNotLoseTheReport(t *testing.T) {
 	if _, reports, err := w.m.Group(context.Background(), g.ID); err != nil || len(reports) != 1 {
 		t.Fatalf("stored: %d reports, %v", len(reports), err)
 	}
+}
+
+func TestPostgres_TheAdminsHearOfAGroupOnWhatsAppAtMostOnceADay(t *testing.T) {
+	w := newPGWorld(t)
+	q := &queue{}
+	w.m.cfg.Notifier = &WhatsAppAlerts{
+		Admins:     func(context.Context) ([]string, error) { return admins, nil },
+		Queue:      q,
+		BackOffice: backOffice,
+		Now:        func() time.Time { return w.now },
+	}
+	code := "PG_WHATSAPP_" + w.run
+	admin := kernelauth.WithUserID(context.Background(), uuid.NewString())
+	texts := func(when string, want int) []string {
+		t.Helper()
+		sent := q.take()
+		if len(sent) != want {
+			t.Fatalf("%s: %d texts queued, want %d: %+v", when, len(sent), want, sent)
+		}
+		var out []string
+		for i, d := range sent {
+			if d.Phone != alertsdomain.Phone(admins[i]) || d.Text != sent[0].Text || d.Ref != sent[0].Ref {
+				t.Fatalf("%s: text %d = %+v", when, i, d)
+			}
+			out = append(out, d.Text)
+		}
+		return out
+	}
+
+	// A new group: one text per admin, with the group's page.
+	_, g := w.submit(t, "install-a", code, 38)
+	if got := texts("a new group", len(admins)); got[0] != "Nouvelle erreur Kergui : reach · "+code+" · build 38 · OPPO CPH2307. "+
+		"https://kergui.click/admin/erreurs/"+g.ID {
+		t.Fatalf("a new group: %q", got[0])
+	}
+
+	// The same group from another phone: nothing.
+	w.submit(t, "install-b", code, 38)
+	texts("a second report", 0)
+
+	// Fixed in build 40, back from 41 an hour later: the regression is in
+	// the action log, but the admins heard of the group less than a day ago.
+	w.now = w.now.Add(time.Hour)
+	if _, err := w.m.SetStatus(admin, g.ID, Change{Status: StatusFixed, FixedInBuild: 40}); err != nil {
+		t.Fatal(err)
+	}
+	w.submit(t, "install-a", code, 41)
+	texts("a regression within the day", 0)
+	if n := len(w.log.of(actionlog.KindErrorGroupRegressed)); n != 1 {
+		t.Fatalf("the quiet regression: %d in the action log", n)
+	}
+
+	// Fixed again in 42, back from 42 a day after the first text: told.
+	w.now = w.now.Add(SignalQuiet)
+	if _, err := w.m.SetStatus(admin, g.ID, Change{Status: StatusFixed, FixedInBuild: 42}); err != nil {
+		t.Fatal(err)
+	}
+	w.submit(t, "install-b", code, 42)
+	if got := texts("a regression a day later", len(admins)); got[0] != "Erreur revenue après correction (build 42) : reach · "+code+". "+
+		"https://kergui.click/admin/erreurs/"+g.ID {
+		t.Fatalf("a regression: %q", got[0])
+	}
+
+	// Ignored: a day later still, a report from any build tells nobody.
+	w.now = w.now.Add(SignalQuiet)
+	if _, err := w.m.SetStatus(admin, g.ID, Change{Status: StatusIgnored}); err != nil {
+		t.Fatal(err)
+	}
+	w.submit(t, "install-a", code, 43)
+	texts("an ignored group", 0)
 }

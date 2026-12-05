@@ -98,6 +98,7 @@ const PRICE =
 const allowed: { path: string; line: string; why: string }[] = [
   { path: 'lib/passes.ts', line: 'COMPLAINT_MAX_MESSAGE = 2000', why: 'a message length' },
   { path: 'app/admin/actions.ts', line: '2 000 caractères', why: 'a message length' },
+  { path: 'lib/error-groups.ts', line: 'MAX_NOTE = 2000', why: 'an error group’s note length (#176)' },
   { path: 'app/_components/Motion.tsx', line: 'vh > 2000', why: 'a screen height' },
   {
     path: 'app/admin/(app)/foyers/[id]/passes.tsx',

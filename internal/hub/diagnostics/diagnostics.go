@@ -27,7 +27,9 @@
 //
 // A group fixed in a build and reported again from that build or a later one
 // is new again; the action log says so, and so does Notifier, as it says a
-// group seen for the first time.
+// group seen for the first time, at most once a day per group (SignalQuiet).
+// WhatsAppAlerts is the Notifier the hub wires: the admins' WhatsApp (issue
+// #176).
 package diagnostics
 
 import (
@@ -53,6 +55,9 @@ const (
 	Keep = 90 * 24 * time.Hour
 	// PurgeEvery is how often Run erases the reports past Keep.
 	PurgeEvery = time.Hour
+	// SignalQuiet is how long after a signal its group is not signalled
+	// again: the admins hear of a group at most once a day (issue #176).
+	SignalQuiet = 24 * time.Hour
 	// detailReports is how many of a group's reports its detail shows.
 	detailReports = 50
 	// maxGroups bounds the back-office's list.
@@ -78,8 +83,9 @@ type Signal struct {
 	Report Report
 }
 
-// Notifier hears of the signals, once the report is stored. Its error is
-// logged; it never fails the report.
+// Notifier hears of the signals, once the report is stored, and of a group
+// at most once in SignalQuiet. Its error is logged; it never fails the
+// report.
 type Notifier interface {
 	Notify(ctx context.Context, s Signal) error
 }

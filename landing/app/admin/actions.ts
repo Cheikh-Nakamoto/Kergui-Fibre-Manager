@@ -18,6 +18,16 @@ import {
   type AdminCatalogue,
 } from '../../lib/hub';
 import { CATALOGUE_TAG } from '../../lib/catalogue';
+import {
+  MAX_NOTE,
+  MAX_TITLE,
+  detailsChange,
+  groupView,
+  statusChange,
+  type ErrorGroup,
+  type ErrorGroupChange,
+  type ErrorGroupDetail,
+} from '../../lib/error-groups';
 import { complaintWhatsAppLabel, dayTime, reachLabel, statusLabel, tierLabel } from '../../lib/format';
 import { fromDakarInput } from '../../lib/passes';
 import { ACCESS_COOKIE, REFRESH_COOKIE, REFRESH_MAX_AGE, cookieOptions, hubURL } from '../../lib/session';
@@ -866,5 +876,57 @@ export async function editCataloguePass(_: FormState, form: FormData): Promise<F
     return { ok: 'Enregistré : les nouvelles commandes prennent ce prix. Les commandes déjà ouvertes gardent le leur.' };
   } catch (e) {
     return { error: catalogueMessage(e) };
+  }
+}
+
+// --- the app's errors (issue #176) -------------------------------------------------
+
+/** The hub's refusals on an error group, said in French. */
+function errorGroupMessage(e: unknown): string {
+  if (e instanceof HubError) {
+    if (e.status === 404) return 'Cette erreur n’existe plus. Rechargez la page.';
+    if (e.status === 400) {
+      if (e.message.startsWith('fixedInBuild')) return 'Indiquez le build qui corrige cette erreur (un nombre, 1 ou plus).';
+      if (e.message.startsWith('title')) return `Le titre fait ${MAX_TITLE} caractères au plus.`;
+      if (e.message.startsWith('note')) return `La note fait ${MAX_NOTE} caractères au plus.`;
+      return 'Ce changement n’est pas valide.';
+    }
+  }
+  return message(e);
+}
+
+async function setErrorGroup(id: string, body: ErrorGroupChange): Promise<ErrorGroup> {
+  const g = await hub<ErrorGroup>(`/api/v1/admin/diagnostics/groups/${encodeURIComponent(id)}/status`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+  revalidatePath('/admin/erreurs', 'layout');
+  return g;
+}
+
+/** « En cours », « Corrigé dans le build N » or « Ignorer »: the status of an error group (logged). */
+export async function setErrorGroupStatus(_: FormState, form: FormData): Promise<FormState> {
+  const id = String(form.get('id') ?? '');
+  const checked = statusChange(String(form.get('op') ?? ''), String(form.get('build') ?? ''));
+  if ('error' in checked) return { error: checked.error };
+  try {
+    const g = await setErrorGroup(id, checked.body);
+    return { ok: `Statut : ${groupView(g).status}.` };
+  } catch (e) {
+    return { error: errorGroupMessage(e) };
+  }
+}
+
+/** The title and the note of an error group; its status as the hub has it now. */
+export async function saveErrorGroupDetails(_: FormState, form: FormData): Promise<FormState> {
+  const id = String(form.get('id') ?? '');
+  try {
+    const { group } = await hub<ErrorGroupDetail>(`/api/v1/admin/diagnostics/groups/${encodeURIComponent(id)}`);
+    const checked = detailsChange(group, String(form.get('title') ?? ''), String(form.get('note') ?? ''));
+    if ('error' in checked) return { error: checked.error };
+    await setErrorGroup(id, checked.body);
+    return { ok: 'Titre et note enregistrés.' };
+  } catch (e) {
+    return { error: errorGroupMessage(e) };
   }
 }

@@ -50,16 +50,20 @@ const minWebhookSecretLen = 24
 
 // Config holds everything cmd/kergui-hub needs to start.
 type Config struct {
-	Env             string        // "production" (default) or "development"
-	Addr            string        // listen address, e.g. ":8090"
-	DatabaseURL     string        // postgres://…
-	JWTSecret       string        // HS256 secret for kernel access tokens
-	TokenTTL        time.Duration // access token lifetime
-	RefreshTTL      time.Duration // refresh token lifetime
-	PublicURL       string        // public base URL, used in emailed links
-	MailFrom        string        // From: header of emails
-	SMTP            SMTP          // empty Host = log emails instead of sending
-	TrustCloudflare bool          // take the client IP from CF-Connecting-IP
+	Env         string        // "production" (default) or "development"
+	Addr        string        // listen address, e.g. ":8090"
+	DatabaseURL string        // postgres://…
+	JWTSecret   string        // HS256 secret for kernel access tokens
+	TokenTTL    time.Duration // access token lifetime
+	RefreshTTL  time.Duration // refresh token lifetime
+	PublicURL   string        // public base URL, used in emailed links
+	// BackOfficeURL is the website's back-office, for the links in the
+	// admins' WhatsApp alerts (issue #176): an error group's page is
+	// <BackOfficeURL>/erreurs/<id>. https://kergui.click/admin by default.
+	BackOfficeURL   string
+	MailFrom        string // From: header of emails
+	SMTP            SMTP   // empty Host = log emails instead of sending
+	TrustCloudflare bool   // take the client IP from CF-Connecting-IP
 	// ClientIPHeader names the header a trusted reverse proxy puts the
 	// client's address in (Traefik on Dokploy: X-Real-Ip), for the rate
 	// limits. Set it only when the hub is reachable through that proxy and
@@ -279,6 +283,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		TokenTTL:        e.duration("KERGUI_HUB_TOKEN_TTL", 15*time.Minute),
 		RefreshTTL:      e.duration("KERGUI_HUB_REFRESH_TTL", 30*24*time.Hour),
 		PublicURL:       strings.TrimRight(e.str("KERGUI_HUB_PUBLIC_URL", ""), "/"),
+		BackOfficeURL:   strings.TrimRight(e.str("KERGUI_HUB_BACKOFFICE_URL", "https://kergui.click/admin"), "/"),
 		MailFrom:        e.str("KERGUI_HUB_MAIL_FROM", "Kergui <no-reply@kergui.local>"),
 		TrustCloudflare: e.boolean("KERGUI_HUB_TRUST_CLOUDFLARE"),
 		ClientIPHeader:  e.str("KERGUI_HUB_CLIENT_IP_HEADER", ""),
@@ -359,6 +364,9 @@ func (c Config) validate() []error {
 		errs = append(errs, errors.New("KERGUI_HUB_PUBLIC_URL is required (e.g. https://hub.example.org)"))
 	} else if u, err := url.Parse(c.PublicURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		errs = append(errs, fmt.Errorf("KERGUI_HUB_PUBLIC_URL: invalid URL %q", c.PublicURL))
+	}
+	if u, err := url.Parse(c.BackOfficeURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		errs = append(errs, fmt.Errorf("KERGUI_HUB_BACKOFFICE_URL: invalid URL %q", c.BackOfficeURL))
 	}
 	errs = append(errs, c.WhatsApp.validate()...)
 	errs = append(errs, c.Push.validate()...)

@@ -456,8 +456,16 @@ func build(cfg config.Config, version string, pool *pgxpool.Pool, log *slog.Logg
 
 	// The app's error reports (issue #174): sent before any sign-in, kept
 	// with their account when the app is signed in, grouped for the
-	// back-office's « Erreurs » page.
-	diagnosticsCfg := diagnostics.Config{Pool: pool, Audit: auditMod.EventLogger(), Logger: log, Now: o.now}
+	// back-office's « Erreurs » page. A new group, or one fixed and back, is
+	// told to the complaints' admin numbers on WhatsApp (issue #176), at most
+	// once a day per group, through the queue above and its pace, with a
+	// link to its page in the back-office.
+	diagnosticsCfg := diagnostics.Config{
+		Pool: pool, Audit: auditMod.EventLogger(), Logger: log, Now: o.now,
+		Notifier: &diagnostics.WhatsAppAlerts{
+			Admins: complaintsMod.AdminNumbers, Queue: messagesMod, BackOffice: cfg.BackOfficeURL, Now: o.now,
+		},
+	}
 	if licensingMod != nil {
 		diagnosticsCfg.Account = func(r *http.Request) string {
 			acc, ok := licensingMod.Handler.SessionAccount(r)

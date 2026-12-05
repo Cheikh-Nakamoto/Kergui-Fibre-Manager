@@ -420,6 +420,25 @@ func TestFromEnv_ComplaintsSummaryInterval(t *testing.T) {
 	}
 }
 
+func TestFromEnv_BackOfficeURL(t *testing.T) {
+	c, err := FromEnv(env(valid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.BackOfficeURL != "https://kergui.click/admin" {
+		t.Errorf("default back-office URL = %q", c.BackOfficeURL)
+	}
+	m := valid()
+	m["KERGUI_HUB_BACKOFFICE_URL"] = "http://localhost:3000/admin/"
+	if c, err = FromEnv(env(m)); err != nil || c.BackOfficeURL != "http://localhost:3000/admin" {
+		t.Errorf("back-office URL: %q, %v", c.BackOfficeURL, err)
+	}
+	m["KERGUI_HUB_BACKOFFICE_URL"] = "kergui.click/admin"
+	if _, err := FromEnv(env(m)); err == nil || !strings.Contains(err.Error(), "KERGUI_HUB_BACKOFFICE_URL") {
+		t.Errorf("a URL without a scheme accepted: %v", err)
+	}
+}
+
 func TestFromEnv_WhatsAppSendPace(t *testing.T) {
 	c, err := FromEnv(env(valid()))
 	if err != nil {
